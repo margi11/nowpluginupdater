@@ -166,16 +166,40 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         return this._ok({ batch: gr.next() ? ('' + gr.getValue('u_session_id')) : '' });
     },
 
-    // getActiveBatch — most recent batch of the current user that still has active rows
+    // getActiveBatch — il batch che sta installando adesso.
+    // 2.0 (N06) — il KPI Installing della Home conta i worker CICD 'running'
+    // dell'istanza, di qualunque origine; fino alla 1.7.2 il click apriva l'ultimo
+    // batch dell'utente con una riga attiva qualsiasi (anche solo queued), che
+    // spesso non era quello in esecuzione. Ordine:
+    //   1) riga di log (di qualsiasi utente) il cui pid e' un worker running;
+    //   2) batch dell'utente con una riga installing/in_progress (u_started_at);
+    //   3) batch dell'utente con una riga queued;
+    //   4) nessuno: external=true se ci sono worker running (install avviata
+    //      fuori da Now Plugin Updater).
     activeBatch: function() {
-        var gr = new GlideRecord('u_plugin_updater_install_log');
-        gr.addQuery('u_triggered_by', gs.getUserID());
-        gr.addQuery('u_status', 'IN', this.ACTIVE_STATUSES);
-        gr.addNotNullQuery('u_session_id');
-        gr.orderByDesc('sys_created_on');
-        gr.setLimit(1);
-        gr.query();
-        return this._ok({ batch: gr.next() ? ('' + gr.getValue('u_session_id')) : '' });
+        var running = this._reconciler().liveInstallWorkers('running');
+        var gr;
+        if (running.length > 0) {
+            gr = new GlideRecord(this.LOG_TABLE);
+            gr.addQuery('u_progress_id', 'IN', running.join(','));
+            gr.addNotNullQuery('u_session_id');
+            gr.orderByDesc('u_started_at');
+            gr.setLimit(1);
+            gr.query();
+            if (gr.next()) { return this._ok({ batch: '' + gr.getValue('u_session_id'), external: false }); }
+        }
+        var tiers = ['installing,in_progress', 'queued'];
+        for (var i = 0; i < tiers.length; i++) {
+            gr = new GlideRecord(this.LOG_TABLE);
+            gr.addQuery('u_triggered_by', gs.getUserID());
+            gr.addQuery('u_status', 'IN', tiers[i]);
+            gr.addNotNullQuery('u_session_id');
+            gr.orderByDesc('u_started_at');
+            gr.setLimit(1);
+            gr.query();
+            if (gr.next()) { return this._ok({ batch: '' + gr.getValue('u_session_id'), external: false }); }
+        }
+        return this._ok({ batch: '', external: running.length > 0 });
     },
 
     // listBatches — recent distinct batches for the current user (most recent 20),
@@ -219,13 +243,14 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
                 var cmp = parseInt(br.getValue('u_complete'), 10) || 0;
                 var fl  = parseInt(br.getValue('u_failed'), 10) || 0;
                 var cn  = parseInt(br.getValue('u_cancelled'), 10) || 0;
-                meta['' + br.getValue('u_batch_id')] = { total: tot, failed: fl, active: Math.max(0, tot - cmp - fl - cn) };
+                meta['' + br.getValue('u_batch_id')] = { total: tot, failed: fl, active: Math.max(0, tot - cmp - fl - cn),
+                    complete: cmp, cancelled: cn };
             }
         }
 
         // Batch legacy (senza record): un solo passaggio aggregato per stato.
         var legacy = [];
-        for (var l = 0; l < keys.length; l++) { if (!meta.hasOwnProperty(keys[l])) { legacy.push(keys[l]); meta[keys[l]] = { total: 0, failed: 0, active: 0 }; } }
+        for (var l = 0; l < keys.length; l++) { if (!meta.hasOwnProperty(keys[l])) { legacy.push(keys[l]); meta[keys[l]] = { total: 0, failed: 0, active: 0, complete: 0, cancelled: 0 }; } }
         if (legacy.length) {
             var st = new GlideAggregate(this.LOG_TABLE);
             st.addQuery('u_session_id', 'IN', legacy.join(','));
@@ -239,7 +264,9 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
                 if (!meta.hasOwnProperty(k)) { continue; }
                 meta[k].total += n;
                 if (s === 'failed') { meta[k].failed += n; }
-                else if (s !== 'complete' && s !== 'cancelled') { meta[k].active += n; }
+                else if (s === 'complete') { meta[k].complete += n; }
+                else if (s === 'cancelled') { meta[k].cancelled += n; }
+                else { meta[k].active += n; }
             }
         }
 
@@ -251,7 +278,10 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
                 started: this._fmtDateTime(order[j].when),
                 total:   m.total,
                 failed:  m.failed,
-                active:  m.active
+                active:  m.active,
+                // 2.0 (N07, §5.7) — stato con la stessa regola del Monitor.
+                state:   this.batchState({ total: m.total, complete: m.complete, failed: m.failed, cancelled: m.cancelled,
+                                           installing: m.active, queued: 0 })
             });
         }
         return this._ok({ batches: out });
@@ -516,7 +546,9 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
             target:  '' + (gr.getValue('u_target_version') || ''),
             batch:   '' + (gr.getValue('u_session_id') || ''),
             started: '' + (gr.getValue('u_started_at') || ''),
-            pct:     parseInt(gr.getValue('u_percent_complete'), 10) || 0
+            pct:     parseInt(gr.getValue('u_percent_complete'), 10) || 0,
+            // 2.0 (N08) — token dell'ultima scrittura condizionata (casRow).
+            token:   '' + (gr.getValue('u_cas_token') || '')
         };
     },
 
@@ -546,16 +578,32 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
     // messaggio sono ancora quelli letti nell'istantanea. updateMultiple esegue un
     // unico UPDATE con quella condizione, quindi due scrittori concorrenti (job,
     // Refresh now, Cancel queued, browser) non si sovrascrivono a vicenda.
-    // Restituisce true se la riga riletta porta i valori scritti.
+    // Restituisce true solo se e' QUESTA scrittura ad aver aggiornato la riga.
+    // 2.0 (N08) — fino alla 1.7.2 bastava che la riga riletta portasse i valori
+    // scritti: se un altro scrittore partito dalla stessa istantanea aveva gia'
+    // scritto lo stesso esito, l'updateMultiple non toccava nulla ma entrambi
+    // rispondevano true e contavano la riga due volte. Ora ogni scrittura porta un
+    // token unico (u_cas_token) e vince solo chi rilegge il proprio. sys_mod_count
+    // non basta: il perdente rilegge lo stesso +1 scritto dal vincitore.
+    // Senza il campo (update set parziale) la regola torna quella della 1.7.2:
+    // un token scritto su un campo inesistente farebbe fallire ogni scrittura.
+    _casTokenOk: function() {
+        if (this._casTok === undefined) { this._casTok = new GlideRecord(this.LOG_TABLE).isValidField('u_cas_token'); }
+        return this._casTok;
+    },
+
     casRow: function(r, set) {
+        var tok = this._casTokenOk() ? '' + gs.generateGUID() : '';
         var g = new GlideRecord(this.LOG_TABLE);
         g.addQuery('sys_id', r.id);
         g.addQuery('u_status', r.status);
         if (r.msg) { g.addQuery('u_error_message', r.msg); } else { g.addNullQuery('u_error_message'); }
         for (var k in set) { if (set.hasOwnProperty(k)) { g.setValue(k, set[k]); } }
+        if (tok) { g.setValue('u_cas_token', tok); }
         g.updateMultiple();
         var after = this.rowSnap(r.id);
         if (!after) { return false; }
+        if (tok && after.token !== tok) { return false; }
         var wantStatus = set.hasOwnProperty('u_status') ? '' + set.u_status : r.status;
         if (after.status !== wantStatus) { return false; }
         if (set.hasOwnProperty('u_error_message') && after.msg !== ('' + set.u_error_message).substring(0, 1000)) { return false; }
@@ -859,11 +907,19 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         return ag.next() ? '' + (ag.getAggregate('MAX', 'sys_updated_on') || '') : '';
     },
 
-    // Stato del batch dai conteggi: stessa regola del Monitor dalla 1.6.
+    // Stato del batch dai conteggi: stessa regola per Monitor, record e selettore.
+    // 2.0 (N07) — un batch con righe complete e cancellate (nessuna fallita) era
+    // 'complete' e il Monitor diceva "All updates installed". Ora:
+    //   complete>0 e (failed>0 o cancelled>0)  -> partial
+    //   complete=0 e failed>0                  -> failed
+    //   complete=0, failed=0, cancelled>0      -> cancelled
+    //   solo complete                          -> complete
     batchState: function(counts) {
-        if (counts.total > 0 && counts.installing === 0 && counts.queued === 0) {
-            if (counts.failed > 0) { return (counts.complete > 0) ? 'partial' : 'failed'; }
-            if (counts.complete === 0 && counts.cancelled > 0) { return 'cancelled'; }
+        var c = function(k) { return parseInt(counts[k], 10) || 0; };
+        if (c('total') > 0 && c('installing') === 0 && c('queued') === 0) {
+            if (c('complete') > 0) { return (c('failed') > 0 || c('cancelled') > 0) ? 'partial' : 'complete'; }
+            if (c('failed') > 0) { return 'failed'; }
+            if (c('cancelled') > 0) { return 'cancelled'; }
             return 'complete';
         }
         return 'running';

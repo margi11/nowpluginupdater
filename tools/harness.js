@@ -27,7 +27,9 @@ function reset() { DB = {}; }
 function table(name) { if (!DB[name]) { DB[name] = []; } return DB[name]; }
 var idSeq = 0;
 function newId() { idSeq++; var h = idSeq.toString(16); return ('00000000000000000000000000000000' + h).slice(-32); }
-function put(name, rec) { rec.sys_id = rec.sys_id || newId(); rec.sys_updated_on = rec.sys_updated_on || NOW; table(name).push(rec); return rec; }
+function put(name, rec) { rec.sys_id = rec.sys_id || newId(); rec.sys_updated_on = rec.sys_updated_on || NOW;
+    if (rec.sys_mod_count === undefined) { rec.sys_mod_count = '0'; } table(name).push(rec); return rec; }
+function bump(r) { r.sys_mod_count = '' + ((parseInt(r.sys_mod_count, 10) || 0) + 1); r.sys_updated_on = NOW; }
 
 // date 'YYYY-MM-DD HH:MM:SS' (UTC)
 function toMs(s) { return Date.parse(('' + s).replace(' ', 'T') + 'Z'); }
@@ -49,7 +51,8 @@ var gs = {
     getUserID: function() { return '6816f79cc0a8016401c5a33be04be441'; },
     getUserName: function() { return 'admin'; },
     getProperty: function(n, d) { return d; },
-    nil: function(v) { return v === null || v === undefined || v === ''; }
+    nil: function(v) { return v === null || v === undefined || v === ''; },
+    generateGUID: function() { return newId(); }
 };
 
 function val(v) { return (v === undefined || v === null) ? '' : ('' + (v instanceof GlideDateTime ? v.getValue() : v)); }
@@ -116,10 +119,11 @@ GlideRecord.prototype.getUniqueValue = function() { return this.cur ? this.cur.s
 GlideRecord.prototype.setValue = function(f, v) { if (this.cur && !this.conds.length) { this.cur[f] = val(v); } this.vals[f] = val(v); };
 GlideRecord.prototype.initialize = function() { this.cur = {}; this.vals = {}; };
 GlideRecord.prototype.insert = function() { var r = put(this.t, this.vals); return r.sys_id; };
-GlideRecord.prototype.update = function() { if (this.cur) { for (var k in this.vals) { this.cur[k] = this.vals[k]; } this.cur.sys_updated_on = NOW; } return this.cur ? this.cur.sys_id : null; };
+GlideRecord.prototype.update = function() { if (this.cur) { for (var k in this.vals) { this.cur[k] = this.vals[k]; } bump(this.cur); } return this.cur ? this.cur.sys_id : null; };
 GlideRecord.prototype.updateMultiple = function() {
     var rs = this._select(), vals = this.vals;
-    rs.forEach(function(r) { for (var k in vals) { r[k] = vals[k].substring(0, k === 'u_error_message' ? 1000 : 4000); } r.sys_updated_on = NOW; });
+    // updateMultiple incrementa sys_mod_count (non usato dalla regola: serve solo a contare le scritture nei test).
+    rs.forEach(function(r) { for (var k in vals) { r[k] = vals[k].substring(0, k === 'u_error_message' ? 1000 : 4000); } bump(r); });
 };
 
 function GlideAggregate(name) { GlideRecord.call(this, name); this.grp = null; this.aggs = []; this.res = []; }
@@ -294,6 +298,114 @@ test('bad parameters -> bad_request', function() {
     eq(status({ offset: '-1' }).code, 'bad_request');
     eq(status({ limit: '0' }).code, 'bad_request');
     eq(status({ order: 'random' }).code, 'bad_request');
+});
+
+console.log('\nN07 — batch state rule');
+function st(o) {
+    var c = { total: 0, complete: 0, failed: 0, cancelled: 0, installing: 0, queued: 0 };
+    for (var k in o) { c[k] = o[k]; } c.total = c.complete + c.failed + c.cancelled + c.installing + c.queued;
+    return new NPUInstallLog().batchState(c);
+}
+test('complete + cancelled -> partial (was complete)', function() { eq(st({ complete: 3, cancelled: 2 }), 'partial'); });
+test('complete + failed -> partial', function() { eq(st({ complete: 3, failed: 1 }), 'partial'); });
+test('complete + failed + cancelled -> partial', function() { eq(st({ complete: 1, failed: 1, cancelled: 1 }), 'partial'); });
+test('failed only, or failed + cancelled -> failed', function() { eq(st({ failed: 2 }), 'failed'); eq(st({ failed: 1, cancelled: 4 }), 'failed'); });
+test('cancelled only -> cancelled', function() { eq(st({ cancelled: 2 }), 'cancelled'); });
+test('complete only -> complete', function() { eq(st({ complete: 5 }), 'complete'); });
+test('any queued or installing row -> running', function() { eq(st({ complete: 5, queued: 1 }), 'running'); eq(st({ installing: 1 }), 'running'); });
+test('empty batch -> running', function() { eq(st({}), 'running'); });
+test('refreshBatch stores partial on the batch record', function() {
+    put('u_plugin_updater_batch', { u_batch_id: 'b_p', u_state: 'running' });
+    row({ batch: 'b_p', status: 'complete', started: '2026-12-21 08:00:00' });
+    row({ batch: 'b_p', status: 'cancelled', started: '2026-12-21 08:00:00' });
+    var log = new NPUInstallLog(); log._batchTableOk = function() { return true; };
+    eq(log.refreshBatch('b_p'), 'partial');
+    var b = table('u_plugin_updater_batch')[0];
+    eq(b.u_state, 'partial'); eq(b.u_complete, '1'); eq(b.u_cancelled, '1'); ok(!!b.u_ended_on, 'ended');
+});
+test('listBatches carries the state (selector)', function() {
+    row({ batch: 'b_l', status: 'complete', started: '2026-12-21 08:00:00' });
+    row({ batch: 'b_l', status: 'cancelled', started: '2026-12-21 08:00:00' });
+    table(LOG).forEach(function(x) { x.u_triggered_by = gs.getUserID(); x.sys_created_on = '2026-12-21 08:00:00'; });
+    put('u_plugin_updater_batch', { u_batch_id: 'b_l', u_total: '2', u_complete: '1', u_failed: '0', u_cancelled: '1' });
+    var log = new NPUInstallLog(); log._batchTableOk = function() { return true; }; log._fmtDateTime = function(x) { return x; };
+    var b = log.listBatches().data.batches[0];
+    eq(b.batch, 'b_l'); eq(b.state, 'partial'); eq(b.active, 0);
+});
+
+console.log('\nN08 — conditional write counts once');
+function snapOf(r) { return new NPUInstallLog().rowSnap(r.sys_id); }
+test('first writer wins, second writer with the same snapshot and values loses', function() {
+    var r = row({ batch: 'b_c', status: 'queued', started: '2026-12-21 08:00:00' });
+    var s1 = snapOf(r), s2 = snapOf(r), log = new NPUInstallLog();
+    var set = { u_status: 'cancelled', u_error_message: 'Cancelled by admin before the install started' };
+    eq(log.casRow(s1, set), true, 'first');
+    eq(log.casRow(s2, set), false, 'second');
+    eq(get(r).sys_mod_count, '1', 'one write');
+    ok(get(r).u_cas_token.length === 32, 'token is a GUID');
+});
+test('without the u_cas_token field casRow keeps the 1.7.2 rule', function() {
+    var r = row({ batch: 'b_c', status: 'queued', started: '2026-12-21 08:00:00' });
+    var log = new NPUInstallLog(); log._casTok = false;
+    eq(log.casRow(snapOf(r), { u_status: 'cancelled' }), true);
+    eq(get(r).u_cas_token, undefined, 'no token written');
+});
+test('cancelRemaining run twice on the same snapshot counts each row once', function() {
+    app('1.0.0');
+    row({ batch: 'b_c', status: 'queued', started: '2026-12-21 08:00:00' });
+    row({ batch: 'b_c', status: 'queued', started: '2026-12-21 08:00:00' });
+    var log = new NPUInstallLog(), rows = log.activeRows('b_c', 'queued');
+    // Due scrittori concorrenti: entrambi hanno letto le righe prima delle scritture.
+    var shared = { mods: {}, states: null };
+    var origActive = NPUInstallLog.prototype.activeRows;
+    NPUInstallLog.prototype.activeRows = function() { return rows.map(function(x) { var o = {}; for (var k in x) { o[k] = x[k]; } return o; }); };
+    try {
+        var a = new NPUReconciler(); a.loadOps = function() { return {}; };
+        var b = new NPUReconciler(); b.loadOps = function() { return {}; };
+        var ra = a.cancelRemaining('b_c').data, rb = b.cancelRemaining('b_c').data;
+        eq(ra.cancelled + rb.cancelled, 2, 'cancelled in total');
+        eq(rb.changed, 2, 'second writer sees changed rows');
+    } finally { NPUInstallLog.prototype.activeRows = origActive; }
+});
+
+console.log('\nN06 — batch opened by the Installing KPI');
+var ME = '6816f79cc0a8016401c5a33be04be441', OTHER = 'bbbb0000000000000000000000000002';
+function active(running) {
+    var shared = { mods: {}, states: null };
+    shared.mods.reconciler = { liveInstallWorkers: function() { return running || []; } };
+    return new NPUInstallLog(undefined, shared).activeBatch().data;
+}
+function lrow(batch, status, user, started, pid) {
+    return put(LOG, { u_session_id: batch, u_store_app_id: APP, u_status: status, u_triggered_by: user,
+        u_started_at: started, u_progress_id: pid || '', sys_created_on: started });
+}
+test('row whose worker is running wins, even from another user', function() {
+    var W = 'cccc0000000000000000000000000003';
+    lrow('b_mine_new', 'queued', ME, '2026-12-21 09:00:00');
+    lrow('b_other', 'installing', OTHER, '2026-12-21 08:00:00', W);
+    var d = active([W]); eq(d.batch, 'b_other'); eq(d.external, false);
+});
+test('installing batch beats a newer queued-only batch', function() {
+    lrow('b_inst', 'installing', ME, '2026-12-21 08:00:00');
+    lrow('b_wait', 'queued', ME, '2026-12-21 09:00:00');
+    eq(active([]).batch, 'b_inst');
+});
+test('legacy in_progress counts as installing', function() {
+    lrow('b_leg', 'in_progress', ME, '2026-12-21 07:00:00');
+    lrow('b_wait', 'queued', ME, '2026-12-21 09:00:00');
+    eq(active([]).batch, 'b_leg');
+});
+test('queued batch when nothing is installing', function() {
+    lrow('b_wait', 'queued', ME, '2026-12-21 09:00:00');
+    lrow('b_done', 'complete', ME, '2026-12-21 10:00:00');
+    eq(active([]).batch, 'b_wait');
+});
+test('running worker not in the log -> external', function() {
+    lrow('b_done', 'complete', ME, '2026-12-21 10:00:00');
+    var d = active(['dddd0000000000000000000000000004']); eq(d.batch, ''); eq(d.external, true);
+});
+test('nothing running, nothing active -> empty, not external', function() {
+    var d = active([]); eq(d.batch, ''); eq(d.external, false);
 });
 
 console.log('\n' + (count - failures) + '/' + count + ' passed');

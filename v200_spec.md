@@ -216,9 +216,13 @@ The result is shown in the confirm dialog and stored on the batch.
 | N02 ✔ | med | SI `getBatchStatus` / UI Monitor | KPI filter and "Show only failures" work client-side on the first 500 rows (ROW_CAP, by name). | Server-side `status` filter and pagination, or non-complete rows first. |
 | N03 ✔ | med | UI `handleTrigger` | `attachWorker` result ignored; on timeout/`ok:false` the row keeps the claim without pid and later fails as "never launched". | Retry `attachWorker`, then `findLaunch`, warn in the Launch view. |
 | N04 ✔ | med | UI Steps 1–2 | `impactError` / `queueHealthError` never read: impact failure is silent. | Banner "Dependency impact unavailable". |
-| N05–N09 | low | | Refresh not view-aware; Installing KPI opens the wrong batch; complete+cancelled batch says "All updates installed" (needs `partial`); `_casRow` double counts; `isTransient` too broad. | See review notes. |
+| N05 ✔ | low | UI top-bar Refresh | Always reloaded the Home, even from the Monitor, which stayed still; the Monitor batch selector was never reloaded (§5.7). | View-aware Refresh; selector reloaded when the batch state changes. |
+| N06 ✔ | low | SI `activeBatch` / UI Installing KPI | The KPI counts every running CICD worker; the click opened the user's latest batch with any active row (often a queued-only batch, or none). | Batch of the running worker first, then installing, then queued; `external` when the install is not ours. |
+| N07 ✔ | low | SI `batchState` / UI `batchSummary` | Complete + cancelled (no failed) was `complete`: "All updates installed". | `partial`; summary "Partially installed". |
+| N08 ✔ | low | SI `casRow` | A writer whose `updateMultiple` matched nothing still returned true when another writer had written the same values: double counts. | Per-write token `u_cas_token`. |
+| N09 ✔ | low | UI `isTransient` | The bare words "another" / "in progress" retried permanent errors 8 times and hid the cause. | 409/429/503, or an explicit busy-queue message. |
 
-✔ = fixed. N01–N04 are fixed in step 0.4a (§5.8); N05–N09 are still open (step 0.4b).
+✔ = fixed. N01–N04 are fixed in step 0.4a (§5.8), N05–N09 in step 0.4b (§5.9).
 
 ### 5.3 Deferred v1.7.2 findings (§19.15) — all re-confirmed present on 2026-12-21
 - Script Include: S8, S9, S10, S11, S12, S13, S14, S16, S17, S18, S20, S21 (S19 to verify).
@@ -307,6 +311,25 @@ On `release/2.0`. Update set *Now Plugin Updater 2.0.0 - Phase 0.4* (local, in p
 **Tools** (AR6): `tools/harness.js` — the modules in Node on an in-memory emulation of the Glide APIs (8 N01 tests, 7 N02 tests); `tools/build_bundle.js` — deploy bundle with length and SHA-256 per file.
 
 **Verified:** `tools/check.js` and `tools/harness.js` (15/15); deploy verified by length and SHA-256 against `src/`; read-only smoke test of `getBatchStatus` (filter, window, `bad_request`, `maxUpdated`) and of the Monitor filters (request carries `status`) on the 130-app legacy batch; N01 on the instance with test data on the step 0.3 batch (complete with kept reason; Superseded with a synthetic newer row, written once; data restored, synthetic row deleted); N03/N04 in the browser with simulated responses and a fake app (no write reached the instance, CICD POST simulated).
+
+### 5.9 Step 0.4b — outcome bugs N05–N09 ✔ (2026-12-21)
+On `release/2.0`. Same update set as 0.4a, *Now Plugin Updater 2.0.0 - Phase 0.4*, on `demobcrmeraptor172149`. One new field (`u_cas_token`); no new table, ACL or choice (`partial` already existed); `apiVersion` stays `2.0.0`.
+
+**N05 — view-aware Refresh** (UI). The top-bar Refresh calls `refreshCurrentView()`: in the Monitor it does what "Refresh now" does (reconcile, queue health) and reloads the batch selector; elsewhere it reloads the Home data (in the Wizard `afterAppsReload` redraws steps 1–2). **§5.7 defect:** `pollMonitor` reloads the selector when the batch state changes (e.g. `running` → `complete`); `listBatches` returns `state` (same rule as the Monitor) and the selector labels `running`, `partial`, `cancelled`.
+
+**N06 — Installing KPI** (`NPUInstallLog.activeBatch`). Order: (1) a log row, of any user, whose `u_progress_id` is a running CICD worker; (2) the user's batch with an `installing`/`in_progress` row (latest `u_started_at`); (3) the user's batch with a `queued` row; (4) none, with `external: true` when workers are running. UI: with `external` the Monitor opens with "The install running now was started outside Now Plugin Updater"; a batch not among the user's 20 is added to the selector. Guide text updated.
+
+**N07 — `partial`** (`NPUInstallLog.batchState`, used by the Monitor, `refreshBatch` and `listBatches`). Final batch: complete > 0 and (failed > 0 or cancelled > 0) → `partial`; complete = 0 and failed > 0 → `failed`; only cancelled → `cancelled`; only complete → `complete`. Summary: "Finished with failures" when failed > 0, otherwise "Partially installed". Existing records are recomputed when their batch is touched again; the Monitor computes the state from the counts.
+
+**N08 — conditional write** (`NPUInstallLog.casRow`). `sys_mod_count` does not tell the writers apart: the loser re-reads the +1 written by the winner. Each write now sets a unique token (`gs.generateGUID()`) in the new field `u_plugin_updater_install_log.u_cas_token` (string 40, "CAS Token"); a writer wins only if it re-reads its own token. The condition (status and message read in the snapshot) is unchanged. Without the field (partial update set) `casRow` keeps the 1.7.2 rule instead of failing every write.
+
+**N09 — transient launch errors** (UI `isTransient`). HTTP 409/429/503 stay transient (409 = single-flight conflict). Other statuses only with `mutex`, `enqueue`, `try again`, or "another/an operation|install|upgrade … in progress|running". A 400 naming "another application" now fails at once with its message. Out of scope, still open: `retryOrFail` re-POSTs without `offering` (v172 backlog).
+
+**Deployed:** field `u_cas_token` (`sys_dictionary` + `sys_documentation`, `sys_scope=global`); `NPUInstallLog` and `pgi_plugin_updater` verified by length and SHA-256 against `src/`. The update set holds 8 app entries (0.4a: 3 Script Includes and the UI Page; 0.4b: dictionary and label of `u_cas_token`) plus entries the platform captures into the admin's current set: 2 `Task Filter` entries (`dynamic_schedule_task_filter_*`, re-captured every hour at :35, cannot be moved to Default: the move is ignored) were deleted from the set; 8 `MetricBase Dashboard Stats` entries were moved to Default, and 6 more were captured again during the browser tests. Before the set is closed, list and remove every entry that is not app metadata. The Phase 0.3 set holds the same kind of entries (8 MetricBase, 2 Task Filter, 1 ECC Queue Authorization Policy): to check before packaging (Phase 7).
+
+**Verified:** `tools/check.js`; `tools/harness.js` 34/34 (19 new: N07 rule, `refreshBatch` and `listBatches` state; N08 two writers on one snapshot, `cancelRemaining` twice, missing field; N06 priorities and `external`). Read-only on the instance: the two step 0.3 batches keep `cancelled` and `complete`; `activeBatch` empty, not external; `listBatches` carries `state`; the monitor job runs on the new code without errors. Browser with simulated responses: N05 (Refresh in the Monitor = reconcile + selector, no Home reload; in the Guide = Home reload), §5.7 + N07 (selector `running` → `partial`, "Partially installed"), N06 (another user's batch selected; external notice, cleared on reopen), N09 (400 "another application": 1 POST, failed at once; 409: retried).
+
+**Incident during testing.** A first browser run removed its routes before leaving the page; a `beforeunload` dialog kept the page alive and one 409 retry reached the real CICD API for the fake app id. The platform created one failed `sys_execution_tracker` ("Unable to process schema and dependencies"); no worker, no log or batch row, queue healthy. The test now clears `onbeforeunload`, goes to `about:blank` and only then removes its routes. The failed tracker was left in place.
 
 ---
 

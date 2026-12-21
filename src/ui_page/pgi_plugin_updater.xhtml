@@ -388,6 +388,7 @@ html,body{background:#f5f5f7;margin:0}
     <!-- MONITOR (server-side, persistent) -->
     <div class="view" data-view="monitor">
       <div class="section-title">Installation Monitor</div>
+      <div id="mon-ext"></div>
       <div id="mon-queue"></div>
       <div class="info-box">Installs run on the server. You can close this page and reopen it later &#8212; this monitor reloads your most recent batch automatically.</div>
       <div class="filter-bar">
@@ -410,7 +411,7 @@ html,body{background:#f5f5f7;margin:0}
         </div>
         <div class="guide-section mt16">
           <h3>1 &#183; Home</h3>
-          <p>Shows the instance name and release, its data center and database, the signed-in admin, and the last upgrade date, plus four app indicators that reconcile:&#160;<strong>Apps</strong>&#160;(total managed = up&#8209;to&#8209;date + updates available),&#160;<strong>Up to Date</strong>,&#160;<strong>Updates Available</strong>, and&#160;<strong>Installing</strong>&#160;(running right now). Use&#160;<strong>Start Wizard</strong>&#160;to begin,&#160;<strong>Refresh Data</strong>&#160;to reload, or&#160;<strong>Monitor installs</strong>&#160;to open the monitor. Clicking the&#160;<strong>Installing</strong>&#160;card opens the batch currently running.</p>
+          <p>Shows the instance name and release, its data center and database, the signed-in admin, and the last upgrade date, plus four app indicators that reconcile:&#160;<strong>Apps</strong>&#160;(total managed = up&#8209;to&#8209;date + updates available),&#160;<strong>Up to Date</strong>,&#160;<strong>Updates Available</strong>, and&#160;<strong>Installing</strong>&#160;(running right now). Use&#160;<strong>Start Wizard</strong>&#160;to begin,&#160;<strong>Refresh Data</strong>&#160;to reload, or&#160;<strong>Monitor installs</strong>&#160;to open the monitor. Clicking the&#160;<strong>Installing</strong>&#160;card opens the batch currently running; if that install was started outside Now Plugin Updater, the Monitor says so and shows the install queue.</p>
         </div>
         <div class="guide-section mt16">
           <h3>2 &#183; Wizard &#8212; Discover</h3>
@@ -756,7 +757,12 @@ html,body{background:#f5f5f7;margin:0}
     var hq=$('home-queue'); if(hq){ hq.onclick=function(){ openMonitor(S.currentBatch||''); }; }
     var ip=$('kpi-inprogress');
     if(ip && inProg>0){
-      ip.onclick=function(){ ajax('getActiveBatch',{},function(e,d){ openMonitor((d&&d.batch)||''); }); };
+      // 2.0 (N06) — il server indica il batch che sta installando; external=true
+      // se l'install in corso non e' di Now Plugin Updater.
+      ip.onclick=function(){ ajax('getActiveBatch',{},function(e,d){
+        if(d && d.batch){ openMonitor(d.batch); }
+        else { openMonitor(S.currentBatch||'', { external: !!(d && d.external) }); }
+      }); };
       ip.onkeydown=function(e){ if(e.key==='Enter'||e.key===' '||e.keyCode===13||e.keyCode===32){ e.preventDefault(); ip.onclick(); } };
     }
   }
@@ -782,6 +788,19 @@ html,body{background:#f5f5f7;margin:0}
   }
 
   function refresh(){ S.loadedHome=true; loadHome(); }
+  // 2.0 (N05) — il Refresh della barra in alto ricaricava sempre la Home, anche
+  // dal Monitor, che restava fermo. Nel Monitor fa quello che fa Refresh now e
+  // ricarica anche l'elenco dei batch; altrove ricarica i dati della Home (che
+  // nel Wizard ridisegna i passi 1-2, afterAppsReload).
+  function refreshMonitor(){
+    S.monForce=true; startMonitorPolling();
+    if(S.currentBatch){ loadBatchList(S.currentBatch); }
+    if(!S.releasing){ S.queueResult=null; } loadQueueHealth();
+  }
+  function refreshCurrentView(){
+    if(monitorActive()){ refreshMonitor(); return; }
+    refresh();
+  }
 
   // ---- STORE SYNC ----
   // Il server avvia la sync con uno Scheduled Job "Run Once" (non con un evento:
@@ -1754,10 +1773,15 @@ html,body{background:#f5f5f7;margin:0}
       });
   }
   function trigErr(r){ return (r.body&&r.body.result&&r.body.result.error) || (r.body&&r.body.error&&(r.body.error.message||r.body.error.detail)) || ('HTTP '+r.status); }
+  // 2.0 (N09) — le sole parole "another" o "in progress" bastavano a ritentare
+  // 8 volte un errore definitivo (per esempio un 400 che nomina "another
+  // application"), e il messaggio finale ne nascondeva la causa. 409/429/503
+  // restano temporanei (409 = conflitto dell'API single-flight); gli altri codici
+  // solo con un messaggio esplicito di coda occupata.
+  var TRANSIENT_RE=/mutex|enqueue|try again|\b(another|an)\s+(operation|install\w*|upgrade)\b.*\b(in progress|running)\b/;
   function isTransient(status, msg){
     if(status===409||status===429||status===503) return true;
-    var m=(''+msg).toLowerCase();
-    return m.indexOf('enqueue')>-1 || m.indexOf('mutex')>-1 || m.indexOf('in progress')>-1 || m.indexOf('try again')>-1 || m.indexOf('another')>-1;
+    return TRANSIENT_RE.test((''+msg).toLowerCase());
   }
   function handleTrigger(L, item, ctl, r, done, attempt, withOffering){
     if(r.status===200||r.status===201){
@@ -1933,8 +1957,13 @@ html,body{background:#f5f5f7;margin:0}
 
   // ---- MONITOR (server-side, persistent across close/reopen) ----
   function monitorActive(){ var el=document.querySelector('.view[data-view="monitor"]'); return !!(el && el.classList.contains('active')); }
-  function openMonitor(batch){
+  function openMonitor(batch, opts){
     showView('monitor');
+    var ex=$('mon-ext');
+    if(ex){ ex.innerHTML=(opts&&opts.external)
+      ? '<div class="alert npu-alert-info" role="status"><div><strong>The install running now was started outside Now Plugin Updater</strong> '
+        + '(for example from the Application Manager). Its state is shown in the install queue below.</div></div>'
+      : ''; }
     if(!S.releasing){ S.queueResult=null; }
     loadQueueHealth();   // v1.7.0: stato della coda a ogni apertura
     if(batch){ selectMonBatch(batch); loadBatchList(batch); startMonitorPolling(); }
@@ -1957,17 +1986,23 @@ html,body{background:#f5f5f7;margin:0}
       if(!batches.length){ var o0=document.createElement('option'); o0.value=''; o0.textContent='(no batches)'; sel.appendChild(o0); return; }
       // Con più batch nello stesso giorno la sola data non li distingue: mostro
       // anche conteggio ed esito.
+      var found=false;
       for(var i=0;i<batches.length;i++){
         var b=batches[i], o=document.createElement('option');
         var bits=[];
         if(b.total){ bits.push(b.total+' apps'); }
+        // 2.0 (§5.7, N07) — lo stato viene dal server (stessa regola del Monitor).
+        var bst=b.state||(b.active?'running':'');
         if(b.failed){ bits.push(b.failed+' failed'); }
-        else if(b.active){ bits.push('running'); }
+        else if(bst==='running'||bst==='partial'||bst==='cancelled'){ bits.push(bst); }
         o.value=b.batch;
         o.textContent=(b.started||b.batch)+(bits.length?(' · '+bits.join(' · ')):'');
-        if(b.batch===selected){ o.selected=true; }
+        if(b.batch===selected){ o.selected=true; found=true; }
         sel.appendChild(o);
       }
+      // 2.0 (N06) — il batch aperto puo' non essere tra i 20 dell'utente (per
+      // esempio un batch di un altro admin aperto dal KPI Installing).
+      if(selected && !found){ var ox=document.createElement('option'); ox.value=selected; ox.textContent=selected; ox.selected=true; sel.insertBefore(ox, sel.firstChild); }
     });
   }
   function monIsActive(d){ var c=(d&&d.counts)||{}; return ((c.installing||0)>0) || ((c.queued||0)>0); }
@@ -2012,6 +2047,11 @@ html,body{background:#f5f5f7;margin:0}
         return;
       }
       S.monFails=0; S.monRefreshNote='';
+      // 2.0 (§5.7) — il selettore dei batch e' caricato all'apertura del Monitor:
+      // a batch finito restava "running". Si ricarica quando lo stato cambia.
+      var prevSt=(S.monStatusFor===batch)?S.monStatus:null;
+      S.monStatusFor=batch; S.monStatus=d.status;
+      if(prevSt && prevSt!==d.status){ loadBatchList(batch); }
       if(full){ S.monDepsBatch=batch; }
       mergeMonDeps(d, full);
       renderMonitorIfChanged(d);
@@ -2266,7 +2306,8 @@ html,body{background:#f5f5f7;margin:0}
     if(c.failed){ text.push(c.failed+' failed'); }
     if(c.cancelled){ text.push(c.cancelled+' cancelled'); }
     if(bs==='complete'){ title='All updates installed'; }
-    else if(bs==='partial'){ cls='summary-warn'; ico='!'; title='Finished with failures'; }
+    // 2.0 (N07) — partial anche con righe complete e cancellate, senza fallite.
+    else if(bs==='partial'){ cls='summary-warn'; ico='!'; title=c.failed?'Finished with failures':'Partially installed'; }
     else if(bs==='failed'){ cls='summary-bad'; ico='✕'; title='All updates failed'; }
     else { cls='summary-warn'; ico='⊘'; title='Batch cancelled'; }
     var extra = c.failed ? ' <button class="link-btn" id="mon-onlyfailed">Show only failures</button>' : '';
@@ -2509,7 +2550,7 @@ html,body{background:#f5f5f7;margin:0}
     $('tab-monitor').onclick=function(){ openMonitor(S.currentBatch||''); };
     $('tab-guide').onclick=function(){ showView('guide'); };
     var gf=$('guide-foot'); if(gf){ gf.textContent='Now Plugin Updater v'+S.version+' · by Gianmario Marongiu'; }
-    $('btn-refresh').onclick=refresh;
+    $('btn-refresh').onclick=refreshCurrentView;
     // Debounce: senza, ogni carattere digitato ricostruisce l'intera tabella.
     $('sel-filter').oninput=debounce(function(){ resetPage('sel'); renderSelect(); }, 150);
     $('sel-scope').onchange=function(){ resetPage('sel'); renderSelect(); };
@@ -2521,9 +2562,9 @@ html,body{background:#f5f5f7;margin:0}
     // w1-next / w1-cancel sono resi dentro renderWizard1(): agganciati là.
     $('launch-monitor').onclick=function(){ openMonitor(S.currentBatch||''); };
     $('launch-home').onclick=function(){ showView('home'); refresh(); };
-    $('mon-batch').onchange=function(){ selectMonBatch(this.value); S.monFilter=''; resetPage('mon'); startMonitorPolling(); };
+    $('mon-batch').onchange=function(){ var ex=$('mon-ext'); if(ex){ ex.innerHTML=''; } selectMonBatch(this.value); S.monFilter=''; resetPage('mon'); startMonitorPolling(); };
     wireMonitor();   // v1.7.1 (O4): handler del Monitor agganciati una volta sola
-    $('mon-refresh').onclick=function(){ S.monForce=true; startMonitorPolling(); if(!S.releasing){ S.queueResult=null; } loadQueueHealth(); };
+    $('mon-refresh').onclick=refreshMonitor;
     $('mon-cancel').onclick=cancelQueued;
     // v1.7.0 — un solo handler per la scheda della coda (event delegation): i
     // pulsanti vengono ricreati a ogni render.
