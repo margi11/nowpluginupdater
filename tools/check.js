@@ -122,6 +122,67 @@ function xmlWellFormed(xml) {
     return res;
 }
 
+// ---- 2b. UI Page: HTML solo con h() (AR3, 0.8a) --------------------------------
+// Regole: (1) esc() si chiama solo dentro h(); (2) h(): primo argomento costante, tanti {} quanti sono i valori;
+// (3) nessun template literal ne' ${ } (Jelly valuta ${...} nel documento); (4) innerHTML non si assegna con una
+// concatenazione che contiene valori dinamici: si usa h().
+function constStr(n) {
+    if (n.type === 'Literal' && typeof n.value === 'string') return n.value;
+    if (n.type === 'BinaryExpression' && n.operator === '+') {
+        var a = constStr(n.left), b = constStr(n.right);
+        return (a === null || b === null) ? null : a + b;
+    }
+    return null;
+}
+function isStaticOperand(n) {
+    if (n.type === 'Literal') return true;
+    if (n.type === 'ConditionalExpression') return isStaticOperand(n.consequent) && isStaticOperand(n.alternate);
+    if (n.type === 'BinaryExpression' && n.operator === '+') return isStaticOperand(n.left) && isStaticOperand(n.right);
+    return false;
+}
+function uiHtmlRules(file, js, ast, base) {
+    var fnStack = [];
+    function at(n) { return base + lineOf(js, n.start) - 1; }
+    function visit(n) {
+        if (!n || typeof n.type !== 'string') return;
+        var isFn = n.type === 'FunctionDeclaration' || n.type === 'FunctionExpression';
+        if (isFn) fnStack.push(n.id ? n.id.name : '');
+        if (n.type === 'TemplateLiteral') fail(file, at(n), 'template literal (Jelly evaluates ${...} in the document; use h())');
+        if (n.type === 'Literal' && typeof n.value === 'string' && n.value.indexOf('${') >= 0) fail(file, at(n), 'string containing "${" (Jelly would evaluate it)');
+        if (n.type === 'CallExpression' && n.callee.type === 'Identifier') {
+            if (n.callee.name === 'esc' && fnStack.indexOf('h') < 0) {
+                fail(file, at(n), 'esc() outside the h() helper: build HTML with h(\'<td>{}</td>\', value) and raw(html) for safe fragments');
+            }
+            if (n.callee.name === 'h') {
+                var t = n.arguments.length ? constStr(n.arguments[0]) : null;
+                if (t === null) fail(file, at(n), 'h(): the first argument must be a constant string');
+                else {
+                    var holes = t.split('{}').length - 1;
+                    if (holes !== n.arguments.length - 1) fail(file, at(n), 'h(): ' + holes + ' placeholder(s) {} but ' + (n.arguments.length - 1) + ' value(s)');
+                }
+            }
+        }
+        if (n.type === 'AssignmentExpression' && n.left.type === 'MemberExpression' && !n.left.computed &&
+            (n.left.property.name === 'innerHTML' || n.left.property.name === 'outerHTML')) {
+            (function check(r) {
+                if (r.type === 'ConditionalExpression') { check(r.consequent); check(r.alternate); return; }
+                if (r.type === 'LogicalExpression') { check(r.left); check(r.right); return; }
+                if (r.type === 'BinaryExpression' && r.operator === '+' && !isStaticOperand(r)) {
+                    fail(file, at(r), 'innerHTML assigned a concatenation with dynamic values: build it with h()');
+                }
+            })(n.right);
+        }
+        for (var k in n) {
+            if (k === 'loc' || k === 'start' || k === 'end') continue;
+            var v = n[k];
+            if (Array.isArray(v)) { for (var i = 0; i < v.length; i++) visit(v[i]); }
+            else if (v && typeof v.type === 'string') visit(v);
+        }
+        if (isFn) fnStack.pop();
+    }
+    visit(ast);
+}
+
 function checkUiPage(file) {
     var src = fs.readFileSync(file, 'utf8');
     var re = /<script>([\s\S]*?)<\/script>/g;
@@ -135,7 +196,8 @@ function checkUiPage(file) {
             fail(file, 0, 'acorn not found: set NPU_ACORN to an acorn package path');
         } else {
             try {
-                acorn.parse(js, { ecmaVersion: 2020, sourceType: 'script' });
+                var uiAst = acorn.parse(js, { ecmaVersion: 2020, sourceType: 'script' });
+                uiHtmlRules(file, js, uiAst, base);
             } catch (e) {
                 fail(file, e.loc ? base + e.loc.line - 1 : base, 'JS parse error: ' + e.message);
             }

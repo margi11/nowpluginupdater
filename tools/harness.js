@@ -1253,7 +1253,7 @@ test('token field length: 39 characters, fits u_cas_token (40)', function() {
 console.log('\nP4 — impactBanner (UI)');
 var uiSrc = fs.readFileSync(path.join(ROOT, 'src', 'ui_page', 'pgi_plugin_updater.xhtml'), 'utf8');
 function bannerFor(appData) {
-    var m = uiSrc.match(/function impactBanner\(\)\{[\s\S]*?\n  \}\n/);
+    var m = uiSrc.match(/function impactBanner\(\)\{[\s\S]*?\n    \}\n/);
     if (!m) { throw new Error('impactBanner not found'); }
     var c = vm.createContext({ S: { appData: appData } });
     vm.runInContext(m[0] + '\nthis.out = impactBanner();', c);
@@ -1487,6 +1487,50 @@ test('UI: no free text goes to failRow/failRows; the codes reach the right call 
     ok(/ajax\('failRow',\{ log_sys_id:item\.logSysId, reason:reason\|\|'launch_failed', http_status:\(status\|\|''\) \}/.test(uiSrc), 'failRow params');
     ok(/failTrigger\(L, item, 'HTTP ' \+ r\.status \+ ' — ' \+ msg, done, 'http_rejected', r\.status\)/.test(uiSrc), 'http_rejected carries the status');
     ok(/Still rejected after '\+MAX\+' retries — ' \+ msg, done, 'retries_exhausted', status\)/.test(uiSrc), 'retries_exhausted carries the status');
+});
+
+// ---- 0.8a (c): helper h() con escaping di default (UI) ----
+console.log('\n0.8a — h() / raw() (escaping by default)');
+function uiHelpers() {
+    var parts = [/    function esc\(s\)\{[^\n]*\n/, /    function Raw\(s\)\{[^\n]*\n/, /    function raw\(v\)\{[^\n]*\n/, /    function h\(tpl\)\{[\s\S]*?\n    \}\n/].map(function(r) {
+        var m = uiSrc.match(r); if (!m) { throw new Error('helper not found: ' + r); } return m[0];
+    });
+    return vm.runInNewContext(parts.join('\n') + '\n({ h: h, raw: raw, esc: esc })', {});
+}
+test('h(): <, &, double and single quotes are escaped', function() {
+    var H = uiHelpers();
+    eq(H.h('<td>{}</td>', '<b>&"\'x</b>'), '<td>&lt;b&gt;&amp;&quot;\'x&lt;/b&gt;</td>');
+    eq(H.h('<a title="{}">', 'a"b onload="x'), '<a title="a&quot;b onload=&quot;x">');
+});
+test('h(): null, undefined, 0 and false', function() {
+    var H = uiHelpers();
+    eq(H.h('[{}][{}][{}][{}]', null, undefined, 0, false), '[][][0][false]');
+});
+test('h(): raw() inserts the fragment as is; a plain string with markup is escaped', function() {
+    var H = uiHelpers();
+    eq(H.h('<p>{}</p>', H.raw('<b>ok</b>')), '<p><b>ok</b></p>');
+    eq(H.h('<p>{}</p>', '<b>no</b>'), '<p>&lt;b&gt;no&lt;/b&gt;</p>');
+    eq(H.h('{}', H.raw(H.h('<i>{}</i>', '<x>'))), '<i>&lt;x&gt;</i>', 'a nested h() result goes through raw()');
+});
+test('h(): positional order, values are not re-scanned, a mismatch throws', function() {
+    var H = uiHelpers();
+    eq(H.h('{}-{}-{}', 'a', 'b', 'c'), 'a-b-c');
+    eq(H.h('<x>{}</x><y>{}</y>', '{}', 'z'), '<x>{}</x><y>z</y>', 'a value containing {} is not expanded');
+    eq(H.h('{}$&{}', '$1', '$&'), '$1$&$&amp;', 'replacement patterns in values stay literal (the & of the value is escaped)');
+    var threw = 0;
+    try { H.h('<a>{}</a>'); } catch (e) { threw++; }
+    try { H.h('<a>{}</a>', 'x', 'y'); } catch (e) { threw++; }
+    eq(threw, 2, 'too few and too many values both throw');
+});
+test('h(): raw(x) keeps the old concatenation semantics (raw(null) is "null" as in "a"+null)', function() {
+    var H = uiHelpers();
+    eq(H.h('{}', H.raw(null)), 'null'); eq(H.h('{}', H.raw(5)), '5');
+});
+test('UI source: no ${ and no backtick outside comments; esc() only inside h() (also enforced by tools/check.js)', function() {
+    var code = uiSrc.slice(uiSrc.indexOf('<script>'), uiSrc.lastIndexOf('</script>')).replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
+    ok(code.indexOf('${') < 0, 'no ${ in the script');
+    ok(code.indexOf('`') < 0, 'no backtick in the script');
+    eq((code.match(/\besc\(/g) || []).length, 2, 'esc( appears twice: the definition and the call inside h()');
 });
 
 console.log('\n' + (count - failures) + '/' + count + ' passed');
