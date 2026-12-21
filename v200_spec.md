@@ -212,13 +212,13 @@ The result is shown in the confirm dialog and stored on the batch.
 ### 5.2 Outcome bugs (new, from the 2026-12-21 review)
 | Id | Sev. | Where | Problem | Fix |
 |---|---|---|---|---|
-| N01 | high | SI `_reverifyPass` | A `failed` row **with pid** becomes `complete` when the same app is installed by another batch; `u_error_message` is wiped. `cancelled` rows with pid have no age limit. | For rows with pid, complete only if that pid's operation succeeded, or apply "no newer row for the same app"; never wipe the message ("Superseded: …"). |
-| N02 | med | SI `getBatchStatus` / UI Monitor | KPI filter and "Show only failures" work client-side on the first 500 rows (ROW_CAP, by name). | Server-side `status` filter and pagination, or non-complete rows first. |
-| N03 | med | UI `handleTrigger` | `attachWorker` result ignored; on timeout/`ok:false` the row keeps the claim without pid and later fails as "never launched". | Retry `attachWorker`, then `findLaunch`, warn in the Launch view. |
-| N04 | med | UI Steps 1–2 | `impactError` / `queueHealthError` never read: impact failure is silent. | Banner "Dependency impact unavailable". |
+| N01 ✔ | high | SI `_reverifyPass` | A `failed` row **with pid** becomes `complete` when the same app is installed by another batch; `u_error_message` is wiped. `cancelled` rows with pid have no age limit. | For rows with pid, complete only if that pid's operation succeeded, or apply "no newer row for the same app"; never wipe the message ("Superseded: …"). |
+| N02 ✔ | med | SI `getBatchStatus` / UI Monitor | KPI filter and "Show only failures" work client-side on the first 500 rows (ROW_CAP, by name). | Server-side `status` filter and pagination, or non-complete rows first. |
+| N03 ✔ | med | UI `handleTrigger` | `attachWorker` result ignored; on timeout/`ok:false` the row keeps the claim without pid and later fails as "never launched". | Retry `attachWorker`, then `findLaunch`, warn in the Launch view. |
+| N04 ✔ | med | UI Steps 1–2 | `impactError` / `queueHealthError` never read: impact failure is silent. | Banner "Dependency impact unavailable". |
 | N05–N09 | low | | Refresh not view-aware; Installing KPI opens the wrong batch; complete+cancelled batch says "All updates installed" (needs `partial`); `_casRow` double counts; `isTransient` too broad. | See review notes. |
 
-The review of 2026-12-21 confirmed N01–N04 **present** in the code (the earlier ✔ meant "confirmed", not "fixed"); none of N01–N09 is fixed yet.
+✔ = fixed. N01–N04 are fixed in step 0.4a (§5.8); N05–N09 are still open (step 0.4b).
 
 ### 5.3 Deferred v1.7.2 findings (§19.15) — all re-confirmed present on 2026-12-21
 - Script Include: S8, S9, S10, S11, S12, S13, S14, S16, S17, S18, S20, S21 (S19 to verify).
@@ -286,6 +286,27 @@ Covers AR1, AR5, AR7 and the batch table of §6 (O1). Commit `440064a` on `relea
 - Batch record without install: `createBatch` + Cancel queued (`b_mxx3d6yl_6816f79c`) → record created with `u_total=1`, closed `cancelled` with `u_cancelled=1` and `u_ended_on`.
 - Real install from the Wizard (`b_mxx3e9fz_6816f79c`): installed version 4.3.4; row `complete` with pid; batch record `complete`, `u_complete=1`, `u_ended_on` set (~75 s). The `cancelled` row of the same app in the previous batch stayed `cancelled` with its message.
 - Found: after the batch completes, the Monitor batch selector still labels it "running" (the list is not reloaded); to fix with N05.
+
+
+### 5.8 Step 0.4a — outcome bugs N01–N04 ✔ (2026-12-21)
+On `release/2.0`. Update set *Now Plugin Updater 2.0.0 - Phase 0.4* (local, in progress, 4 entries) on `demobcrmeraptor172149`. No new table, field or ACL; `apiVersion` stays `2.0.0` (O3).
+
+**N01 — re-verify rule** (`NPUReconciler._reverifyPass`). The installed version says the app is installed, not who installed it.
+- A `failed`/`cancelled` row **with pid** becomes `complete` only if there is **no newer row of the same app** in any batch (`_newerRow`: later `u_started_at`; a `cancelled` row without pid does not count, it never launched anything).
+- With a newer row the status is kept and the message becomes, once: `Superseded: the application was installed by a later batch (<batch>, <time>). Original reason: <message>`.
+- The message is never wiped: a row turned `complete` reads `Installed after re-check. Earlier: <message>`.
+- `cancelled` rows with pid are re-verified only for `REVERIFY_PID_DAYS` = 7 days (`u_completed_at`); before, no age limit.
+- Rows without pid: rule S5 (`_ownsInstall`) unchanged.
+
+**N02 — server-side filter and window** (`NPUInstallLog.batchStatus`, `getBatchStatus`). New optional parameters: `status` (CSV of `queued`, `installing` (+ legacy `in_progress`), `complete`, `failed`, `cancelled`), `offset`, `limit` (1–`ROW_CAP` = 500), `order` (`name` default, `active` = non-final rows first, each group by name). Invalid values → `bad_request`. New response fields: `rowsMatched`, `offset`, `limit`, `maxUpdated` (max `sys_updated_on` of the batch, UTC: the `since` token of PN1, returned but not used yet); `truncated` now means `rowsMatched > rows`. Without parameters the rows are those of 1.7.2. UI: the Monitor always asks `order=active`; KPI filters and "Show only failures" send `status` to the server; beyond 500 rows "Previous/Next 500" move the window. Column sorting stays client-side, within the window (no server `sort` parameter).
+
+**N03 — accepted launch** (UI `attachAccepted`). After an accepted CICD POST: up to 3 `attachWorker` attempts (`conflict` "different worker" counts as linked), then `findLaunch` (which links the found operation itself). If still unlinked the install counts as launched, is never re-POSTed, and the Launch view stays open with "launched, to be checked". The 120 s watchdog no longer marks an accepted install as failed.
+
+**N04 — silent errors** (UI). Wizard steps 1–2 show "Dependency impact unavailable" when `getUpdatableApps` returns `impactError`; the Home shows "Install queue status unavailable" on `queueHealthError` or queue status `unavailable`.
+
+**Tools** (AR6): `tools/harness.js` — the modules in Node on an in-memory emulation of the Glide APIs (8 N01 tests, 7 N02 tests); `tools/build_bundle.js` — deploy bundle with length and SHA-256 per file.
+
+**Verified:** `tools/check.js` and `tools/harness.js` (15/15); deploy verified by length and SHA-256 against `src/`; read-only smoke test of `getBatchStatus` (filter, window, `bad_request`, `maxUpdated`) and of the Monitor filters (request carries `status`) on the 130-app legacy batch; N01 on the instance with test data on the step 0.3 batch (complete with kept reason; Superseded with a synthetic newer row, written once; data restored, synthetic row deleted); N03/N04 in the browser with simulated responses and a fake app (no write reached the instance, CICD POST simulated).
 
 ---
 

@@ -153,13 +153,31 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
     //       dato per fallito, risposta persa) la cui app poi si installa. Righe
     //       chiuse nelle ultime 6 h, con una versione target.
     // Se la versione target risulta installata la riga diventa 'complete'.
+    //
+    // 2.0 (N01) — la versione installata dice che l'app e' installata, non CHI
+    // l'ha installata. Fino alla 1.7.2 una riga failed/cancelled con pid diventava
+    // 'complete' anche quando l'install era di un batch successivo, e il motivo
+    // originale veniva cancellato. Ora:
+    //  - riga con pid: 'complete' solo se non c'e' una riga piu' recente della
+    //    stessa app (_newerRow); se c'e', lo stato resta e il messaggio diventa
+    //    "Superseded: ..." (una volta sola), con il motivo originale;
+    //  - riga senza pid: regola S5 invariata (_ownsInstall);
+    //  - il messaggio non si azzera mai: "Installed after re-check. Earlier: ...";
+    //  - le cancelled con pid hanno un limite di eta' (REVERIFY_PID_DAYS).
+    REVERIFY_PID_DAYS: 7,
+    SUPERSEDED_PREFIX: 'Superseded: ',
+    RECHECK_PREFIX: 'Installed after re-check. ',
+
     _reverifyPass: function(status, batchFilter, verifyCache, touched) {
         var rows = [], seen = {}, self = this;
         function collect(withPid) {
             var g = new GlideRecord(self.LOG_TABLE);
             g.addQuery('u_status', status);
             g.addNotNullQuery('u_target_version');
-            if (withPid) { g.addNotNullQuery('u_progress_id'); }
+            if (withPid) {
+                g.addNotNullQuery('u_progress_id');
+                g.addQuery('u_completed_at', '>=', gs.daysAgoStart(self.REVERIFY_PID_DAYS));
+            }
             else { g.addQuery('u_completed_at', '>=', gs.hoursAgo(6)); }
             if (batchFilter) { g.addQuery('u_session_id', batchFilter); }
             g.orderByDesc('u_completed_at');
@@ -183,12 +201,54 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
             var r = rows[j];
             var v = this.verify(r.appId, r.target, verifyCache);
             if (!r.target || !v.matches) { continue; }
-            // v1.7.2 (S5) — una riga senza pid diventa 'complete' solo se
-            // l'installazione e' sua (vedi _ownsInstall).
-            if (!r.pid && !this._ownsInstall(r)) { continue; }
-            if (this._log().casRow(r, { u_status: 'complete', u_error_message: '' })) { n++; if (touched) { touched[r.batch] = true; } }
+            if (r.pid) {
+                // N01 — l'install e' di una riga piu' recente: questa resta com'e'.
+                var newer = this._newerRow(r);
+                if (newer) {
+                    if (r.msg.indexOf(this.SUPERSEDED_PREFIX) !== 0) {
+                        this._log().casRow(r, { u_error_message: this.supersededMessage(newer, r.msg) });
+                    }
+                    continue;
+                }
+            } else if (!this._ownsInstall(r)) {
+                // v1.7.2 (S5) — una riga senza pid diventa 'complete' solo se
+                // l'installazione e' sua (vedi _ownsInstall).
+                continue;
+            }
+            if (this._log().casRow(r, { u_status: 'complete', u_error_message: this.recheckMessage(r.msg) })) { n++; if (touched) { touched[r.batch] = true; } }
         }
         return n;
+    },
+
+    // N01 — riga piu' recente della stessa app, in qualsiasi batch. Non conta una
+    // riga annullata senza pid: non ha mai lanciato nulla, quindi non puo' essere
+    // sua l'install. Restituisce { batch, started } o null.
+    _newerRow: function(r) {
+        if (!r.appId || !r.started) { return null; }
+        var g = new GlideRecord(this.LOG_TABLE);
+        g.addQuery('u_store_app_id', r.appId);
+        g.addQuery('sys_id', '!=', r.id);
+        g.addQuery('u_started_at', '>', r.started);
+        var launched = g.addQuery('u_status', '!=', 'cancelled');
+        launched.addOrCondition('u_progress_id', 'ISNOTEMPTY', '');
+        g.orderByDesc('u_started_at');
+        g.setLimit(1);
+        g.query();
+        if (!g.next()) { return null; }
+        return { batch: '' + (g.getValue('u_session_id') || ''), started: '' + (g.getDisplayValue('u_started_at') || '') };
+    },
+
+    // Messaggi N01: il motivo originale resta sempre leggibile (campo da 1000 char).
+    supersededMessage: function(newer, msg) {
+        var head = this.SUPERSEDED_PREFIX + 'the application was installed by a later batch (' + newer.batch +
+                   (newer.started ? ', ' + newer.started : '') + ').';
+        return (msg ? head + ' Original reason: ' + msg : head).substring(0, 1000);
+    },
+
+    recheckMessage: function(msg) {
+        if (!msg) { return ''; }
+        if (msg.indexOf(this.RECHECK_PREFIX) === 0) { return msg.substring(0, 1000); }
+        return (this.RECHECK_PREFIX + 'Earlier: ' + msg).substring(0, 1000);
     },
 
     // v1.7.2 (S5) — una riga senza progress id ha davvero lanciato l'install?

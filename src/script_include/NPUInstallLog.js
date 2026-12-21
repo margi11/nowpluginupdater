@@ -269,9 +269,24 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
     //       limitava solo il rendering, non il payload.
     // batchStatus(batch, wantReconcile, activeDepsOnly) — parametri Ajax batch,
     // reconcile=1, deps=active (letti dal façade).
-    batchStatus: function(batch, wantReconcile, activeDepsOnly) {
+    //
+    // 2.0 (N02) — filtro e finestra lato server. Fino alla 1.7.2 il server
+    // restituiva le prime ROW_CAP righe per nome e il client filtrava quelle: in un
+    // batch oltre ROW_CAP, "Show only failures" e i filtri KPI perdevano righe.
+    // opts (tutti facoltativi; senza, la risposta e' quella della 1.7.2 piu' i
+    // campi nuovi):
+    //   status — CSV di stati UI (complete, failed, installing, queued, cancelled);
+    //   offset — prima riga della finestra (default 0);
+    //   limit  — righe della finestra (1..ROW_CAP, default ROW_CAP);
+    //   order  — 'name' (default) o 'active' (prima le righe non finali, poi le
+    //            finali, ciascun gruppo per nome).
+    // Campi nuovi: rowsMatched (righe che rispettano il filtro), offset, limit,
+    // maxUpdated (sys_updated_on massimo del batch: il token 'since' di PN1).
+    batchStatus: function(batch, wantReconcile, activeDepsOnly, opts) {
         batch = ('' + (batch || '')).trim();
         if (!batch) { return this._err('bad_request', 'batch required'); }
+        var win = this._statusWindow(opts || {});
+        if (win.error) { return this._err('bad_request', win.error); }
 
         // v1.6.6 — "Refresh now": con reconcile=1 il log viene prima allineato a
         // tracker/worker e versione installata (stessa logica del job), cosi' la
@@ -290,37 +305,51 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         // ---- Conteggi sull'intero batch (una query aggregata) ----
         var counts = this.batchCounts(batch);
 
-        // ---- Righe (limitate) ----
+        // ---- Righe: filtro e finestra (N02) ----
         var rows = [], progressIds = [];
-        var gr = new GlideRecord('u_plugin_updater_install_log');
-        gr.addQuery('u_session_id', batch);
-        gr.orderBy('u_app_name');
-        gr.setLimit(this.ROW_CAP);
-        gr.query();
-        while (gr.next()) {
-            var raw = gr.getValue('u_status') || 'queued';
-            var st = (raw === 'in_progress') ? 'installing' : raw;
-            if (['complete','failed','installing','cancelled','queued'].indexOf(st) < 0) { st = 'queued'; }
-            var pid = gr.getValue('u_progress_id');
-            var rowFinal = (st === 'complete' || st === 'failed' || st === 'cancelled');
-            var skipDeps = activeDepsOnly && rowFinal;
-            if (pid && !skipDeps) { progressIds.push(pid); }
-            rows.push({
-                logSysId:   gr.getUniqueValue(),
-                name:       gr.getValue('u_app_name'),
-                scope:      gr.getValue('u_app_scope') || '',
-                current:    gr.getValue('u_previous_version'),
-                latest:     gr.getValue('u_target_version'),
-                status:     st,
-                pct:        parseInt(gr.getValue('u_percent_complete'), 10) || 0,
-                // v1.7.1 (F05) — il claim di lancio e' un marcatore interno: in UI
-                // diventa una frase leggibile.
-                message:    this.isClaim(gr.getValue('u_error_message')) ? 'Being launched from the browser.' : ('' + (gr.getValue('u_error_message') || '')),
-                startedAt:  gr.getDisplayValue('u_started_at'),
-                _pid:       skipDeps ? '' : pid,
-                _skipDeps:  skipDeps,
-                _snapshot:  gr.getValue('u_dependency_snapshot')
-            });
+        var segs = this._statusSegments(batch, win);
+        var rowsMatched = 0;
+        for (var sg = 0; sg < segs.length; sg++) { rowsMatched += segs[sg].count; }
+        var skip = win.offset, take = win.limit;
+        for (var sx = 0; sx < segs.length && take > 0; sx++) {
+            var seg = segs[sx];
+            if (skip >= seg.count) { skip -= seg.count; continue; }
+            var gr = new GlideRecord(this.LOG_TABLE);
+            gr.addQuery('u_session_id', batch);
+            gr.addQuery('u_status', 'IN', seg.raw.join(','));
+            gr.orderBy('u_app_name');
+            gr.orderBy('sys_id');
+            gr.chooseWindow(skip, skip + take);
+            gr.query();
+            var got = 0;
+            while (gr.next()) {
+                got++;
+                var raw = gr.getValue('u_status') || 'queued';
+                var st = (raw === 'in_progress') ? 'installing' : raw;
+                if (['complete','failed','installing','cancelled','queued'].indexOf(st) < 0) { st = 'queued'; }
+                var pid = gr.getValue('u_progress_id');
+                var rowFinal = (st === 'complete' || st === 'failed' || st === 'cancelled');
+                var skipDeps = activeDepsOnly && rowFinal;
+                if (pid && !skipDeps) { progressIds.push(pid); }
+                rows.push({
+                    logSysId:   gr.getUniqueValue(),
+                    name:       gr.getValue('u_app_name'),
+                    scope:      gr.getValue('u_app_scope') || '',
+                    current:    gr.getValue('u_previous_version'),
+                    latest:     gr.getValue('u_target_version'),
+                    status:     st,
+                    pct:        parseInt(gr.getValue('u_percent_complete'), 10) || 0,
+                    // v1.7.1 (F05) — il claim di lancio e' un marcatore interno: in UI
+                    // diventa una frase leggibile.
+                    message:    this.isClaim(gr.getValue('u_error_message')) ? 'Being launched from the browser.' : ('' + (gr.getValue('u_error_message') || '')),
+                    startedAt:  gr.getDisplayValue('u_started_at'),
+                    _pid:       skipDeps ? '' : pid,
+                    _skipDeps:  skipDeps,
+                    _snapshot:  gr.getValue('u_dependency_snapshot')
+                });
+            }
+            take -= got;
+            skip = 0;
         }
 
         // ---- Dipendenze: un albero per tutto il batch (O2) ----
@@ -358,7 +387,11 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
             counts:   counts,
             rows:     rows,
             rowsShown: rows.length,
-            truncated: (counts.total > rows.length),
+            rowsMatched: rowsMatched,
+            offset:   win.offset,
+            limit:    win.limit,
+            truncated: (rowsMatched > rows.length),
+            maxUpdated: this._maxUpdated(batch),
             depsTruncated: tree.truncated,
             // v1.7.1 (N3) — ora del server nel fuso e formato dell'utente, come
             // "Checked" della scheda della coda: una sola convenzione per schermata.
@@ -742,6 +775,88 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
             counts.total += n0;
         }
         return counts;
+    },
+
+    // N02 — stati UI -> valori di u_status. 'installing' copre anche il legacy
+    // 'in_progress' (come batchCounts).
+    UI_STATUS_RAW: {
+        queued:     ['queued'],
+        installing: ['installing', 'in_progress'],
+        complete:   ['complete'],
+        failed:     ['failed'],
+        cancelled:  ['cancelled']
+    },
+
+    // N02 — valida i parametri della finestra. { status:[...], offset, limit, order } o { error }.
+    _statusWindow: function(opts) {
+        var out = { status: [], offset: 0, limit: this.ROW_CAP, order: 'name' };
+        var csv = ('' + (opts.status || '')).trim();
+        if (csv) {
+            var parts = csv.split(',');
+            for (var i = 0; i < parts.length; i++) {
+                var st = parts[i].trim();
+                if (!st) { continue; }
+                if (!this.UI_STATUS_RAW.hasOwnProperty(st)) { return { error: 'unknown status: ' + st }; }
+                if (out.status.indexOf(st) < 0) { out.status.push(st); }
+            }
+        }
+        if (opts.offset !== undefined && opts.offset !== null && ('' + opts.offset) !== '') {
+            var o = parseInt('' + opts.offset, 10);
+            if (isNaN(o) || o < 0) { return { error: 'offset must be a non-negative integer' }; }
+            out.offset = o;
+        }
+        if (opts.limit !== undefined && opts.limit !== null && ('' + opts.limit) !== '') {
+            var l = parseInt('' + opts.limit, 10);
+            if (isNaN(l) || l < 1) { return { error: 'limit must be a positive integer' }; }
+            out.limit = Math.min(l, this.ROW_CAP);
+        }
+        var ord = ('' + (opts.order || '')).trim();
+        if (ord) {
+            if (ord !== 'name' && ord !== 'active') { return { error: 'order must be name or active' }; }
+            out.order = ord;
+        }
+        return out;
+    },
+
+    // N02 — gruppi di righe nell'ordine della risposta, ciascuno con i valori
+    // grezzi di u_status e il numero di righe (una query aggregata).
+    _statusSegments: function(batch, win) {
+        var wanted = win.status.length ? win.status : ['queued', 'installing', 'complete', 'failed', 'cancelled'];
+        var groups = (win.order === 'active')
+            ? [['queued', 'installing'], ['complete', 'failed', 'cancelled']]
+            : [['queued', 'installing', 'complete', 'failed', 'cancelled']];
+        var byRaw = {};
+        var ag = new GlideAggregate(this.LOG_TABLE);
+        ag.addQuery('u_session_id', batch);
+        ag.groupBy('u_status');
+        ag.addAggregate('COUNT');
+        ag.query();
+        while (ag.next()) { byRaw['' + (ag.getValue('u_status') || '')] = parseInt(ag.getAggregate('COUNT'), 10) || 0; }
+        var segs = [];
+        for (var g = 0; g < groups.length; g++) {
+            var raw = [], n = 0;
+            for (var k = 0; k < groups[g].length; k++) {
+                var ui = groups[g][k];
+                if (wanted.indexOf(ui) < 0) { continue; }
+                var list = this.UI_STATUS_RAW[ui];
+                for (var j = 0; j < list.length; j++) {
+                    raw.push(list[j]);
+                    if (byRaw.hasOwnProperty(list[j])) { n += byRaw[list[j]]; }
+                }
+            }
+            if (raw.length) { segs.push({ raw: raw, count: n }); }
+        }
+        return segs;
+    },
+
+    // N02/PN1 — sys_updated_on massimo delle righe del batch (UTC), '' se vuoto.
+    _maxUpdated: function(batch) {
+        var ag = new GlideAggregate(this.LOG_TABLE);
+        ag.addQuery('u_session_id', batch);
+        ag.addAggregate('MAX', 'sys_updated_on');
+        ag.setGroup(false);
+        ag.query();
+        return ag.next() ? '' + (ag.getAggregate('MAX', 'sys_updated_on') || '') : '';
     },
 
     // Stato del batch dai conteggi: stessa regola del Monitor dalla 1.6.

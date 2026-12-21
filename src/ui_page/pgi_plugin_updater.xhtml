@@ -495,7 +495,7 @@ html,body{background:#f5f5f7;margin:0}
     // Filtro per status guidato dai KPI del Monitor (v1.6.5). Stringa vuota =
     // nessun filtro. Assorbe il precedente monOnlyFailed, che faceva la stessa
     // cosa per il solo stato 'failed' con uno stato separato da mantenere.
-    monFilter:'',
+    monFilter:'', monOffset:0,
     // Alberi di dipendenza per-riga aperti (v1.5.2, §6), per scope — separati
     // tra Step 1 e Step 2 così aprirne uno in una vista non apre l'altro.
     treeOpenW1:{}, treeOpenSel:{},
@@ -672,14 +672,25 @@ html,body{background:#f5f5f7;margin:0}
     ajax('getHomeData',{},function(e,d){
       // v1.7.2 (U2) — in caso di errore S.appData resta quello precedente: se il
       // Refresh fallisce durante lo Step 2, la lista del wizard non si svuota.
-      if(e || !d){ S.info={}; S.appData=normalizeApps(S.appData); S.queueHome=null; renderHome(e||'No data returned'); return; }
+      if(e || !d){ S.info={}; S.appData=normalizeApps(S.appData); S.queueHome=null; S.queueHomeError=''; renderHome(e||'No data returned'); return; }
       S.info=d.info||{};
       S.appData=normalizeApps(d.appData);
       S.queueHome=d.queueHealth||null;   // v1.7.0: { status, waiting }
+      S.queueHomeError=d.queueHealthError||'';   // 2.0 (N04)
       S.appsFetchedAt=new Date().getTime();
       renderHome(d.infoError||d.appsError||'');
       afterAppsReload();
     });
+  }
+
+  // 2.0 (N04) — getUpdatableApps restituisce impactError quando l'impatto delle
+  // dipendenze non si puo' calcolare: fino alla 1.7.2 il campo non veniva letto e
+  // i passi 1-2 sembravano dire "nessun'altra app".
+  function impactBanner(){
+    var a=S.appData||{};
+    if(!a.impactError) return '';
+    return '<div class="alert npu-alert-warn mt16" role="status"><div><strong>Dependency impact unavailable.</strong> '
+      + 'Other applications may be updated too. The confirmation dialog checks again before you launch.</div></div>';
   }
 
   function normalizeApps(d){
@@ -707,6 +718,12 @@ html,body{background:#f5f5f7;margin:0}
          + 'New installs will stay queued until the blocking operation is released. '
          + '<button class="link-btn" id="home-queue">Open the Monitor</button></div></div>')
       : '';
+    // 2.0 (N04) — stato della coda non leggibile: va detto, non nascosto.
+    if(!qAlert && (S.queueHomeError || (qh && qh.status==='unavailable'))){
+      qAlert='<div class="alert npu-alert-warn" role="status"><div><strong>Install queue status unavailable.</strong> '
+        + 'It is not known whether the platform install queue is processing installs. '
+        + '<button class="link-btn" id="home-queue">Check it in the Monitor</button></div></div>';
+    }
     var h=''
       + '<div class="version-banner">'
       +   '<div class="version-label">'+esc(info.instanceName||info.versionLabel||'ServiceNow')+'</div>'
@@ -1216,6 +1233,7 @@ html,body{background:#f5f5f7;margin:0}
       +   '<button class="btn btn-primary" id="w1-next">Next: Select &#8594;</button>'
       +   '<button class="btn btn-secondary" id="w1-cancel">Cancel</button>'
       + '</div>'
+      + impactBanner()
       + renderSuitePanel('w1-suite')
       + '<div class="card"><div class="tbl-wrap"><table><thead><tr>'
       + wth('name','Application')+wth('scope','Scope')+wth('current','Current &#8594; Latest')
@@ -1295,7 +1313,7 @@ html,body{background:#f5f5f7;margin:0}
       if(open){ rows+='<tr class="tree-row"><td colspan="5">'+rowDepTreeHtml(a.scope)+'</td></tr>'; }
     }
     if(all.length===0){ rows='<tr><td colspan="5" class="empty">No applications match your filter.</td></tr>'; }
-    var h=renderSuitePanel('sel-suite')
+    var h=impactBanner()+renderSuitePanel('sel-suite')
       + '<div class="card"><div class="tbl-wrap"><table><thead><tr>'
       + '<th style="width:36px"><input class="check" type="checkbox" id="sel-allcheck" aria-label="Select all matching applications" /></th>'
       + wth('name','Application')+wth('scope','Scope')+wth('current','Current &#8594; Latest')+wth('status','Status')
@@ -1652,7 +1670,7 @@ html,body{background:#f5f5f7;margin:0}
     $('launch-actions').style.display='flex';
     // Se tutto è partito, vai diretto al Monitor. Se qualcosa non è partito,
     // resta qui: i motivi sono su questa schermata e vanno letti.
-    if(L.batch && !L.failed && !L.skipped && !L.notQueued && !L.stopped){ openMonitor(L.batch); }
+    if(L.batch && !L.failed && !L.skipped && !L.notQueued && !L.unlinked && !L.stopped){ openMonitor(L.batch); }
   }
 
   function launchOne(L, item, done){
@@ -1662,6 +1680,8 @@ html,body{background:#f5f5f7;margin:0}
     // il mancato avvio. Se la POST era arrivata, il passaggio di riverifica
     // delle righe 'failed' (F08) la porta a 'complete' quando l'app si installa.
     var guard=setTimeout(function(){
+      // N03 — install gia' accettata: non e' un mancato avvio.
+      if(ctl.accepted && !ctl.aborted){ unlinkedLaunch(L, item, ctl, advance); return; }
       ctl.aborted=true;
       if(ctl.current){ try{ ctl.current.abort(); }catch(eA){} }
       failTrigger(L, item, 'The install took too long to launch (no answer within 120 seconds).', advance);
@@ -1742,7 +1762,7 @@ html,body{background:#f5f5f7;margin:0}
   function handleTrigger(L, item, ctl, r, done, attempt, withOffering){
     if(r.status===200||r.status===201){
       var pid=r.body&&r.body.result&&r.body.result.links&&r.body.result.links.progress&&r.body.result.links.progress.id;
-      if(pid){ ajax('attachWorker',{ log_sys_id:item.logSysId, progress_id:pid }, function(){ if(!ctl.aborted){ L.triggered++; } done(); }); return; }
+      if(pid){ attachAccepted(L, item, ctl, pid, done); return; }
       failTrigger(L, item, 'The install was accepted but no progress ID was returned, so it cannot be tracked.', done); return;
     }
     var msg=trigErr(r);
@@ -1753,6 +1773,46 @@ html,body{background:#f5f5f7;margin:0}
     }
     if(isTransient(r.status, msg)){ retryOrFail(L, item, ctl, done, attempt, msg); return; }
     failTrigger(L, item, 'HTTP ' + r.status + ' — ' + msg, done);
+  }
+  // 2.0 (N03) — la POST e' stata accettata: l'install parte comunque, quindi
+  // non si ripete mai. Fino alla 1.7.2 il risultato di attachWorker era ignorato:
+  // con un timeout o ok:false la riga restava col claim e senza pid, e dopo 60
+  // minuti falliva come "never launched". Ora: fino a 3 tentativi, poi findLaunch
+  // (che collega da solo l'operazione trovata); se neanche quello riesce, la riga
+  // resta da verificare e la Launch view lo dice.
+  var ATTACH_TRIES=3;
+  function attachAccepted(L, item, ctl, pid, done){
+    ctl.accepted=true;
+    var tries=0;
+    function linked(){ if(ctl.aborted) return; ctl.aborted=true; L.triggered++; done(); }
+    function attempt(){
+      ajax('attachWorker',{ log_sys_id:item.logSysId, progress_id:pid }, function(e,d,env){
+        if(ctl.aborted) return;
+        if(!e){ linked(); return; }
+        // La riga ha gia' un pid (trovato da findLaunch): e' collegata.
+        if(env && env.code==='conflict' && d && d.reason==='different worker'){ linked(); return; }
+        tries++;
+        if(tries<ATTACH_TRIES){ renderLaunch('Recording the install on its row… (retry '+tries+'/'+(ATTACH_TRIES-1)+')'); setTimeout(attempt, 1500*tries); return; }
+        ajax('findLaunch',{ log_sys_id:item.logSysId }, function(e2,f){
+          if(ctl.aborted) return;
+          if(!e2 && f && f.found){ linked(); return; }
+          unlinkedLaunch(L, item, ctl, done);
+        });
+      });
+    }
+    attempt();
+  }
+  // L'install e' accettata ma non collegata alla sua riga: conta come lanciata,
+  // il job la riverifica con la versione installata. Avviso nella Launch view.
+  function unlinkedLaunch(L, item, ctl, done){
+    if(ctl.aborted) return;
+    ctl.aborted=true;
+    L.triggered++;
+    L.unlinked=(L.unlinked||0)+1;
+    L.errors.push({ key:item.logSysId || ('u'+L.errors.length), kind:'unlinked', name:(item.app&&item.app.name)||'(unknown application)',
+      scope:(item.app&&item.app.scope)||'', target:(item.app&&item.app.latest)||'',
+      message:'The install was accepted but could not be linked to its row. It is not launched again: the Monitor checks it automatically against the installed version.' });
+    done();
   }
   // F07 — risposta persa: la POST puo' essere stata accettata. Si chiede al server
   // prima di ripeterla; se il server non risponde non si ripete alla cieca.
@@ -1817,6 +1877,7 @@ html,body{background:#f5f5f7;margin:0}
     if(L.failed){ bits.push(L.failed+' failed to launch'); }
     if(L.skipped){ bits.push(L.skipped+' skipped'); }
     if(L.notQueued){ bits.push(L.notQueued+' not queued'); }
+    if(L.unlinked){ bits.push(L.unlinked+' to be checked'); }
     var errs=L.errors||[];
     var h='<div class="info-box">Launching <strong>'+esc(L.total)+'</strong> install(s) with your session. When launching completes you can close the tab &#8212; installs continue on the server and are tracked on the Monitor page.</div>'
       + (L.stopped==='session'?('<div class="alert alert-danger" role="alert"><div><strong>'+esc(SESSION_MSG)+'</strong></div></div>'):'')
@@ -1834,7 +1895,7 @@ html,body{background:#f5f5f7;margin:0}
         var e=errs[i], open=!!L.whyOpen[e.key], isFail=(e.kind==='failed'||e.kind==='session');
         rows+='<tr><td class="col-name">'+esc(e.name)+'</td>'
             + '<td class="col-scope">'+esc(e.scope)+'</td>'
-            + '<td>'+statusPill(isFail?'failed':'cancelled')+'</td>'
+            + '<td>'+statusPill(isFail?'failed':(e.kind==='unlinked'?'queued':'cancelled'))+'</td>'
             + '<td><button class="why-btn" data-lwhy="'+esc(e.key)+'" aria-expanded="'+(open?'true':'false')+'">'
             +   (isFail?'Why failed':'Details')+'<span class="chev" aria-hidden="true">&#9660;</span></button></td></tr>';
         if(open){
@@ -1846,9 +1907,12 @@ html,body{background:#f5f5f7;margin:0}
         }
       }
       // Conta le app, non le voci: la voce della sessione scaduta ne copre piu' d'una.
-      var notStarted=L.failed+L.skipped+L.notQueued;
+      var notStarted=L.failed+L.skipped+L.notQueued, unl=L.unlinked||0;
+      // N03 — le install non collegate sono partite: titolo distinto.
+      var errTitle=(notStarted || !unl) ? (plural(notStarted||errs.length,'application','applications')+' could not be started') : '';
+      if(unl){ errTitle+=(errTitle?' · ':'')+plural(unl,'application','applications')+' launched, to be checked'; }
       h+='<div class="mt16"><div style="font-size:13px;font-weight:600;color:var(--text);margin-bottom:10px">'
-        + esc(plural(notStarted||errs.length,'application','applications'))+' could not be started</div>'
+        + esc(errTitle)+'</div>'
         + '<div class="card"><div class="tbl-wrap"><table><thead><tr>'
         + '<th>Application</th><th>Scope</th><th>Status</th><th style="width:110px">Details</th>'
         + '</tr></thead><tbody>'+rows+'</tbody></table></div></div></div>';
@@ -1882,7 +1946,7 @@ html,body{background:#f5f5f7;margin:0}
     if(batch!==S.currentBatch){ S.monNotice=null; S.monKey=''; S.monDepsBatch=''; S.monDepCache={}; S.monDepFinal={}; S.monData=null;
       // v1.7.2 (U4) — il filtro e la pagina appartengono al batch precedente:
       // il nuovo batch si apriva filtrato (per esempio su 'failed') e sembrava vuoto.
-      S.monFilter=''; resetPage('mon'); }
+      S.monFilter=''; S.monOffset=0; resetPage('mon'); }
     S.currentBatch=batch;
   }
   function renderMonitorEmpty(){ $('mon-body').innerHTML='<div class="empty">No install batches yet. Launch updates from the Wizard.</div>'; S.monKey=''; var s=$('mon-batch'); if(s){ s.innerHTML='<option value="">(no batches)</option>'; } }
@@ -1927,7 +1991,11 @@ html,body{background:#f5f5f7;margin:0}
     var batch=S.currentBatch, seq=(S.monSeq=(S.monSeq||0)+1);
     var full=force || S.monDepsBatch!==batch || !!S.monNeedFull;
     S.monNeedFull=false;
-    var params={ batch:batch };
+    // 2.0 (N02) — filtro e finestra lato server: il server restituisce le righe
+    // del filtro (fino a ROW_CAP), prima quelle non finali (order=active).
+    var params={ batch:batch, order:'active' };
+    if(S.monFilter){ params.status=S.monFilter; }
+    if(S.monOffset){ params.offset=S.monOffset; }
     if(force){ params.reconcile=1; }
     if(!full){ params.deps='active'; }
     if(S.monTimer){ clearTimeout(S.monTimer); S.monTimer=null; }
@@ -2172,7 +2240,9 @@ html,body{background:#f5f5f7;margin:0}
   }
 
   function monSortRows(list){
-    var s=S.monSort; if(!s||!s.k) return list;
+    // 2.0 (N02) — senza un ordinamento scelto, per nome (il server con
+    // order=active mette prima le righe non finali).
+    var s=(S.monSort&&S.monSort.k)?S.monSort:{k:'name',dir:1};
     var k=s.k, dir=(s.dir===-1)?-1:1;
     var out=list.slice();
     out.sort(function(a,b){
@@ -2211,7 +2281,7 @@ html,body{background:#f5f5f7;margin:0}
   // aggiorna solo "Last refreshed".
   function renderMonitorIfChanged(d){
     var key='';
-    try{ key=JSON.stringify([d.status, d.counts, d.rows, d.truncated, d.rowsShown, d.depsTruncated]); }catch(eK){ key=''; }
+    try{ key=JSON.stringify([d.status, d.counts, d.rows, d.truncated, d.rowsShown, d.rowsMatched, d.offset, d.depsTruncated]); }catch(eK){ key=''; }
     if(key && key===S.monKey){ S.monData.checkedAt=d.checkedAt; paintMonRefresh(); return; }
     S.monKey=key;
     renderMonitor(d);
@@ -2300,9 +2370,16 @@ html,body{background:#f5f5f7;margin:0}
     // v1.7.1 (F22) — oltre ROW_CAP righe il server ne restituisce solo una parte:
     // i KPI contano l'intero batch, la tabella no, e va detto.
     var notes='';
-    if(d.truncated){
-      notes+='<div class="cap-note">Showing the first '+esc(d.rowsShown||all.length)+' of '+esc(c.total||0)
-        + ' applications. The counters above cover the whole batch.</div>';
+    // 2.0 (N02) — la finestra del server si sposta con Previous/Next.
+    var matched=(d.rowsMatched!=null)?d.rowsMatched:(c.total||0), off=d.offset||0;
+    if(d.truncated || off>0){
+      var lim=d.limit||all.length||1;
+      notes+='<div class="cap-note">Showing applications '+esc(all.length?off+1:0)+'&#8211;'+esc(off+all.length)+' of '+esc(matched)
+        + (S.monFilter?(' with status &#8220;'+esc(S.monFilter)+'&#8221;'):'')
+        + ', not completed first. The counters above cover the whole batch.'
+        + (off>0?' <button class="link-btn" data-win="prev">Previous '+esc(lim)+'</button>':'')
+        + ((off+all.length)<matched?' <button class="link-btn" data-win="next">Next '+esc(lim)+'</button>':'')
+        + '</div>';
     }
     if(d.depsTruncated){
       notes+='<div class="cap-note">Some dependency rows are not shown: the platform tracker tree is too large.</div>';
@@ -2350,10 +2427,23 @@ html,body{background:#f5f5f7;margin:0}
   // v1.7.1 (O4) — handler del Monitor agganciati UNA volta su #mon-body (event
   // delegation) invece di riagganciarli a ogni ridisegno.
   function setMonFilter(k){
-    if(k==='__all__' || S.monFilter===k){ S.monFilter=''; }   // Total = reset, ri-click = toggle-off
-    else { S.monFilter=k; }
+    // Total = reset, ri-click = toggle-off
+    applyMonFilter((k==='__all__' || S.monFilter===k) ? '' : k);
+  }
+  // 2.0 (N02) — il filtro si applica sul server: la vista si ridisegna subito con
+  // le righe gia' ricevute, poi arriva la risposta filtrata.
+  function applyMonFilter(k){
+    S.monFilter=k||'';
+    S.monOffset=0;
     resetPage('mon');            // il filtro cambia la lista: si riparte da pagina 1
     if(S.monData){ renderMonitor(S.monData); }
+    if(S.currentBatch){ S.monNeedFull=true; startMonitorPolling(); }
+  }
+  function moveMonWindow(dir){
+    var d=S.monData||{}, lim=d.limit||500;
+    S.monOffset=Math.max(0, (d.offset||0) + (dir==='next'?lim:-lim));
+    resetPage('mon');
+    if(S.currentBatch){ S.monNeedFull=true; startMonitorPolling(); }
   }
   function applyMonSort(k){
     if(S.monSort && S.monSort.k===k){ S.monSort.dir=(S.monSort.dir===1?-1:1); }
@@ -2373,7 +2463,8 @@ html,body{background:#f5f5f7;margin:0}
         renderMonitor(S.monData); restoreFocus(root, '.why-btn[data-why="'+k+'"]');
         return;
       }
-      if((b=closest(e,'#mon-onlyfailed'))){ S.monFilter='failed'; resetPage('mon'); renderMonitor(S.monData); return; }
+      if((b=closest(e,'#mon-onlyfailed'))){ applyMonFilter('failed'); return; }
+      if((b=closest(e,'[data-win]'))){ moveMonWindow(b.getAttribute('data-win')); return; }
       if((b=closest(e,'#mon-showall-rows'))){ setMonFilter('__all__'); return; }
       if((b=closest(e,'[data-kpi]'))){ var kk=b.getAttribute('data-kpi'); setMonFilter(kk); restoreFocus(root, '[data-kpi="'+kk+'"]'); return; }
       if((b=closest(e,'th.sortable'))){ var sk=b.getAttribute('data-k'); applyMonSort(sk); restoreFocus(root, 'th.sortable[data-k="'+sk+'"]'); return; }
