@@ -1,7 +1,7 @@
 # Now Plugin Updater 2.0 — Requirements, decisions and implementation plan
 
 **Application:** Now Plugin Updater · **Author:** Gianmario Marongiu
-**Status:** brainstorming output (2026-12-21), input for implementation. Nothing in this document is built yet.
+**Status:** brainstorming output (2026-12-21), input for implementation. Phase 0 in progress: steps 0.1 (hygiene), 0.2 (offline checks, AR6) and 0.3 (Script Include split and batch table, §5.7) are done; nothing else is built yet.
 **Baseline:** v1.7.2 (`NowPluginUpdater172.xml`, §18.8 of `plugin_updater_spec.md`).
 **Companion documents:** `plugin_updater_spec.md` (the v1.x specification; its §2 constraints and §15 lessons still apply unless this document overrides them explicitly), `v172_backlog.md` (finding ids S*, P*, U*, A*, C*, F*).
 
@@ -251,6 +251,35 @@ All are fixed in Phase 0 unless the Script Include split removes the code they l
   - ATF server-side tests for `_cmpVer`, bounded JSON, operation-detail parsing, impact walk on fixtures, CAS flows, outcome rule.
 - **AR7** De-duplicate root-operation lookup (`findLaunch` / `_ownsInstall`); remove `_findWorker` (no callers).
 
+### 5.7 Step 0.3 — Script Include split and batch table ✔ (2026-12-21)
+Covers AR1, AR5, AR7 and the batch table of §6 (O1). Commit `440064a` on `release/2.0`. The other Phase 0 items (N01–N09, §19.15, PN, SEC, AR2–AR4, ATF) are untouched: the outcome logic moved, it did not change.
+
+**Modules** (`src/script_include/`, Global, `client_callable=false`, `access=package_private`):
+
+| Script Include | Content |
+|---|---|
+| `NPUBase` | Base class of every module. `initialize(adapter, shared)`: the **adapter seam** of AR1 — only the local adapter exists, the modules still use GlideRecord directly, and a non-local adapter throws in the constructor. The interface is designed in Phase 2 on the REST contracts verified in Phase 1 (V5). `shared` holds the module instances and the tracker states of one request (no static cache). `_ok`/`_err` result shape `{ ok, code, error, data }`; common helpers (`_sysId`, `_cmpVer`, `_trackerStates`, `_parseOpDetail`, `_platformProp`, …); `_findRootOperation` (AR7). |
+| `NPUCatalog` | instance info, updatable apps, in-flight apps, dependency impact |
+| `NPUStoreSync` | Store sync (Run Once job, `x_npu.sync_runtime_state`) |
+| `NPUInstallLog` | createBatch, row snapshot, CAS, claim, attach/fail, batch reads and status, batch table |
+| `NPUReconciler` | monitor (`run`), re-verify passes, Cancel queued |
+| `NPUQueueHealth` | install queue health and stuck-operation release |
+| `PluginUpdaterAjax` | the only client-callable record: admin guard, parameters, AR5 response. `monitorBatches` kept for the job (`new global.PluginUpdaterAjax().monitorBatches()`). |
+
+`NPURemote`, `NPUFleet`, `NPUSchedule` are not created yet (Phases 2–4). Endpoint-level module methods return `{ ok, code, error, data }`; data-level methods (`instanceInfo`, `updatableApps`, `updateImpact`, `health`, …) return the object and may throw.
+
+**AR5 contract.** Every Ajax method returns `{ ok, code, error, data, apiVersion }`, `code` ∈ `ok | forbidden | bad_request | not_found | conflict | error`. `conflict` = valid request refused by the current state (claim of a row no longer launchable, release refused): `data` carries the details. An unhandled exception becomes `code: error` (before: empty response). `getQueueHealth` with status `unavailable` is still `ok` (a queue state, not a call failure); a partial release is `ok` with `data.ok=false`. `apiVersion` is `2.0.0` (changes with every release, O3). UI: `ajax()` calls `cb(err, data, env)`; on a mismatch, or on a response without the envelope, a one-time banner asks to reload the page.
+
+**AR7.** `NPUBase._findRootOperation(appId, fromMs)` is the single lookup of the root `sys_execution_tracker` (no parent, type `sys.applifecycle.operation`, `detail_message` contains `app=<sys_id>`, created from `fromMs` − 120 s). `_findWorker` removed.
+
+**Batch table.** `createBatch` inserts the record after the rows (`u_state=running`, `u_total`; an insert failure is logged and the batch is read from the log). `NPUInstallLog.refreshBatch` recomputes counters, `u_state` (same rule as the Monitor: `running`/`complete`/`partial`/`failed`/`cancelled`) and `u_ended_on`; it is called by the reconcile for every batch with a finalized row, by Cancel queued, `failRow` and `failRows`. `listBatches` takes the counters from the record and groups the log only for legacy batches; `getActiveBatch`/`getMyLatestBatch` still read the log. `scheduled` and `u_relaunch_of` are defined but not used yet.
+
+**Deployed** on `demobcrmeraptor172149` (Brazil Patch 3w51), update set *Now Plugin Updater 2.0.0 - Phase 0.3* (local, in progress, 43 entries): table `u_plugin_updater_batch` (`ws_access=false`) with the 10 fields of §6, 6 `u_state` choices, 4 record ACLs + 4 `sys_security_acl_role` on `admin` (written by an admin background script, no elevation needed), 6 new Script Includes, `PluginUpdaterAjax` and `pgi_plugin_updater` updated; every script and the page verified by length and SHA-256 against `src/`. Deploy path that keeps the code out of the conversation: the files are uploaded as one JSON attachment and read server-side with `new GlideSysAttachment().getContentStream(id)` + `GlideTextReader` (`getContent`/`getContentBase64` return undefined in that global context), then written with GlideRecord (never REST for `html`, v1 §12.1).
+
+**Verified:** offline checks; a Node harness (AR5 envelope, `forbidden`/`bad_request`, batch state rule, `_cmpVer`, shared modules, adapter refusal); a read-only smoke test of the façade on the instance (every method in the new contract, `conflict` on a claim of a complete row, 6 legacy batches listed, queue healthy); the monitor job runs on the new code without errors. Found and fixed by the smoke test: `createBatch` with `[]` reported "apps must be an array" because an empty array is falsy in the global Rhino (v1 §15.17).
+
+**Not verified yet:** the UI in a browser (Playwright had no session on the instance), and a real install writing the batch record (the instance has 0 updatable apps).
+
 ---
 
 ## 6. Data model changes (summary)
@@ -260,12 +289,12 @@ All are fixed in Phase 0 unless the Script Include split removes the code they l
 | `u_plugin_updater_instance` | New (R1) |
 | `u_plugin_updater_fleet_snapshot` | New (H3) |
 | `u_plugin_updater_install_log` | + `u_target_instance`, `u_fleet_run`, `u_load_demo_data`, `u_schedule` (native schedule id), `u_relaunch_of`; choices + `scheduled`, `partial` batch state if O1 keeps batches implicit |
-| `u_plugin_updater_batch` | New in Phase 0 (O1, schema confirmed 2026-12-21): `u_batch_id` (String, unique, = log `u_session_id`), `u_owner` (ref `sys_user`), `u_state` (choice `scheduled`/`running`/`complete`/`partial`/`failed`/`cancelled`), `u_started_on`, `u_ended_on`, counters `u_total`/`u_complete`/`u_failed`/`u_cancelled` (updated by every reconciliation), `u_relaunch_of` (ref batch). Phases 2–5 add `u_target_instance`, `u_fleet_run`, `u_schedule`, `u_preflight`. Legacy 1.7.2 batches without a record are read by grouping the log (no back-fill script). |
+| `u_plugin_updater_batch` | ✔ Created in step 0.3 (§5.7). New in Phase 0 (O1, schema confirmed 2026-12-21): `u_batch_id` (String, unique, = log `u_session_id`), `u_owner` (ref `sys_user`), `u_state` (choice `scheduled`/`running`/`complete`/`partial`/`failed`/`cancelled`), `u_started_on`, `u_ended_on`, counters `u_total`/`u_complete`/`u_failed`/`u_cancelled` (updated by every reconciliation), `u_relaunch_of` (ref batch). Phases 2–5 add `u_target_instance`, `u_fleet_run`, `u_schedule`, `u_preflight`. Legacy 1.7.2 batches without a record are read by grouping the log (no back-fill script). |
 | Release audit table | New (SEC1) |
 | Viewer role + ACLs | New (RO1) |
 | Properties | `npu.remote.allowed_hosts`, `npu.fleet.snapshot_minutes`, `npu.fleet.live_refresh_seconds`, `npu.preflight.max_sync_age_hours`, `npu.log.retention_months` (names TBD) |
 | Scheduled Jobs | Fleet snapshot job (new); monitor job extended to remote rows |
-| Script Includes | Split per AR1 |
+| Script Includes | ✔ Split per AR1 (step 0.3, §5.7) |
 
 All new tables/roles/ACLs must be captured with their `sys_security_acl_role` rows and the update set must follow the lineage rules (v1 §12.2, memory "Update set lineage").
 
@@ -317,7 +346,7 @@ Before each instance-changing step: show the plan (records and files) and wait f
 | V6 | Can a service user update `sys_execution_tracker` and delete `sys_padlock` through the Table API (remote release)? | R9 |
 | V7 | Can install notes / requester text be set on a remote install so the remote audit shows the real admin? | R11 |
 | V8 | Contract and behaviour of `sync_apps` (`trigger_apps_sync`, `get_apps_sync_status`), including with a scoped app selected in the picker. | SY1 |
-| V9 | Release family of `demobcrmeraptor172149`. | Certification |
+| V9 ✔ | Release family of `demobcrmeraptor172149`. **Verified 2026-12-21: Brazil Patch 3w51** (`glide-brazil-08-25-2026__patch3w51-12-11-2026_12-16-2026_1307`), NPU 1.7.2 installed before step 0.3. | Certification |
 
 ---
 
@@ -334,7 +363,7 @@ Before each instance-changing step: show the plan (records and files) and wait f
 | Role | Instance | Family |
 |---|---|---|
 | Console (from-scratch install and 1.7.2 → 2.0 upgrade) | `empgmarongiu1` | Brazil (dedicated to reset tests) |
-| Remote target | `demobcrmeraptor172149` | ~ to verify (V9) |
+| Remote target; development instance for Phase 0 (step 0.3 deployed) | `demobcrmeraptor172149` | Brazil Patch 3w51 (✔ V9) |
 | Remote target | `democrmfalectriae163723` | Australia (Patch 8w47 at v1.7.2) |
 
 Zurich remains "not tested" unless an instance is added.
