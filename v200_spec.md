@@ -225,7 +225,7 @@ The result is shown in the confirm dialog and stored on the batch.
 ✔ = fixed. N01–N04 are fixed in step 0.4a (§5.8), N05–N09 in step 0.4b (§5.9).
 
 ### 5.3 Deferred v1.7.2 findings (§19.15) — all re-confirmed present on 2026-12-21
-- Script Include: S8, S9, S10, S11, S12, S13, S14, S16, S17, S18, S20, S21 (S19 to verify).
+- Script Include: S8 ✔, S9 ✔, S10 ✔, S11 ✔, S12 ✔, S13, S14 ✔, S16 ✔, S17 ✔, S18 ✔, S19 ✔ (not reachable), S20 ✔, S21 ✔ — step 0.5 (§5.10). S13 moves to step 0.7 (state table, §5.5).
 - Performance: P1–P8.
 - UI Page: U7–U19; accessibility A1, A2.
 - Clean-up: C2 (partial), C3–C8.
@@ -243,6 +243,7 @@ All are fixed in Phase 0 unless the Script Include split removes the code they l
 - **SEC1** `releaseStuckOperation`: persistent audit record (who, when, instance, tracker, app, lock count, backup id); evaluate requiring elevated `security_admin` (~ verify `gs.hasRole` behaviour with elevation).
 - **SEC2** `monitorBatches` and unused legacy endpoints (`getInstanceInfo`) not client-callable: job-only wrapper.
 - **SEC3** Client sends reason codes + HTTP status, the server composes the log text.
+- **S13** (from §5.3, decided 2026-12-21): the Store sync lock moves from the `x_npu.sync_runtime_state` property to a small app state table with a conditional write like `casRow` (data, not metadata: not captured in update sets). Built in step 0.7 with the SEC1 audit table, same ACL and `sys_security_acl_role` work. Reason: `updateMultiple` on `sys_properties` writes nothing (§5.10).
 - Template helper with escaping by default in the UI (today every value goes through `esc()` ✔, by discipline).
 
 ### 5.6 Architecture
@@ -258,7 +259,7 @@ All are fixed in Phase 0 unless the Script Include split removes the code they l
 - **AR7** De-duplicate root-operation lookup (`findLaunch` / `_ownsInstall`); remove `_findWorker` (no callers).
 
 ### 5.7 Step 0.3 — Script Include split and batch table ✔ (2026-12-21)
-Covers AR1, AR5, AR7 and the batch table of §6 (O1). Commit `440064a` on `release/2.0`. The other Phase 0 items (N01–N09, §19.15, PN, SEC, AR2–AR4, ATF) are untouched: the outcome logic moved, it did not change.
+Covers AR1, AR5, AR7 and the batch table of §6 (O1). Commit `440064a` on `release/2.0`. The other Phase 0 items (N01–N09, §19.15, PN, SEC, AR2, AR3, AR6 ATF; there is no AR4) are untouched: the outcome logic moved, it did not change.
 
 **Modules** (`src/script_include/`, Global, `client_callable=false`, `access=package_private`):
 
@@ -330,6 +331,32 @@ On `release/2.0`. Same update set as 0.4a, *Now Plugin Updater 2.0.0 - Phase 0.4
 **Verified:** `tools/check.js`; `tools/harness.js` 34/34 (19 new: N07 rule, `refreshBatch` and `listBatches` state; N08 two writers on one snapshot, `cancelRemaining` twice, missing field; N06 priorities and `external`). Read-only on the instance: the two step 0.3 batches keep `cancelled` and `complete`; `activeBatch` empty, not external; `listBatches` carries `state`; the monitor job runs on the new code without errors. Browser with simulated responses: N05 (Refresh in the Monitor = reconcile + selector, no Home reload; in the Guide = Home reload), §5.7 + N07 (selector `running` → `partial`, "Partially installed"), N06 (another user's batch selected; external notice, cleared on reopen), N09 (400 "another application": 1 POST, failed at once; 409: retried).
 
 **Incident during testing.** A first browser run removed its routes before leaving the page; a `beforeunload` dialog kept the page alive and one 409 retry reached the real CICD API for the fake app id. The platform created one failed `sys_execution_tracker` ("Unable to process schema and dependencies"); no worker, no log or batch row, queue healthy. The test now clears `onbeforeunload`, goes to `about:blank` and only then removes its routes. The failed tracker was left in place.
+
+### 5.10 Step 0.5 — Script Include findings S8–S21 ✔ (S13 → step 0.7) (2026-12-21)
+On `release/2.0`. New update set *Now Plugin Updater 2.0.0 - Phase 0.5* (`11ea21a1c3119f1043a2bbaf0501312d`, local, in progress) on `demobcrmeraptor172149`. No new table, field or ACL; `apiVersion` stays `2.0.0`. Phase 0.4 stays in progress until its noise is cleaned. AR4 does not exist: AR numbering skips from AR3 to AR5 since the first draft.
+
+| Id | Where | Fix |
+|---|---|---|
+| S8 ✔ | `NPUReconciler.cancelRemaining`, `NPUCatalog.inFlightApps`, `NPUBase.PENDING_STALE_HOURS` | Manual, not automatic (decided 2026-12-21, see below). A row whose operation is Pending with no update for more than `PENDING_STALE_HOURS` = 72 h (the NowMQ queue expires after about 3 days, v1 §4.6) can be cancelled by *Cancel queued*: "Cancelled by <user>: the platform operation stayed Pending for N h"; the result carries `stalePending`. If the app installs later anyway, the re-verify of cancelled rows with pid (7 days, N01) turns the row `complete`. The monitor never closes such a row by itself. `inFlightApps` skips the same operations in both query branches, so the app is selectable again and `createBatch` (S14) accepts it. |
+| S9 ✔ | `NPUQueueHealth._qhLockOwners` / `_qhLockOwner` / `_releasePlan` | The padlock read is capped at 100 rows for all owners: count and lock age now come from one `GlideAggregate` per `lock_key` (`_qhLockStats`: COUNT, MAX created/updated, MIN created). Card and release share `_releaseRefusal` (too many locks, not root, not an install, not running, tree too large): the card no longer offers *Release* above `QH_LOCK_CAP`. New owner field `locksShown`. |
+| S10 ✔ | `NPUCatalog.updateImpact`, `_suiteImpact` | A scope with only an inactive `sys_store_app` row is not installed: no dependency or suite impact. |
+| S11 ✔ | `NPUStoreSync.start` | If the job is inserted with another sys_id, both ids are deleted (before: the real job stayed active and never removed itself). |
+| S12 ✔ | `NPUStoreSync._syncRunning`, `NPUBase._platformPropRec` | `apps_sync_progress` > 0 not updated for more than `SYNC_LOCK_TTL_MS` (30 min) is a dead platform sync: no more `alreadyRunning` forever. Verified: the platform updates the record at every phase (`sys_mod_count` 4480 on Brazil Patch 3w51). |
+| S14 ✔ | `NPUInstallLog.createBatch` | Apps in flight on the platform (`NPUCatalog.inFlightApps`, `source: platform`) are skipped: "already being installed outside Now Plugin Updater". |
+| S16 ✔ | `NPUInstallLog.activeRows`, `NPUReconciler.run` | Every active row is read in `sys_id` pages of 500 (before: `sys_updated_on` order + `setLimit(2000)` starved the rows beyond 2000). Cap `ACTIVE_SCAN_CAP` = 10,000 with a warning only if a row lies beyond it; one active row per app (`busy` rule) keeps the count far below. |
+| S17 ✔ | `NPUInstallLog.findLaunch` | No claim and no pid → `{found:false, unknown:true}`, no fallback to `u_started_at` (could match another admin's install); `unknown` never makes the client re-POST. The write result counts: `attached` true only if the re-read row carries the pid; with a lost CAS the answer stays `found:true` (`found:false` would trigger `retryOrFail`, a second POST). |
+| S18 ✔ | `NPUReconciler.opState` | A tracker-only operation with a state outside the five known ones is "no operation": version rule, then the 60-minute timeout (before: `queued` forever). |
+| S19 ✔ | `PluginUpdaterAjax` | Verified in the browser: GlideAjax does not run `_`-prefixed methods (`_okRes`, `_guard`, `_p` answer null), and the non client-callable modules answer null even for public methods. No change. |
+| S20 ✔ | `NPUReconciler.cancelRemaining` | A lost CAS on a running row counts as `changed`, not `alreadyStarted`. |
+| S21 ✔ | `NPUInstallLog.batchStatus`, UI `pollMonitor` | A batch without rows answers `not_found` (before: `running` with 0 rows); the Monitor shows "This batch no longer exists. Choose another batch.", hides *Cancel queued* and stops polling. `batchState` unchanged. |
+
+**Fixes stopped during implementation and re-decided (2026-12-21):**
+- **S8.** The first approved rule closed the row automatically when no undelivered `sys_nowmq_message` carried the tracker id. On Brazil Patch 3w51 the subject `sys.applifecycle.operation` exists but has no message at all, live or in `sys_nowmq_message_archive`: delivered operation messages are deleted, not archived (none for the step 0.3 install). The body format (`sys_execution_tracker_id`) was verified only on Brazil Patch 1 during the 1.7.0 incident (v1 §4.6); with a changed format "no message found" would close live rows. **Decision:** manual cancel only (table above).
+- **S13.** The approved CAS (`updateMultiple` on the property record, condition on `value`, `setWorkflow(false)`) is not possible: `updateMultiple` on `sys_properties` writes nothing, not even with the name as only condition, while the same condition matches in a query (measured 2026-12-21, value restored, 0 captures). **Decision:** state table in step 0.7 (§5.5). Rejected: a lock row in `u_plugin_updater_batch` (mixes batches and sync state) and an insert-based lock on a unique property name (the delete at the end of each sync would likely leave a `sys_metadata_delete` row).
+
+**Deployed:** `NPUBase`, `NPUCatalog`, `NPUInstallLog`, `NPUQueueHealth`, `NPUReconciler`, `NPUStoreSync`, `pgi_plugin_updater`, verified by length and SHA-256 against `src/` (S8 in a second deploy of `NPUBase`, `NPUCatalog`, `NPUReconciler`); bundle attachments deleted. The 8 `MetricBase Dashboard Stats` entries the platform captured into the set were moved to Default (approved): the set holds exactly the 7 app entries (6 Script Includes, the UI Page).
+
+**Verified:** `tools/check.js`; `tools/harness.js` 66/66 (32 new, 5 for S8: cancel after 4 days, not after 2, never by the monitor, later install re-verified, `inFlightApps` skip; emulation extended with `get(field, value)`, `deleteRecord`, `setNewGuidValue`, `STARTSWITH`, MIN, a minimal `addEncodedQuery`). Read-only on the instance: queue health (`healthy`), impact (no updatable app, no `impactError`), `_syncRunning` false, 0 active rows, `not_found` on a missing batch, the step 0.3 batch still `complete`, `findLaunch` on a complete row unchanged, the monitor runs without errors, no warn/error in `syslog`. Browser with simulated responses (the `not_found` came from the real server): S21 message, no further poll after 20 s, *Cancel queued* hidden; Monitor on the real step 0.3 batch unchanged; no JS error, 0 CICD POST, no `sn_cicd` transaction. S10 could not be compared against real impact data (no updatable app on the instance).
 
 ---
 

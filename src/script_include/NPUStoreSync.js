@@ -196,11 +196,18 @@ NPUStoreSync.prototype = Object.extendsObject(NPUBase, {
         job.setValue('sys_scope', 'global');
         job.setValue('sys_package', 'global');
         var scopeError = '';
-        if (!jobId || this._sysId(job.insert()) !== jobId) {
-            if (jobId) {
+        var ins = jobId ? this._sysId(job.insert()) : '';
+        if (!jobId || ins !== jobId) {
+            // 2.0 (S11) — se la piattaforma ignora setNewGuidValue, l'insert crea un
+            // job con un altro sys_id: era quello a restare attivo (si cancellava
+            // jobId, che non esiste), eseguiva la sync e non si autocancellava.
+            var strayIds = [jobId, ins];
+            for (var si = 0; si < strayIds.length; si++) {
+                if (!strayIds[si]) { continue; }
                 var stray = new GlideRecord('sysauto_script');
-                if (stray.get(jobId)) { stray.deleteRecord(); }
+                if (stray.get(strayIds[si])) { stray.deleteRecord(); }
             }
+            if (ins) { gs.error('[PluginUpdater] syncStore: job inserted as ' + ins + ' instead of ' + jobId + ': removed'); }
             jobId = '';
         } else {
             // Verifica sul record: se la piattaforma ha ignorato lo scope esplicito,
@@ -295,9 +302,24 @@ NPUStoreSync.prototype = Object.extendsObject(NPUBase, {
 
     // Una sync è in corso? apps_sync_progress è > 0 solo durante l'elaborazione
     // (a fine corsa la piattaforma la riporta a 0).
+    // 2.0 (S12) — un valore > 0 non aggiornato da piu' di SYNC_LOCK_TTL_MS non e'
+    // una sync in corso: una sync della piattaforma morta a meta' fase lasciava la
+    // property, per esempio, a 20, e syncStore rispondeva alreadyRunning per sempre.
+    // La piattaforma aggiorna il record a ogni fase (sys_updated_on verificato su
+    // Brazil Patch 3w51, 2026-12-21: sys_mod_count 4480).
     _syncRunning: function() {
-        var raw = parseFloat(this._platformProp('sn_appclient.apps_sync_progress', '0'));
-        return !isNaN(raw) && raw > 0;
+        var rec = this._platformPropRec('sn_appclient.apps_sync_progress');
+        var raw = rec ? parseFloat(rec.value) : 0;
+        if (isNaN(raw) || !(raw > 0)) { return false; }
+        if (rec.updated) {
+            var age = new GlideDateTime().getNumericValue() - new GlideDateTime(rec.updated).getNumericValue();
+            if (age > this.SYNC_LOCK_TTL_MS) {
+                gs.warn('[PluginUpdater] apps_sync_progress=' + raw + ' not updated for ' + Math.round(age / 60000) +
+                        ' min: the platform sync is considered dead');
+                return false;
+            }
+        }
+        return true;
     },
 
     // v1.6.3 (B3/B4) — pulizia dei job one-shot di sync.

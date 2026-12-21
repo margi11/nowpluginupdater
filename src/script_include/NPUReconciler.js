@@ -40,7 +40,8 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
         // job: restava 'queued' per sempre, il batch restava 'running' a vita e
         // getActiveBatch continuava a restituirlo. Ora entra nel ciclo e viene
         // valutata come le altre: verifica di versione, poi timeout.
-        var rows = this._log().activeRows(batchFilter, this.ACTIVE_STATUSES, 2000);
+        // 2.0 (S16) — tutte le righe attive, a pagine (NPUInstallLog.activeRows).
+        var rows = this._log().activeRows(batchFilter, this.ACTIVE_STATUSES);
         var ops = this.loadOps(this._log().pidsOf(rows));
         var verifyCache = this.loadVersions(this._log().appIdsOf(rows));
         var checked = 0, finalized = 0, nowMs = new GlideDateTime().getNumericValue(), batchLast = {}, touched = {};
@@ -367,6 +368,11 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
             if (wActive && (tName === 'failed' || tName === 'cancelled')) { state = tName; }
             else if (!wActive && tActive) { state = 'running'; }
         } else {
+            // 2.0 (S18) — solo tracker, con uno stato fuori dai cinque noti: fino
+            // alla 1.7.2 state='' non era ne' terminale ne' running, e la riga restava
+            // 'queued' per sempre. Ora vale come "nessuna operazione": regola della
+            // versione, poi il timeout di 60 minuti.
+            if (!tFinal && !tActive) { return null; }
             state = tName;
         }
         var updated = '';
@@ -506,7 +512,7 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
         var rows = this._log().activeRows(batch, 'queued');
         var ops = this.loadOps(this._log().pidsOf(rows));
         var verifyCache = this.loadVersions(this._log().appIdsOf(rows));
-        var res = { cancelled: 0, alreadyQueued: 0, alreadyStarted: 0, installed: 0, failed: 0, launching: 0, changed: 0 };
+        var res = { cancelled: 0, alreadyQueued: 0, alreadyStarted: 0, installed: 0, failed: 0, launching: 0, changed: 0, stalePending: 0 };
         var nowMs = new GlideDateTime().getNumericValue(), who = '' + gs.getUserName();
         for (var i = 0; i < rows.length; i++) {
             var r = rows[i];
@@ -518,11 +524,27 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
                 continue;
             }
             var op = r.pid ? this.opState(r.pid, ops) : null;
+            // 2.0 (S8) — un'operazione Pending ferma da piu' di PENDING_STALE_HOURS
+            // non verra' piu' eseguita (coda scaduta, padlock puliti a mano): la riga
+            // restava 'queued' per sempre e Cancel queued non la toglieva. Ora si
+            // annulla, su richiesta esplicita dell'admin. Se l'install avviene
+            // comunque, la riverifica delle cancelled con pid la porta a 'complete'.
+            var stalePending = !!(op && op.state === 'pending' && op.updatedMs &&
+                                  (nowMs - op.updatedMs) > this.PENDING_STALE_HOURS * 3600000);
+            if (stalePending) {
+                if (this._log().casRow(r, { u_status: 'cancelled', u_percent_complete: 100, u_completed_at: new GlideDateTime(),
+                                            u_error_message: 'Cancelled by ' + who + ': the platform operation stayed Pending for ' +
+                                                             Math.round((nowMs - op.updatedMs) / 3600000) + ' h' })) { res.cancelled++; res.stalePending++; }
+                else { res.changed++; }
+                continue;
+            }
             if (op && op.active) {
                 // Gia' presa in carico dalla piattaforma: non annullabile.
                 if (op.state === 'running') {
-                    this._log().casRow(r, { u_status: 'installing' });
-                    res.alreadyStarted++;
+                    // 2.0 (S20) — un CAS fallito vuol dire che la riga e' cambiata nel
+                    // frattempo: contarla come avviata era falso.
+                    if (this._log().casRow(r, { u_status: 'installing' })) { res.alreadyStarted++; }
+                    else { res.changed++; }
                 } else {
                     res.alreadyQueued++;
                 }
@@ -542,7 +564,7 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
         res.kept = res.alreadyStarted + res.installed;   // campo della v1.7.0, per compatibilita'
         gs.info('[PluginUpdater] cancelRemaining batch=' + batch + ' cancelled=' + res.cancelled + ' alreadyQueued=' + res.alreadyQueued +
                 ' alreadyStarted=' + res.alreadyStarted + ' installed=' + res.installed + ' failed=' + res.failed +
-                ' launching=' + res.launching + ' changed=' + res.changed);
+                ' launching=' + res.launching + ' changed=' + res.changed + ' stalePending=' + res.stalePending);
         if (res.cancelled || res.installed || res.failed) { this._log().refreshBatch(batch); }
         return this._ok(res);
     },

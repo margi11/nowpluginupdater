@@ -253,9 +253,17 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
                 updated:  '' + (p.getValue('sys_updated_on') || '')
             });
         }
+        // 2.0 (S9) — il setLimit sopra vale per TUTTI i lock insieme: lockCount e
+        // l'eta' dei lock di un proprietario erano calcolati su un sottoinsieme, e la
+        // card offriva Release anche oltre QH_LOCK_CAP, che _releasePlan rifiuta.
+        // Conteggio ed eta' veri da un aggregato per lock_key.
+        var owners = [];
+        for (var o = 0; o < keys.length && this.QH_OWNER_CAP > owners.length; o++) { owners.push(keys[o]); }
+        var aggs = this._qhLockStats(owners);
         var list = [];
-        for (var i = 0; i < keys.length && this.QH_OWNER_CAP > list.length; i++) {
-            list.push(this._qhLockOwner(keys[i].substring(2), byKey[keys[i]], detail, hours, st));
+        for (var i = 0; i < owners.length; i++) {
+            list.push(this._qhLockOwner(owners[i].substring(2), byKey[owners[i]], detail, hours, st,
+                                        aggs.hasOwnProperty(owners[i]) ? aggs[owners[i]] : null));
         }
         // v1.7.1 (O8) — anche con QH_LOCK_CAP righe lette possono esserci altri
         // proprietari non visti: lo si dice.
@@ -265,7 +273,46 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
     // Un proprietario di lock. stale = albero E lock fermi oltre la soglia.
     // releasable = stale + radice Running di un'operazione di install + albero
     // verificabile per intero. Altrimenti reason spiega perche' non si propone.
-    _qhLockOwner: function(rawId, locks, detail, hours, st) {
+    // S9 — per ogni lock_key: { count, newest, oldest } su TUTTI i suoi lock (una
+    // query aggregata, raggruppata per lock_key).
+    _qhLockStats: function(keys) {
+        var out = {};
+        if (!keys.length) { return out; }
+        var ga = new GlideAggregate('sys_padlock');
+        ga.addQuery('lock_key', 'IN', keys.join(','));
+        ga.addAggregate('COUNT');
+        ga.addAggregate('MAX', 'sys_created_on');
+        ga.addAggregate('MAX', 'sys_updated_on');
+        ga.addAggregate('MIN', 'sys_created_on');
+        ga.groupBy('lock_key');
+        ga.query();
+        while (ga.next()) {
+            var mc = '' + (ga.getAggregate('MAX', 'sys_created_on') || ''), mu = '' + (ga.getAggregate('MAX', 'sys_updated_on') || '');
+            out['' + ga.getValue('lock_key')] = {
+                count:  parseInt(ga.getAggregate('COUNT'), 10) || 0,
+                newest: (mu > mc) ? mu : mc,
+                oldest: '' + (ga.getAggregate('MIN', 'sys_created_on') || '')
+            };
+        }
+        return out;
+    },
+
+    // S9 — controlli di struttura dello sblocco, condivisi da card (_qhLockOwner)
+    // e azione (_releasePlan): prima erano duplicati e la card non contava i lock.
+    // root: GlideRecord del tracker radice. Restituisce { code, text } o null.
+    _releaseRefusal: function(root, tree, lockCount, st) {
+        var rs = '' + root.getValue('state');
+        if (lockCount >= this.QH_LOCK_CAP) {
+            return { code: 'too_many_locks', text: 'Too many locks to verify (' + lockCount + ', limit ' + (this.QH_LOCK_CAP - 1) + ').' };
+        }
+        if (('' + (root.getValue('parent') || '')).length) { return { code: 'not_root', text: 'The tracker is not the root of the operation.' }; }
+        if ('' + root.getValue('type') !== this.QH_SUBJECT) { return { code: 'not_install', text: 'The tracker is not an application install operation.' }; }
+        if (rs !== st.v.running) { return { code: 'not_running', text: 'The operation is not running (state: ' + this._stateLabel(rs, st) + ').' }; }
+        if (tree.truncated) { return { code: 'too_large', text: 'The operation is too large to verify (more than ' + this.QH_TREE_CAP + ' trackers).' }; }
+        return null;
+    },
+
+    _qhLockOwner: function(rawId, locks, detail, hours, st, agg) {
         var o = { trackerId: rawId, lockCount: locks.length, state: 'missing', stale: false, releasable: false, reason: '' };
         var newestLock = '', oldestLock = '';
         for (var j = 0; j < locks.length; j++) {
@@ -273,6 +320,13 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
             if (t > newestLock) { newestLock = t; }
             if (!oldestLock || oldestLock > locks[j].created) { oldestLock = locks[j].created; }
         }
+        // S9 — conteggio ed eta' su tutti i lock del proprietario, non solo su quelli letti.
+        if (agg) {
+            o.lockCount = agg.count;
+            if (agg.newest > newestLock) { newestLock = agg.newest; }
+            if (agg.oldest && (!oldestLock || oldestLock > agg.oldest)) { oldestLock = agg.oldest; }
+        }
+        o.locksShown = locks.length;
         var lockAge = this._ageHours(newestLock);
         var id = this._sysId(rawId);
         // v1.7.1 (O3) — nella versione leggera (Home) un lock piu' giovane della
@@ -297,17 +351,14 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
                 if (tree.nodes[n].state === st.v.running || tree.nodes[n].state === st.v.pending) { o.toFail++; }
             }
             o.stale = (idle >= hours) && (lockAge >= hours);
+            var refusal = o.stale ? this._releaseRefusal(root, tree, o.lockCount, st) : null;
             if (!o.stale) {
                 o.reason = '';
-            } else if (rs !== st.v.running) {
+            } else if (refusal && refusal.code === 'not_running') {
                 o.reason = 'The operation that holds the lock is ' + this._stateLabel(rs, st) +
                            ', not running. Release it manually (see the README).';
-            } else if (('' + (root.getValue('parent') || '')).length) {
-                o.reason = 'The lock owner is not the root of an operation.';
-            } else if ('' + root.getValue('type') !== this.QH_SUBJECT) {
-                o.reason = 'The lock owner is not an application install operation.';
-            } else if (tree.truncated) {
-                o.reason = 'The operation is too large to verify (more than ' + this.QH_TREE_CAP + ' trackers).';
+            } else if (refusal) {
+                o.reason = refusal.text;
             } else {
                 o.releasable = true;
             }
@@ -367,11 +418,10 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
 
         var tree = this.opTree(id);
         if (!tree) { return { ok: false, error: 'The operation tracker was not found.' + NOTHING }; }
-        var root = tree.root, rs = '' + root.getValue('state');
-        if (('' + (root.getValue('parent') || '')).length) { return { ok: false, error: 'The tracker is not the root of the operation.' + NOTHING }; }
-        if ('' + root.getValue('type') !== this.QH_SUBJECT) { return { ok: false, error: 'The tracker is not an application install operation.' + NOTHING }; }
-        if (rs !== st.v.running) { return { ok: false, error: 'The operation is not running (state: ' + this._stateLabel(rs, st) + ').' + NOTHING }; }
-        if (tree.truncated) { return { ok: false, error: 'The operation is too large to verify (more than ' + this.QH_TREE_CAP + ' trackers).' + NOTHING }; }
+        var root = tree.root;
+        // S9 — stessi controlli della card (_releaseRefusal).
+        var refusal = this._releaseRefusal(root, tree, lockCount, st);
+        if (refusal) { return { ok: false, error: refusal.text + NOTHING }; }
         var toFail = [];
         for (var i = 0; i < tree.nodes.length; i++) {
             // v1.7.2 (S7) — un tracker portato a Failed da un rilascio precedente

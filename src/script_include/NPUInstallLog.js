@@ -67,6 +67,16 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
             bz.query();
             while (bz.next()) { busy['' + bz.getValue('u_store_app_id')] = true; }
         }
+        // 2.0 (S14) — anche le installazioni avviate fuori dall'app (Application
+        // Manager, CICD, un'altra scheda con un client vecchio): fino alla 1.7.2
+        // bastava che non ci fosse una riga di log attiva.
+        var platformBusy = {};
+        if (ids.length) {
+            var inFlight = this._catalog().inFlightApps();
+            for (var f = 0; f < inFlight.length; f++) {
+                if (inFlight[f].source === 'platform') { platformBusy[inFlight[f].appId] = true; }
+            }
+        }
 
         // u_session_id è un campo da 32 char: la chiave va tenuta corta con margine.
         // Timestamp in base36 (~8 char per i prossimi secoli) + 8 char di user id
@@ -86,6 +96,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
             else if (!rec.ok) { why = 'application is not active'; }
             else if (!rec.latest || this._cmpVer(rec.latest, rec.current) <= 0) { why = 'no update available any more'; }
             else if (busy.hasOwnProperty(sid) || queuedIds.hasOwnProperty(sid)) { why = 'already queued or installing'; }
+            else if (platformBusy.hasOwnProperty(sid)) { why = 'already being installed outside Now Plugin Updater'; }
             if (why) { skipped.push({ sysId: sid, name: label, reason: why }); continue; }
             var gr = new GlideRecord('u_plugin_updater_install_log');
             gr.initialize();
@@ -334,6 +345,9 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
 
         // ---- Conteggi sull'intero batch (una query aggregata) ----
         var counts = this.batchCounts(batch);
+        // 2.0 (S21) — un batch senza righe (chiave sbagliata, righe cancellate) era
+        // 'running' con 0 righe, e il Monitor lo pollava per sempre.
+        if (counts.total === 0) { return this._err('not_found', 'Batch not found: ' + batch); }
 
         // ---- Righe: filtro e finestra (N02) ----
         var rows = [], progressIds = [];
@@ -557,16 +571,38 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         return (logSysId && gr.get(logSysId)) ? this.snap(gr) : null;
     },
 
-    // Righe di un batch (o di tutti, batch='') negli stati indicati. F26: ordinate
-    // per sys_updated_on, cosi' il setLimit non affama sempre le stesse righe.
+    // Righe di un batch (o di tutti, batch='') negli stati indicati.
+    // 2.0 (S16) — fino alla 1.7.2: ordinate per sys_updated_on con setLimit(2000)
+    // (F26). Ma una riga che non cambia non viene riscritta (O1) e tiene il
+    // sys_updated_on piu' vecchio: oltre 2000 righe attive le stesse restavano in
+    // testa e le piu' recenti non venivano mai riconciliate. Ora si leggono TUTTE,
+    // a pagine da ACTIVE_PAGE per sys_id (ordine stabile anche se le righe vengono
+    // scritte durante il giro), fino a ACTIVE_SCAN_CAP con un avviso. Il tetto in
+    // pratica non si raggiunge: createBatch ammette una sola riga attiva per app.
+    ACTIVE_PAGE:     500,
+    ACTIVE_SCAN_CAP: 10000,
+
     activeRows: function(batch, statusCsv, limit) {
-        var out = [], gr = new GlideRecord(this.LOG_TABLE);
-        gr.addQuery('u_status', 'IN', statusCsv || this.ACTIVE_STATUSES);
-        if (batch) { gr.addQuery('u_session_id', batch); }
-        gr.orderBy('sys_updated_on');
-        gr.setLimit(limit || 2000);
-        gr.query();
-        while (gr.next()) { out.push(this.snap(gr)); }
+        var out = [], cap = limit || this.ACTIVE_SCAN_CAP, last = '', self = this;
+        function page(n) {
+            var gr = new GlideRecord(self.LOG_TABLE);
+            gr.addQuery('u_status', 'IN', statusCsv || self.ACTIVE_STATUSES);
+            if (batch) { gr.addQuery('u_session_id', batch); }
+            if (last) { gr.addQuery('sys_id', '>', last); }
+            gr.orderBy('sys_id');
+            gr.setLimit(n);
+            gr.query();
+            return gr;
+        }
+        while (cap > out.length) {
+            var want = Math.min(this.ACTIVE_PAGE, cap - out.length), gr = page(want), got = 0;
+            while (gr.next()) { got++; var s = this.snap(gr); last = s.id; out.push(s); }
+            if (want > got) { return out; }
+        }
+        // Tetto raggiunto: si avvisa solo se oltre c'e' davvero un'altra riga.
+        if (!page(1).hasNext()) { return out; }
+        gs.warn('[PluginUpdater] activeRows: ' + cap + ' active rows read' + (batch ? ' for batch ' + batch : '') +
+                ', the cap of one pass: rows beyond it are not checked. More active rows than applications means duplicate active rows.');
         return out;
     },
 
@@ -674,15 +710,35 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         if (!r) { return this._err('not_found', 'log row not found'); }
         if (r.pid) { return this._ok({ found: true, progressId: r.pid, status: r.status }); }
         if (!r.appId) { return this._ok({ found: false }); }
+        // 2.0 (S17) — senza claim la ricerca ripiegava su u_started_at e poteva
+        // agganciare l'install di un altro admin (Application Manager). Ogni POST del
+        // browser e' preceduta da claimRow: una riga senza claim e senza pid non e'
+        // in lancio da questo browser. unknown:true, non found:false: con found:false
+        // il client ripeterebbe la POST (afterLostResponse -> retryOrFail).
+        var claimMs = this.claimTimeMs(r.msg);
+        if (!claimMs) { return this._ok({ found: false, unknown: true, reason: 'not claimed' }); }
         // AR7 — stessa ricerca di NPUReconciler._ownsInstall (NPUBase._findRootOperation).
-        var op = this._findRootOperation(r.appId, this.claimTimeMs(r.msg) || new GlideDateTime(r.started).getNumericValue());
+        var op = this._findRootOperation(r.appId, claimMs);
         if (!op.available) { return this._ok({ found: false, unknown: true }); }
         if (!op.id) { return this._ok({ found: false }); }
+        // S17 — l'esito della scrittura conta: fino alla 1.7.2 la risposta era
+        // found:true anche se il CAS falliva. L'operazione esiste comunque (la POST
+        // non va ripetuta), ma la riga e' collegata solo se rileggendola porta quel pid.
+        var attached = false, now = r;
         if (r.status === 'queued') {
-            this.casRow(r, { u_progress_id: op.id, u_error_message: this.isClaim(r.msg) ? '' : r.msg });
+            attached = this.casRow(r, { u_progress_id: op.id, u_error_message: '' });
         }
-        gs.info('[PluginUpdater] findLaunch: row ' + id + ' matched operation ' + op.id + ' (response lost in the browser)');
-        return this._ok({ found: true, progressId: op.id });
+        if (!attached) {
+            now = this.rowSnap(id) || r;
+            attached = (now.pid === op.id);
+        }
+        if (attached) {
+            gs.info('[PluginUpdater] findLaunch: row ' + id + ' matched operation ' + op.id + ' (response lost in the browser)');
+        } else {
+            gs.warn('[PluginUpdater] findLaunch: row ' + id + ' matched operation ' + op.id + ' but the row changed (status ' +
+                    now.status + '): not linked');
+        }
+        return this._ok({ found: true, progressId: op.id, attached: attached, status: now.status });
     },
 
     // attachWorker — UPDATE ONLY: registra il worker sulla riga di log.

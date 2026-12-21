@@ -219,9 +219,16 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
             tr.addEncodedQuery(q);
             tr.setLimit(400);
             tr.query();
+            var nowMs = new GlideDateTime().getNumericValue(), staleMs = this.PENDING_STALE_HOURS * 3600000;
             while (tr.next()) {
                 var d = this._parseOpDetail(tr.getValue('detail_message'));
                 var s = '' + tr.getValue('state');
+                // 2.0 (S8) — un'operazione Pending ferma da piu' di PENDING_STALE_HOURS
+                // non e' in corso: teneva l'app non selezionabile nel Wizard e, con
+                // S14, rifiutata da createBatch per sempre. Vale per entrambi i rami
+                // della query (worker e tracker radice).
+                var upd = '' + (tr.getValue('sys_updated_on') || '');
+                if (s === ts.v.pending && upd && (nowMs - new GlideDateTime(upd).getNumericValue()) > staleMs) { continue; }
                 add(d.appId, (s === ts.v.running) ? 'installing' : 'queued', 'platform');
             }
         }
@@ -308,7 +315,9 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
                 var mTarget = ('' + (m2m.getValue('app_version') || '')).trim();
                 if (!mScope) { continue; }
                 if (selectedScopes && !selectedScopes.hasOwnProperty(mScope)) { continue; }
-                if (!index.hasOwnProperty(mScope)) { continue; }
+                // 2.0 (S10) — una riga sys_store_app inattiva (app disinstallata) non
+                // e' un'app installata: fino alla 1.7.2 compariva come impatto "X -> Y".
+                if (!index.hasOwnProperty(mScope) || !index[mScope].active) { continue; }
                 var local = index[mScope];                              // non installata (§6.2)
                 if (this._cmpVer(mTarget, local.current) <= 0) { continue; } // gia' a versione
                 memberScopes[mScope] = true;
@@ -487,7 +496,8 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
                     if (!depScope || depScope === rootScope) { continue; }
                     if (/^com\./.test(depScope)) { continue; } // platform plugin, not a Store app — not tracked here
 
-                    if (!index.hasOwnProperty(depScope)) { continue; } // dependency scope not installed — not impact
+                    // dependency scope not installed (or only an inactive row, S10) — not impact
+                    if (!index.hasOwnProperty(depScope) || !index[depScope].active) { continue; }
                     var depEntry = index[depScope];
 
                     var cmpDep = this._cmpVer(dep.minVersion, depEntry.current);

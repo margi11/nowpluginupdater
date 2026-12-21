@@ -63,6 +63,11 @@ NPUBase.prototype = {
     BATCH_TABLE:     'u_plugin_updater_batch',
     CICD_WORKER:     'CICDAppRepoService$CICDInstallWorker',
     QH_SUBJECT:      'sys.applifecycle.operation',
+    // 2.0 (S8) — un'operazione ancora Pending senza aggiornamenti da piu' di queste
+    // ore e' considerata morta: la coda NowMQ scade dopo circa 3 giorni (spec v1
+    // §4.6). Non la chiude nessun automatismo: Cancel queued puo' annullarne la
+    // riga e inFlightApps non la conta piu' come installazione in corso.
+    PENDING_STALE_HOURS: 72,
 
     // ---- helper comuni ----
     // sys_id presi dal client: solo 32 caratteri esadecimali (niente encoded query injection).
@@ -106,6 +111,17 @@ NPUBase.prototype = {
         if (!p.next()) { return dflt; }
         var v = p.getValue('value');
         return (v === null || v === undefined) ? dflt : ('' + v);
+    },
+
+    // 2.0 (S12) — come _platformProp, con l'ora dell'ultima scrittura (UTC).
+    // { value, updated } o null se la property non esiste.
+    _platformPropRec: function(name) {
+        var p = new GlideRecord('sys_properties');
+        p.addQuery('name', name);
+        p.setLimit(1);
+        p.query();
+        if (!p.next()) { return null; }
+        return { value: '' + (p.getValue('value') || ''), updated: '' + (p.getValue('sys_updated_on') || '') };
     },
 
     // Valori di sys_execution_tracker.state letti da sys_choice (lingua en),

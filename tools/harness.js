@@ -41,6 +41,7 @@ GlideDateTime.prototype.getValue = function() { return fromMs(this.ms); };
 GlideDateTime.prototype.setNumericValue = function(ms) { this.ms = ms; };
 GlideDateTime.prototype.getDisplayValue = function() { return fromMs(this.ms); };
 GlideDateTime.prototype.toString = function() { return fromMs(this.ms); };
+GlideDateTime.prototype.addSeconds = function(s) { this.ms += s * 1000; };
 
 var logLines = [];
 var gs = {
@@ -52,7 +53,8 @@ var gs = {
     getUserName: function() { return 'admin'; },
     getProperty: function(n, d) { return d; },
     nil: function(v) { return v === null || v === undefined || v === ''; },
-    generateGUID: function() { return newId(); }
+    generateGUID: function() { return newId(); },
+    getCurrentApplicationId: function() { return 'global'; }
 };
 
 function val(v) { return (v === undefined || v === null) ? '' : ('' + (v instanceof GlideDateTime ? v.getValue() : v)); }
@@ -67,6 +69,7 @@ function match(rec, c) {
         case '<': return v < val(x);
         case '<=': return v <= val(x);
         case 'CONTAINS': return v.indexOf(val(x)) >= 0;
+        case 'STARTSWITH': return v.indexOf(val(x)) === 0;
         case 'IN': return ('' + x).split(',').indexOf(v) >= 0;
         case 'NULL': return v === '';
         case 'NOTNULL': return v !== '';
@@ -95,7 +98,9 @@ GlideRecord.prototype.isValidField = function() { return true; };
 GlideRecord.prototype.chooseWindow = function(a, b) { this.win = [a, b]; };
 GlideRecord.prototype._select = function() {
     var self = this;
-    var out = table(this.t).filter(function(r) { return self.conds.every(function(c) { return c.any.some(function(x) { return match(r, x); }); }); });
+    var out = table(this.t).filter(function(r) { return self.conds.every(function(c) {
+        if (c.enc) { return c.enc.some(function(g) { return g.every(function(x) { return match(r, x); }); }); }
+        return c.any.some(function(x) { return match(r, x); }); }); });
     if (this.ord.length) {
         out.sort(function(a, b) {
             for (var i = 0; i < self.ord.length; i++) {
@@ -126,6 +131,41 @@ GlideRecord.prototype.updateMultiple = function() {
     rs.forEach(function(r) { for (var k in vals) { r[k] = vals[k].substring(0, k === 'u_error_message' ? 1000 : 4000); } bump(r); });
 };
 
+// 2.0 (step 0.5) — API in piu' usate dalle correzioni S9-S21.
+// get(campo, valore) a due argomenti
+var getById = GlideRecord.prototype.get;
+GlideRecord.prototype.get = function(a, b) {
+    if (arguments.length < 2) { return getById.call(this, a); }
+    this.rows = table(this.t).filter(function(r) { return val(r[a]) === val(b); }).slice(0, 1); this.i = -1; return this.next();
+};
+GlideRecord.prototype.deleteRecord = function() {
+    var cur = this.cur, t = table(this.t), i = t.indexOf(cur);
+    if (i >= 0) { t.splice(i, 1); return true; } return false;
+};
+GlideRecord.prototype.setWorkflow = function() { };
+GlideRecord.prototype.getTableName = function() { return this.t; };
+GlideRecord.prototype.getElements = function() {
+    var cur = this.cur || {};
+    return Object.keys(cur).map(function(k) { return { getName: function() { return k; } }; });
+};
+// IGNORE_NEW_GUID: simula la piattaforma che ignora setNewGuidValue (S11).
+var IGNORE_NEW_GUID = false;
+GlideRecord.prototype.setNewGuidValue = function(id) { if (!IGNORE_NEW_GUID) { this.vals.sys_id = id; } };
+// Query codificata minima: gruppi ^NQ, condizioni ^ con =, IN, ISEMPTY, ISNOTEMPTY.
+GlideRecord.prototype.addEncodedQuery = function(q) {
+    var groups = ('' + q).split('^NQ').map(function(g) {
+        return g.split('^').filter(function(x) { return x; }).map(function(c) {
+            var m;
+            if ((m = c.match(/^([a-z_0-9.]+)ISNOTEMPTY$/))) { return { f: m[1], op: 'NOTNULL' }; }
+            if ((m = c.match(/^([a-z_0-9.]+)ISEMPTY$/))) { return { f: m[1], op: 'NULL' }; }
+            if ((m = c.match(/^([a-z_0-9.]+)IN(.*)$/))) { return { f: m[1], op: 'IN', v: m[2] }; }
+            if ((m = c.match(/^([a-z_0-9.]+)=(.*)$/))) { return { f: m[1], op: '=', v: m[2] }; }
+            throw new Error('harness: unsupported encoded condition ' + c);
+        });
+    });
+    this.conds.push({ enc: groups });
+};
+
 function GlideAggregate(name) { GlideRecord.call(this, name); this.grp = null; this.aggs = []; this.res = []; }
 GlideAggregate.prototype = Object.create(GlideRecord.prototype);
 GlideAggregate.prototype.groupBy = function(f) { this.grp = f; };
@@ -140,6 +180,7 @@ GlideAggregate.prototype.query = function() {
         aggs.forEach(function(a) {
             if (a.a === 'COUNT') { row['COUNT'] = '' + groups[k].length; }
             if (a.a === 'MAX') { row['MAX.' + a.f] = groups[k].map(function(r) { return val(r[a.f]); }).sort().pop(); }
+            if (a.a === 'MIN') { row['MIN.' + a.f] = groups[k].map(function(r) { return val(r[a.f]); }).sort()[0]; }
         });
         return row;
     });
@@ -406,6 +447,264 @@ test('running worker not in the log -> external', function() {
 });
 test('nothing running, nothing active -> empty, not external', function() {
     var d = active([]); eq(d.batch, ''); eq(d.external, false);
+});
+
+// ============================================================================
+// Step 0.5 — finding Script Include S9-S21
+// ============================================================================
+var NPUQueueHealth = ctx.NPUQueueHealth, NPUCatalog = ctx.NPUCatalog, NPUStoreSync = ctx.NPUStoreSync;
+var TRK = 'eeee0000000000000000000000000005', OLD = '2026-12-21 00:00:00';   // 10 h prima di NOW
+
+console.log('\nS9 — owner card counts every lock');
+function lockOwner(nLocks) {
+    put('sys_execution_tracker', { sys_id: TRK, state: '1', type: 'sys.applifecycle.operation', parent: '',
+        sys_updated_on: OLD, detail_message: 'operation=app_install, app=' + APP + ', version=2.0.0' });
+    for (var i = 0; i < nLocks; i++) {
+        put('sys_padlock', { lock_key: 'r*' + TRK, resource_type: 'schema', resource_id: 'r' + i, sys_created_on: OLD, sys_updated_on: OLD });
+    }
+}
+test('150 locks: lockCount 150, not releasable, reason as in the release check', function() {
+    lockOwner(150);
+    var o = new NPUQueueHealth().health(true).owners[0];
+    eq(o.lockCount, 150, 'lockCount'); eq(o.locksShown, 100, 'locks read');
+    eq(o.releasable, false, 'releasable');
+    ok(o.reason.indexOf('Too many locks to verify (150') === 0, 'reason: ' + o.reason);
+    var plan = new NPUQueueHealth()._releasePlan(TRK);
+    eq(plan.ok, false); ok(plan.error.indexOf('Too many locks to verify (150') === 0, 'plan: ' + plan.error);
+});
+test('3 stale locks of a running root: releasable', function() {
+    lockOwner(3);
+    var o = new NPUQueueHealth().health(true).owners[0];
+    eq(o.lockCount, 3); eq(o.releasable, true, 'releasable: ' + o.reason);
+});
+test('lock age comes from every lock, not only the 100 read', function() {
+    lockOwner(100);
+    put('sys_padlock', { lock_key: 'r*' + TRK, resource_type: 'schema', resource_id: 'new', sys_created_on: '2026-12-21 09:30:00', sys_updated_on: '2026-12-21 09:30:00' });
+    var o = new NPUQueueHealth().health(true).owners[0];
+    eq(o.lockCount, 101); eq(o.stale, false, 'a 30-min-old lock keeps the owner fresh');
+});
+test('release plan refuses a non-root with the shared text', function() {
+    lockOwner(2);
+    table('sys_execution_tracker')[0].parent = 'ffff0000000000000000000000000006';
+    var plan = new NPUQueueHealth()._releasePlan(TRK);
+    eq(plan.ok, false); ok(plan.error.indexOf('The tracker is not the root of the operation.') === 0, plan.error);
+});
+
+console.log('\nS10 — inactive store rows are not installed apps');
+function impactFixture(depActive) {
+    put('sys_store_app', { scope: 'x_root', name: 'Root', version: '1.0.0', latest_version: '2.0.0', active: 'true', update_available: 'true', hide_on_ui: 'false' });
+    put('sys_store_app', { scope: 'x_dep', name: 'Dep', version: '1.0.0', latest_version: '2.0.0', active: depActive ? 'true' : 'false', update_available: 'true', hide_on_ui: 'false' });
+    put('sys_app_version', { scope: 'x_root', version: '2.0.0', dependencies: 'x_dep:2.0.0' });
+}
+test('dependency with only an inactive row: no impact', function() {
+    impactFixture(false);
+    var r = new NPUCatalog().updateImpact('');
+    eq(r.dependencies, null, 'union'); eq(r.dependenciesByRoot, null, 'per root');
+});
+test('dependency with an active row: impact 1.0.0 -> 2.0.0 (control)', function() {
+    impactFixture(true);
+    var r = new NPUCatalog().updateImpact('x_root');
+    eq(r.dependencies.length, 1); eq(r.dependencies[0].scope, 'x_dep'); eq(r.dependencies[0].target, '2.0.0');
+});
+test('suite member with only an inactive row: not in the suite impact', function() {
+    impactFixture(false);
+    put('sys_suite_config', { sys_id: 'abab0000000000000000000000000007', name: 'Suite', version: '1.0', compatible: 'true' });
+    put('sys_suite_config_app_version_m2m', { suite_config: 'abab0000000000000000000000000007', app_scope: 'x_dep', app_version: '2.0.0' });
+    var r = new NPUCatalog().updateImpact('');
+    eq(r.suite, null, 'suite');
+});
+
+console.log('\nS11 / S12 — Store sync job and stale platform progress');
+function syncProps(progress, updated) {
+    put('sys_properties', { name: 'sn_appclient.apps_sync_progress', value: progress, sys_updated_on: updated || NOW });
+    put('sys_properties', { name: 'sn_appclient.apps_last_sync_time', value: '2026-12-21 09:00:00' });
+}
+test('job inserted with another sys_id: both ids removed, no active job left', function() {
+    syncProps('0');
+    IGNORE_NEW_GUID = true;
+    try { var r = new NPUStoreSync().start(); } finally { IGNORE_NEW_GUID = false; }
+    eq(r.ok, false, 'start refused');
+    eq(table('sysauto_script').length, 0, 'jobs left');
+    ok(logLines.some(function(l) { return l.indexOf('instead of') > 0; }), 'logged');
+});
+test('job inserted with its own sys_id: queued (control)', function() {
+    syncProps('0');
+    var r = new NPUStoreSync().start();
+    eq(r.ok, true); eq(r.data.queued, true); eq(table('sysauto_script').length, 1);
+    eq(table('sysauto_script')[0].sys_id, r.data.jobId);
+});
+test('progress 20 updated 2 h ago: not running, a new sync starts', function() {
+    syncProps('20', '2026-12-21 08:00:00');
+    var s = new NPUStoreSync();
+    eq(s._syncRunning(), false);
+    eq(s.start().data.queued, true);
+    eq(s.progress().data.external, false, 'no external sync reported');
+});
+test('progress 20 updated 1 min ago: running (control)', function() {
+    syncProps('20', '2026-12-21 09:59:00');
+    var s = new NPUStoreSync();
+    eq(s._syncRunning(), true);
+    var r = s.start().data; eq(r.alreadyRunning, true); eq(r.external, true);
+});
+
+console.log('\nS14 — platform installs block createBatch');
+function catalogMock(list) { var shared = { mods: {}, states: null }; shared.mods.catalog = { inFlightApps: function() { return list; } }; return shared; }
+test('app installed by the platform now: skipped with its reason', function() {
+    put('sys_store_app', { sys_id: APP, name: 'App One', scope: 'x_one', version: '1.0.0', latest_version: '2.0.0', active: 'true' });
+    var r = new NPUInstallLog(undefined, catalogMock([{ appId: APP, state: 'installing', source: 'platform' }])).createBatch([{ sysId: APP, name: 'App One' }]);
+    eq(r.code, 'conflict');
+    eq(r.data.skipped[0].reason, 'already being installed outside Now Plugin Updater');
+    eq(table(LOG).length, 0, 'no row');
+});
+test('no install in flight: queued (control)', function() {
+    put('sys_store_app', { sys_id: APP, name: 'App One', scope: 'x_one', version: '1.0.0', latest_version: '2.0.0', active: 'true' });
+    var r = new NPUInstallLog(undefined, catalogMock([])).createBatch([{ sysId: APP, name: 'App One' }]);
+    eq(r.ok, true); eq(r.data.total, 1);
+});
+test('inFlightApps reads platform roots with the encoded query', function() {
+    put('sys_execution_tracker', { state: '1', type: 'sys.applifecycle.operation', parent: '', detail_message: 'operation=app_install, app=' + APP + ', version=2.0.0' });
+    var shared = { mods: {}, states: null }; shared.mods.reconciler = { liveInstallWorkers: function() { return []; } };
+    var l = new NPUCatalog(undefined, shared).inFlightApps();
+    eq(l.length, 1); eq(l[0].appId, APP); eq(l[0].source, 'platform'); eq(l[0].state, 'installing');
+});
+
+console.log('\nS16 — every active row is read');
+test('2,600 active rows: all read, in sys_id pages', function() {
+    for (var i = 0; i < 2600; i++) { put(LOG, { u_session_id: 'b_big', u_store_app_id: APP, u_status: 'queued', u_started_at: OLD }); }
+    // le righe "vecchie" (sys_updated_on minimo) sono le ultime create: prima della 2.0 erano sempre le prime 2000
+    table(LOG).forEach(function(r, n) { r.sys_updated_on = n >= 600 ? '2026-12-20 00:00:00' : NOW; });
+    var rows = new NPUInstallLog().activeRows('', 'queued');
+    eq(rows.length, 2600, 'rows');
+    var ids = {}; rows.forEach(function(r) { ids[r.id] = true; }); eq(Object.keys(ids).length, 2600, 'distinct');
+});
+test('cap reached: warning logged', function() {
+    for (var i = 0; i < 30; i++) { put(LOG, { u_session_id: 'b_cap', u_status: 'queued' }); }
+    var rows = new NPUInstallLog().activeRows('', 'queued', 20);
+    eq(rows.length, 20); ok(logLines.some(function(l) { return l.indexOf('W [PluginUpdater] activeRows: 20 active rows read') === 0; }), 'warn');
+});
+
+test('exactly the cap: no warning', function() {
+    for (var i = 0; i < 20; i++) { put(LOG, { u_session_id: 'b_cap', u_status: 'queued' }); }
+    eq(new NPUInstallLog().activeRows('', 'queued', 20).length, 20);
+    ok(!logLines.some(function(l) { return l.indexOf('activeRows') >= 0; }), 'no warn');
+});
+
+console.log('\nS17 — findLaunch');
+var OP = '9999000000000000000000000000000a';
+function launchRow(msg, status) {
+    var r = row({ batch: 'b_f', status: status || 'queued', msg: msg, started: '2026-12-21 09:00:00' });
+    put('sys_execution_tracker', { sys_id: OP, parent: '', type: 'sys.applifecycle.operation', state: '0',
+        detail_message: 'operation=app_install, app=' + APP + ', version=2.0.0', sys_created_on: '2026-12-21 09:05:00' });
+    return r;
+}
+var CLAIM = 'Launching: claimed by the browser at 2026-12-21 09:04:00 UTC';
+test('claimed row: operation linked, attached:true', function() {
+    var r = launchRow(CLAIM);
+    var d = new NPUInstallLog().findLaunch(r.sys_id).data;
+    eq(d.found, true); eq(d.attached, true); eq(get(r).u_progress_id, OP); eq(get(r).u_error_message, '');
+});
+test('row without claim: unknown, nothing written (no fallback to u_started_at)', function() {
+    var r = launchRow('');
+    var d = new NPUInstallLog().findLaunch(r.sys_id).data;
+    eq(d.found, false); eq(d.unknown, true); eq(get(r).u_progress_id, '');
+});
+test('CAS lost (row changed): found:true so the POST is not repeated, attached:false', function() {
+    var r = launchRow(CLAIM);
+    var log = new NPUInstallLog();
+    log.casRow = function() { get(r).u_status = 'cancelled'; return false; };
+    var d = log.findLaunch(r.sys_id).data;
+    eq(d.found, true); eq(d.attached, false); eq(d.status, 'cancelled'); eq(get(r).u_progress_id, '');
+});
+
+console.log('\nS18 — tracker-only operation with an unknown state');
+test('unknown tracker state -> no operation (version rule, then timeout)', function() {
+    var rec = new NPUReconciler();
+    eq(rec.opState(OP, { w: {}, t: (function() { var t = {}; t[OP] = { state: '7', message: '', pct: 0, updated: NOW }; return t; })() }), null);
+});
+test('known pending tracker state -> pending (control)', function() {
+    var rec = new NPUReconciler();
+    var t = {}; t[OP] = { state: '0', message: '', pct: 0, updated: NOW };
+    eq(rec.opState(OP, { w: {}, t: t }).state, 'pending');
+});
+test('row with an unknown-state tracker is finalized by the version rule', function() {
+    app('2.0.0');
+    var r = row({ batch: 'b_u', status: 'queued', pid: OP, started: '2026-12-21 09:00:00' });
+    put('sys_execution_tracker', { sys_id: OP, state: '7', sys_updated_on: NOW });
+    var rec = new NPUReconciler(); rec.liveInstallWorkers = function() { return []; };
+    rec.run('b_u');
+    eq(get(r).u_status, 'complete');
+});
+
+console.log('\nS20 — cancelRemaining counts a lost CAS as changed');
+test('running operation, CAS lost: changed, not alreadyStarted', function() {
+    app('1.0.0');
+    row({ batch: 'b_s', status: 'queued', pid: OP, started: '2026-12-21 09:00:00' });
+    var rec = new NPUReconciler();
+    rec.loadOps = function() { var o = { w: {}, t: {} }; o.t[OP] = { state: '1', message: '', pct: 10, updated: NOW }; return o; };
+    var shared = rec._shared, log = rec._log();
+    log.casRow = function() { return false; };
+    var d = rec.cancelRemaining('b_s').data;
+    eq(d.alreadyStarted, 0); eq(d.changed, 1);
+});
+test('running operation, CAS won: alreadyStarted (control)', function() {
+    app('1.0.0');
+    var r = row({ batch: 'b_s', status: 'queued', pid: OP, started: '2026-12-21 09:00:00' });
+    var rec = new NPUReconciler();
+    rec.loadOps = function() { var o = { w: {}, t: {} }; o.t[OP] = { state: '1', message: '', pct: 10, updated: NOW }; return o; };
+    var d = rec.cancelRemaining('b_s').data;
+    eq(d.alreadyStarted, 1); eq(get(r).u_status, 'installing');
+});
+
+console.log('\nS8 — Pending operation stalled for more than 72 h');
+function pendingOps(updated) { return function() { var o = { w: {}, t: {} }; o.t[OP] = { state: '0', message: '', pct: 0, updated: updated }; return o; }; }
+test('Cancel queued cancels a row whose operation is Pending for 4 days', function() {
+    app('1.0.0');
+    var r = row({ batch: 'b_p8', status: 'queued', pid: OP, started: '2026-12-17 09:00:00' });
+    var rec = new NPUReconciler(); rec.loadOps = pendingOps('2026-12-17 10:00:00');
+    var d = rec.cancelRemaining('b_p8').data;
+    eq(d.cancelled, 1); eq(d.stalePending, 1); eq(d.alreadyQueued, 0);
+    eq(get(r).u_status, 'cancelled');
+    ok(get(r).u_error_message.indexOf('stayed Pending for 96 h') > 0, get(r).u_error_message);
+});
+test('Pending for 2 days: still alreadyQueued (control)', function() {
+    app('1.0.0');
+    var r = row({ batch: 'b_p8', status: 'queued', pid: OP, started: '2026-12-19 09:00:00' });
+    var rec = new NPUReconciler(); rec.loadOps = pendingOps('2026-12-19 10:00:00');
+    var d = rec.cancelRemaining('b_p8').data;
+    eq(d.alreadyQueued, 1); eq(d.cancelled, 0); eq(get(r).u_status, 'queued');
+});
+test('the monitor never closes a stalled Pending row by itself', function() {
+    app('1.0.0');
+    var r = row({ batch: 'b_p8', status: 'queued', pid: OP, started: '2026-12-17 09:00:00' });
+    var rec = new NPUReconciler(); rec.loadOps = pendingOps('2026-12-17 10:00:00'); rec.liveInstallWorkers = function() { return []; };
+    rec.run('b_p8');
+    eq(get(r).u_status, 'queued');
+});
+test('cancelled row with pid turns complete when the app installs later', function() {
+    app('2.0.0');
+    var r = row({ batch: 'b_p8', status: 'cancelled', pid: OP, msg: 'Cancelled by admin: the platform operation stayed Pending for 96 h',
+                  started: '2026-12-17 09:00:00', completed: '2026-12-21 09:00:00' });
+    eq(reverify('cancelled'), 1); eq(get(r).u_status, 'complete');
+});
+test('inFlightApps skips a root operation Pending for 4 days, keeps a fresh one', function() {
+    var APP2 = 'aaaa0000000000000000000000000002';
+    put('sys_execution_tracker', { state: '0', type: 'sys.applifecycle.operation', parent: '', sys_updated_on: '2026-12-17 10:00:00',
+        detail_message: 'operation=app_install, app=' + APP + ', version=2.0.0' });
+    put('sys_execution_tracker', { state: '0', type: 'sys.applifecycle.operation', parent: '', sys_updated_on: '2026-12-21 09:00:00',
+        detail_message: 'operation=app_install, app=' + APP2 + ', version=2.0.0' });
+    var shared = { mods: {}, states: null }; shared.mods.reconciler = { liveInstallWorkers: function() { return []; } };
+    var l = new NPUCatalog(undefined, shared).inFlightApps();
+    eq(l.length, 1); eq(l[0].appId, APP2);
+});
+
+console.log('\nS21 — unknown batch');
+test('getBatchStatus on a batch without rows: not_found', function() {
+    var r = new NPUInstallLog().batchStatus('b_missing', false, false, {});
+    eq(r.ok, false); eq(r.code, 'not_found');
+});
+test('batch with rows: ok (control)', function() {
+    row({ batch: 'b_here', status: 'complete', started: '2026-12-21 09:00:00' });
+    eq(new NPUInstallLog().batchStatus('b_here', false, false, {}).ok, true);
 });
 
 console.log('\n' + (count - failures) + '/' + count + ' passed');

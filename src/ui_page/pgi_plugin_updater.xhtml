@@ -2034,9 +2034,16 @@ html,body{background:#f5f5f7;margin:0}
     if(force){ params.reconcile=1; }
     if(!full){ params.deps='active'; }
     if(S.monTimer){ clearTimeout(S.monTimer); S.monTimer=null; }
-    ajax('getBatchStatus', params, function(e,d){
+    ajax('getBatchStatus', params, function(e,d,env){
       if(seq!==S.monSeq || batch!==S.currentBatch) return;   // risposta superata
       if(!e && d && d.batch && d.batch!==batch) return;
+      // 2.0 (S21) — batch senza righe: niente polling infinito, si dice e ci si ferma.
+      if(e && env && env.code==='not_found'){
+        S.monFails=0; S.monRefreshNote=''; S.monData=null; S.monKey='';
+        $('mon-body').innerHTML='<div class="empty">This batch no longer exists. Choose another batch.</div>';
+        var mc=$('mon-cancel'); if(mc){ mc.style.display='none'; }
+        return;
+      }
       if(e || !d || d.error){
         S.monFails=(S.monFails||0)+1;
         var wait=Math.min(15000*Math.pow(2, S.monFails-1), 60000);
