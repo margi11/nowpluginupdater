@@ -126,6 +126,9 @@ html,body{background:#f5f5f7;margin:0}
 #app .guide-section code{font-family:ui-monospace,'SF Mono',monospace;font-size:12px;background:var(--bg);border-radius:5px;padding:2px 6px;color:var(--text)}
 #app .alert{display:flex;align-items:flex-start;gap:12px;padding:14px 16px;border-radius:var(--r-md);font-size:13px;margin-bottom:16px}
 #app .alert-danger{background:rgba(255,59,48,.08);color:#a51200}
+/* 2.0 (AR5) — server aggiornato mentre la pagina era aperta */
+#app .npu-reload{display:flex;align-items:center;gap:12px;padding:12px 16px;margin:12px 24px 0;border-radius:var(--r-md);font-size:13px;background:rgba(255,149,0,.10);color:#8a4b00}
+#app .npu-reload button{margin-left:auto}
 #app .mt16{margin-top:16px}
 #app .row-gap{display:flex;gap:12px;flex-wrap:wrap}
 
@@ -473,7 +476,7 @@ html,body{background:#f5f5f7;margin:0}
   var S = {
     info:{}, appData:{apps:[],inFlight:[],appsUpToDate:0},
     selected:{}, installRows:[], historyRows:[],
-    version:'1.7.2',
+    version:'2.0.0',
     sessionId:'sess_'+(new Date().getTime()),
     pollTimers:{}, pollDeadlines:{},
     POLL_INTERVAL:15000, POLL_TIMEOUT:1800000, BATCH:8,
@@ -602,10 +605,20 @@ html,body{background:#f5f5f7;margin:0}
   // client dava l'errore mentre il server completava il lavoro.
   var AJAX_TIMEOUT=45000, AJAX_WRITE_TIMEOUT=180000;
   var WRITE_METHODS={ createBatch:1, releaseStuckOperation:1, cancelRemaining:1, failRows:1 };
+  // 2.0 (AR5) — ogni risposta del server e' { ok, code, error, data, apiVersion }.
+  // Il callback riceve cb(err, data, env):
+  //   ok:true  -> err=null, data=env.data
+  //   ok:false -> err=env.error (o env.code), data=env.data (dettagli, es. skipped
+  //               di createBatch, status di un claim rifiutato), env.code in
+  //               forbidden|bad_request|not_found|conflict|error
+  //   errore di trasporto (timeout, risposta vuota o non JSON) -> env=null.
+  // conflict = richiesta valida rifiutata dallo stato attuale: i chiamanti che lo
+  // distinguono da un errore (claimRow, failRow, release) leggono env.code.
+  var API_VERSION='2.0.0';
   function ajax(method, params, cb){
     var timer=null;
     var limit=WRITE_METHODS.hasOwnProperty(method) ? AJAX_WRITE_TIMEOUT : AJAX_TIMEOUT;
-    var done=once(function(err, data){ if(timer){ clearTimeout(timer); timer=null; } cb(err, data); });
+    var done=once(function(err, data, env){ if(timer){ clearTimeout(timer); timer=null; } cb(err, data, env||null); });
     function finish(err, data){ return function(){ done(err, data); }; }
     try {
       var ga=new GlideAjax('PluginUpdaterAjax');
@@ -616,9 +629,27 @@ html,body{background:#f5f5f7;margin:0}
         if(ans==null||ans===''){ done('Empty response from server', null); return; }
         var parsed;
         try{ parsed=JSON.parse(ans); }catch(e){ done('Parse error: '+e.message+' :: '+(''+ans).substring(0,300), null); return; }
-        done(null, parsed);
+        if(!parsed || typeof parsed!=='object' || !parsed.hasOwnProperty('ok')){ apiMismatch(''); done('Unexpected response from the server (the app may have been updated: reload the page)', null); return; }
+        if(parsed.apiVersion!==API_VERSION){ apiMismatch(parsed.apiVersion); }
+        if(parsed.ok){ done(null, parsed.data, parsed); }
+        else { done(parsed.error||parsed.code||'Server error', parsed.data||null, parsed); }
       });
     } catch(e){ done('GlideAjax unavailable: '+e.message, null); }
+  }
+
+  // 2.0 (AR5) — la versione del contratto del server e' diversa da quella della
+  // pagina: il server e' stato aggiornato (o riportato indietro) a pagina aperta.
+  // Un solo banner, in cima all'app; le risposte continuano a essere lette.
+  function apiMismatch(serverVersion){
+    if(S.apiMismatch){ return; }
+    S.apiMismatch=true;
+    var app=$('app'); if(!app){ return; }
+    var b=document.createElement('div');
+    b.className='npu-reload'; b.setAttribute('role','alert');
+    b.innerHTML='<span>Now Plugin Updater was updated on this instance'+(serverVersion?(' (server '+esc(serverVersion)+', page '+esc(API_VERSION)+')'):'')+'. Reload the page to use the new version.</span>'
+      + '<button class="btn btn-primary" data-act="npu-reload">Reload</button>';
+    b.querySelector('button').onclick=function(){ window.location.reload(); };
+    app.insertBefore(b, app.firstChild);
   }
 
   // ---- View switching ----
@@ -761,9 +792,10 @@ html,body{background:#f5f5f7;margin:0}
     S.syncing=true; setSyncButton();
     renderSync(0,'Starting the sync job…');
 
-    ajax('syncStore',{},function(e,d){
-      if(e){ finishSync('Store sync could not be started: '+esc(e)); return; }
-      if(d && d.error){ finishSync(esc(d.error)); return; }
+    ajax('syncStore',{},function(e,d,env){
+      // AR5 — un rifiuto del server porta gia' il messaggio completo; un errore di
+      // trasporto no.
+      if(e){ finishSync(env ? esc(e) : ('Store sync could not be started: '+esc(e))); return; }
       var external=!!(d && d.external);
       if(d && d.alreadyRunning){
         renderSync(0, external ? 'A sync started from the Application Manager is running — following it…'
@@ -1635,10 +1667,12 @@ html,body{background:#f5f5f7;margin:0}
       failTrigger(L, item, 'The install took too long to launch (no answer within 120 seconds).', advance);
     }, LAUNCH_WATCHDOG_MS);
     var fin=function(){ clearTimeout(guard); advance(); };
-    ajax('claimRow',{ log_sys_id:item.logSysId }, function(e,c){
+    ajax('claimRow',{ log_sys_id:item.logSysId }, function(e,c,env){
       if(ctl.aborted || S.launch!==L) return;
-      if(e || !c){ failTrigger(L, item, 'The row could not be reserved for launch: '+(e||'no answer from the server'), fin); return; }
-      if(!c.ok){
+      var refused=!!(env && env.code==='conflict');
+      if(!refused && (e || !c)){ failTrigger(L, item, 'The row could not be reserved for launch: '+(e||'no answer from the server'), fin); return; }
+      if(refused){
+        c=c||{};
         L.skipped++;
         L.errors.push({ key:item.logSysId, kind:'skipped', name:item.app.name, scope:item.app.scope, target:item.app.latest,
                         message:'Not launched: the row was '+(c.status||'changed')+' before its turn (for example by Cancel queued).' });
@@ -1767,8 +1801,8 @@ html,body{background:#f5f5f7;margin:0}
     var err={ key:item.logSysId || ('e'+L.errors.length), kind:'failed', name:(item.app&&item.app.name)||'(unknown application)',
               scope:(item.app&&item.app.scope)||'', target:(item.app&&item.app.latest)||'', message:message };
     L.errors.push(err);
-    ajax('failRow',{ log_sys_id:item.logSysId, message:message }, function(e,d){
-      if(d && d.ok===false && d.status){ err.message+=' (On the server the row was already '+d.status+', so it was left as is.)'; }
+    ajax('failRow',{ log_sys_id:item.logSysId, message:message }, function(e,d,env){
+      if(env && env.code==='conflict' && d && d.status){ err.message+=' (On the server the row was already '+d.status+', so it was left as is.)'; }
       done();
     });
   }
@@ -1958,8 +1992,8 @@ html,body{background:#f5f5f7;margin:0}
         ajax('cancelRemaining',{ batch:batch }, function(e,d){
           if(batch!==S.currentBatch) return;
           var parts=[], cls='info';
-          if(e || !d || !d.ok){
-            cls='danger'; parts.push('Cancel queued failed: '+((d&&d.error)||e||'no answer from the server')+'.');
+          if(e || !d){
+            cls='danger'; parts.push('Cancel queued failed: '+(e||'no answer from the server')+'.');
           } else {
             parts.push(plural(d.cancelled||0,'queued install was','queued installs were')+' cancelled.');
             function wv(n){ return n+' '+(n===1?'was':'were'); }
@@ -2109,9 +2143,12 @@ html,body{background:#f5f5f7;margin:0}
     S.qhSeq=(S.qhSeq||0)+1;      // ogni lettura della coda partita prima e' superata
     S.queueResult={ cls:'info', html:'Releasing the blocked operation&#8230;' };
     renderQueueCard();
-    ajax('releaseStuckOperation',{ tracker_id:trackerId, confirm_no_active_tx:'true' },function(e,d){
+    ajax('releaseStuckOperation',{ tracker_id:trackerId, confirm_no_active_tx:'true' },function(e,d,env){
       S.releasing=false;
       var said;
+      // AR5 — un rifiuto (code conflict) porta in data il dettaglio: si mostra come
+      // "Release refused", non come errore di comunicazione.
+      if(env && env.code==='conflict' && d){ d.error=d.error||e; e=null; }
       if(e || !d){
         said='Release failed: '+(e||'no response from the server');
         S.queueResult={ cls:'danger', html:esc(said) };
