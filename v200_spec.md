@@ -260,7 +260,7 @@ All are fixed in Phase 0 unless the Script Include split removes the code they l
 | `u_plugin_updater_instance` | New (R1) |
 | `u_plugin_updater_fleet_snapshot` | New (H3) |
 | `u_plugin_updater_install_log` | + `u_target_instance`, `u_fleet_run`, `u_load_demo_data`, `u_schedule` (native schedule id), `u_relaunch_of`; choices + `scheduled`, `partial` batch state if O1 keeps batches implicit |
-| Batch table | Open question O1 |
+| `u_plugin_updater_batch` | New in Phase 0 (O1, schema confirmed 2026-12-21): `u_batch_id` (String, unique, = log `u_session_id`), `u_owner` (ref `sys_user`), `u_state` (choice `scheduled`/`running`/`complete`/`partial`/`failed`/`cancelled`), `u_started_on`, `u_ended_on`, counters `u_total`/`u_complete`/`u_failed`/`u_cancelled` (updated by every reconciliation), `u_relaunch_of` (ref batch). Phases 2–5 add `u_target_instance`, `u_fleet_run`, `u_schedule`, `u_preflight`. Legacy 1.7.2 batches without a record are read by grouping the log (no back-fill script). |
 | Release audit table | New (SEC1) |
 | Viewer role + ACLs | New (RO1) |
 | Properties | `npu.remote.allowed_hosts`, `npu.fleet.snapshot_minutes`, `npu.fleet.live_refresh_seconds`, `npu.preflight.max_sync_age_hours`, `npu.log.retention_months` (names TBD) |
