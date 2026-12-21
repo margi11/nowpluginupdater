@@ -226,7 +226,7 @@ The result is shown in the confirm dialog and stored on the batch.
 
 ### 5.3 Deferred v1.7.2 findings (§19.15) — all re-confirmed present on 2026-12-21
 - Script Include: S8 ✔, S9 ✔, S10 ✔, S11 ✔, S12 ✔, S13, S14 ✔, S16 ✔, S17 ✔, S18 ✔, S19 ✔ (not reachable), S20 ✔, S21 ✔ — step 0.5 (§5.10). S13 moves to step 0.7 (state table, §5.5).
-- Performance: P1 ✔, P2 ✔, P3 ✔, P4 ✔ (server; UI notice in 0.6b), P5 ✔, P6 ✔, P7 ✔, P8 ✔ — step 0.6a (§5.11).
+- Performance: P1 ✔, P2 ✔, P3 ✔, P4 ✔ (server in 0.6a; UI notice in 0.6b, §5.12), P5 ✔, P6 ✔, P7 ✔, P8 ✔ — step 0.6a (§5.11).
 - UI Page: U7–U19; accessibility A1, A2.
 - Clean-up: C2 (partial), C3–C8.
 - Fix scripts: F1–F13 (not re-checked line by line).
@@ -234,9 +234,9 @@ The result is shown in the confirm dialog and stored on the batch.
 All are fixed in Phase 0 unless the Script Include split removes the code they live in.
 
 ### 5.4 Performance (new)
-- **PN1** (step 0.6b) Delta polling of the Monitor (`since` = max `sys_updated_on`, or `unchanged:true` + counts hash) instead of up to 500 rows every 15 s.
+- **PN1 ✔** (0.6b, §5.12) Delta polling of the Monitor: opaque `token` + `since` → `unchanged:true` with counts, instead of up to 500 rows every 15 s. The first design (max `sys_updated_on`, then COUNT + SUM(`sys_mod_count`) + MAX(`sys_updated_on`)) could not work: `updateMultiple` does not move the system fields (§5.12).
 - **PN2 ✔** (0.6a, §5.11) Bound every `sys_execution_tracker` query by `sys_created_on` (e.g. 7 days); avoid `detail_message CONTAINS` where possible; measure.
-- **PN3** Log retention: date bound in `listBatches` (e.g. 90 days) + OOB Table Cleaner (`sys_auto_flush`) on final rows older than N months. `listBatches` part ✔ in 0.6a (§5.11); Table Cleaner rules in 0.6b. **Decided 2026-12-21:** no property: the `age` of the `sys_auto_flush` record is the setting (12 months = 31,536,000 s); the `listBatches` window is a constant (90 days).
+- **PN3** Log retention: date bound in `listBatches` (e.g. 90 days) + OOB Table Cleaner (`sys_auto_flush`) on final rows older than N months. `listBatches` part ✔ in 0.6a (§5.11); Table Cleaner rules ✔ in 0.6b (§5.12). **Decided 2026-12-21:** no property: the `age` of the `sys_auto_flush` record is the setting (12 months = 31,536,000 s); the `listBatches` window is a constant (90 days).
 - **PN4 ✔ (closed, not built)** Server cache of the dependency impact keyed by last sync time + max `sys_store_app.sys_updated_on`. Measured in 0.6a (§5.11): `updatableApps` ~160 ms on Brazil Patch 3w51 (1,588 `sys_store_app` rows), almost all of it the one catalog scan, which a cache key would still need (max `sys_updated_on`) and the Wizard list needs anyway. **Closed on these numbers (decided 2026-12-21):** no cache.
 
 ### 5.5 Security (new)
@@ -303,7 +303,7 @@ On `release/2.0`. Update set *Now Plugin Updater 2.0.0 - Phase 0.4* (local, in p
 - `cancelled` rows with pid are re-verified only for `REVERIFY_PID_DAYS` = 7 days (`u_completed_at`); before, no age limit.
 - Rows without pid: rule S5 (`_ownsInstall`) unchanged.
 
-**N02 — server-side filter and window** (`NPUInstallLog.batchStatus`, `getBatchStatus`). New optional parameters: `status` (CSV of `queued`, `installing` (+ legacy `in_progress`), `complete`, `failed`, `cancelled`), `offset`, `limit` (1–`ROW_CAP` = 500), `order` (`name` default, `active` = non-final rows first, each group by name). Invalid values → `bad_request`. New response fields: `rowsMatched`, `offset`, `limit`, `maxUpdated` (max `sys_updated_on` of the batch, UTC: the `since` token of PN1, returned but not used yet); `truncated` now means `rowsMatched > rows`. Without parameters the rows are those of 1.7.2. UI: the Monitor always asks `order=active`; KPI filters and "Show only failures" send `status` to the server; beyond 500 rows "Previous/Next 500" move the window. Column sorting stays client-side, within the window (no server `sort` parameter).
+**N02 — server-side filter and window** (`NPUInstallLog.batchStatus`, `getBatchStatus`). New optional parameters: `status` (CSV of `queued`, `installing` (+ legacy `in_progress`), `complete`, `failed`, `cancelled`), `offset`, `limit` (1–`ROW_CAP` = 500), `order` (`name` default, `active` = non-final rows first, each group by name). Invalid values → `bad_request`. New response fields: `rowsMatched`, `offset`, `limit`, `maxUpdated` (max `sys_updated_on` of the batch, UTC; informational: it does not see `updateMultiple` writes, §5.12; the PN1 token is `token`); `truncated` now means `rowsMatched > rows`. Without parameters the rows are those of 1.7.2. UI: the Monitor always asks `order=active`; KPI filters and "Show only failures" send `status` to the server; beyond 500 rows "Previous/Next 500" move the window. Column sorting stays client-side, within the window (no server `sort` parameter).
 
 **N03 — accepted launch** (UI `attachAccepted`). After an accepted CICD POST: up to 3 `attachWorker` attempts (`conflict` "different worker" counts as linked), then `findLaunch` (which links the found operation itself). If still unlinked the install counts as launched, is never re-POSTed, and the Launch view stays open with "launched, to be checked". The 120 s watchdog no longer marks an accepted install as failed.
 
@@ -322,7 +322,7 @@ On `release/2.0`. Same update set as 0.4a, *Now Plugin Updater 2.0.0 - Phase 0.4
 
 **N07 — `partial`** (`NPUInstallLog.batchState`, used by the Monitor, `refreshBatch` and `listBatches`). Final batch: complete > 0 and (failed > 0 or cancelled > 0) → `partial`; complete = 0 and failed > 0 → `failed`; only cancelled → `cancelled`; only complete → `complete`. Summary: "Finished with failures" when failed > 0, otherwise "Partially installed". Existing records are recomputed when their batch is touched again; the Monitor computes the state from the counts.
 
-**N08 — conditional write** (`NPUInstallLog.casRow`). `sys_mod_count` does not tell the writers apart: the loser re-reads the +1 written by the winner. Each write now sets a unique token (`gs.generateGUID()`) in the new field `u_plugin_updater_install_log.u_cas_token` (string 40, "CAS Token"); a writer wins only if it re-reads its own token. The condition (status and message read in the snapshot) is unchanged. Without the field (partial update set) `casRow` keeps the 1.7.2 rule instead of failing every write.
+**N08 — conditional write** (`NPUInstallLog.casRow`). The loser of two writers on one snapshot cannot be told apart by the row's own values (same status and message). *(Correction 2026-12-21, §5.12: the harness assumed that `updateMultiple` increments `sys_mod_count`; it does not. The token fixes N08 regardless.)* Each write now sets a unique token (`gs.generateGUID()`) in the new field `u_plugin_updater_install_log.u_cas_token` (string 40, "CAS Token"); a writer wins only if it re-reads its own token. The condition (status and message read in the snapshot) is unchanged. Without the field (partial update set) `casRow` keeps the 1.7.2 rule instead of failing every write.
 
 **N09 — transient launch errors** (UI `isTransient`). HTTP 409/429/503 stay transient (409 = single-flight conflict). Other statuses only with `mutex`, `enqueue`, `try again`, or "another/an operation|install|upgrade … in progress|running". A 400 naming "another application" now fails at once with its message. Out of scope, still open: `retryOrFail` re-POSTs without `offering` (v172 backlog).
 
@@ -380,6 +380,45 @@ On `release/2.0`. New update set *Now Plugin Updater 2.0.0 - Phase 0.6* (`d7f47d
 
 **Verified:** `tools/check.js`; `tools/harness.js` 91/91 (25 new). Harness additions: query and row counter per table, parity tests that load the 0.5 modules from commit `9efa81d` with `git show` and compare results and query counts, comparison operators and `javascript:gs.<fn>(n)` in `addEncodedQuery`, default `sys_created_on`. Instance, read-only before and after the deploy (`.playwright-mcp/bg_measure_06.js`, `bg_verify_06.js`): results and hashes above, the 130-row batch status unchanged (14 ms, 32,981 bytes, the PN1 baseline), the install log not written (count and SUM of `sys_mod_count` unchanged), the monitor job runs without warnings or errors.
 
+### 5.12 Step 0.6b — PN1 delta polling, P4 notice, PN3 Table Cleaner ✔ (2026-12-21)
+On `release/2.0`. Same update set as 0.6a, *Now Plugin Updater 2.0.0 - Phase 0.6* (`d7f47d61c359df109bf7310a05013162`), on `demobcrmeraptor172149`. No new table, field or property; `apiVersion` stays `2.0.0`. Two new `sys_auto_flush` rules (data model, §6).
+
+**Platform fact found by the measurement (decided 2026-12-21: option A).** `GlideRecord.updateMultiple` does **not** increment `sys_mod_count` and does **not** update `sys_updated_on` (measured on `u_plugin_updater_install_log`, 2.5 s pause, also through the real `casRow`: mod 0 → 0; `update()` does move both). Every write of the app on the log goes through `updateMultiple` (`casRow`, `failRows`, claim, cancel). The token approved in 0.6 (COUNT + SUM(`sys_mod_count`) + MAX(`sys_updated_on`)) was therefore blind to all of them and `maxUpdated` (N02) never saw a status change. It was deployed for ~10 minutes (no active batch), found by the first on-instance measurement, and replaced. Rejected: status counts + SUM(percent) (a claim changes only the message), a new millisecond field (a schema change for a problem solvable without).
+
+**PN1 — delta polling** (`NPUInstallLog._pollState`, `batchStatus`, façade `getBatchStatus` parameter `since`; UI `pollMonitor`).
+- `_newCasToken()`: 13 digits of epoch milliseconds + 26 characters of a GUID = 39 (field `u_cas_token` is string 40). Fixed width, so alphabetical order is time order. `casRow` and `failRows` use it (before: a bare GUID). `MAX(u_cas_token)` grows with every write.
+- Token = `1 | COUNT | SUM(sys_mod_count) | MAX(sys_updated_on) | MAX(u_cas_token) | tree nodes | tree MAX(sys_updated_on) | status,offset,limit,order`. One `GlideAggregate` for the first four; the tree is the level walk (`_trackerLevels`, depth 8, cap 5,000 per level) from the `u_progress_id` of the **active** rows only (one read of the log, cap 2,000). `deps` is not in the key: a token from a complete response is valid for `deps=active`. Without `u_cas_token` (partial update set) the token is empty and the server never answers `unchanged`.
+- With `since` equal to the current token the answer is `{unchanged:true, token, counts, status, checkedAt}`: no rows, no `_statusSegments`, no `sys_store_app` read. Never with `reconcile=1`. The token is computed **before** the rows are read: a change in between makes it older than the data, so the next poll is complete (a change is never lost). Ties: two writes in the same millisecond with a decreasing GUID would not move the maximum (accepted, negligible).
+- UI: `since` is sent only by timer polls (every 15 s, active batches only, `monIsActive`) on the same view (batch, filter, offset) and never on a complete poll. Every explicit start (`startMonitorPolling`: open, filter, page, Refresh now, outcome of Cancel) clears the token and polls completely. On `unchanged` the Monitor updates counts, status and "Last refreshed" without redrawing; a status change reloads the batch selector.
+
+| Measured on the instance (median of 15) | complete poll | unchanged poll |
+|---|---|---|
+| batch `b_mwtp8yo9_6816f79c`, 130 rows, no active row | 15 ms, 33,037 bytes (0.6a baseline: 14 ms, 32,981) | 3 ms, 247 bytes |
+| 4 test rows, 2 active, real 5-node tree | 15 ms, 1,266 bytes | 6 ms, 254 bytes |
+
+The saving is in log reads and bytes; an unchanged poll still walks the tracker tree of the active rows (it is what makes the token see dependency changes). Harness: queries 9 → 6, bytes 28,263 → 248. On the instance every write type moved the token: `casRow` status, percent only, message only (claim), `failRows`; the same state gave the same token and `unchanged`. A `deps=all` token is accepted for `deps=active`, another view or `reconcile=1` is not.
+
+**P4 — notice** (UI `impactBanner`). `impact.truncated` shows "Dependency impact may be incomplete" in Wizard steps 1–2; `impactError` keeps "Dependency impact unavailable" (N04) and wins when both are set.
+
+**PN3 — Table Cleaner rules** (inserted with GlideRecord, `sys_scope=global`, active, `cascade_delete=false`, captured in the update set; the platform also created one `sys_dm_policy` per table, captured with them):
+
+| Table | `conditions` | `matchfield` | `age` |
+|---|---|---|---|
+| `u_plugin_updater_install_log` (`7ffaf9a5…310e`) | `u_statusINcomplete,failed,cancelled^EQ` | `u_completed_at` | 31,536,000 (12 months) |
+| `u_plugin_updater_batch` (`440b3da5…314a`) | `u_stateINcomplete,partial,failed,cancelled^EQ` | `u_ended_on` | 31,536,000 (12 months) |
+
+No property: the `age` of the record is the setting (decided 2026-12-21). `running` and `scheduled` batches and non-final rows are never deleted; a final row with an empty `u_completed_at` is never deleted either.
+
+**The "Table Cleaner" trigger (`a1de683d…`).** Not broken: `trigger_type=2` is *Disabled* (choice list of `sys_trigger`), `job_classification` "On Demand.Table Cleaner", handler `BulkTableCleanerJob`, empty script, `run_count` 6, last updated 2026-11-20 by `system`; 427 triggers have the same type. The stale `next_action` is meaningless. The native *Execute Now* of `sys_trigger` is excluded for type 2 (`trigger_type != 2`) and the `sysauto` one needs a `sysauto` record: there is no documented way to run this trigger and it was not touched. What really runs the rules is the Data Management job **DMTableCleaner** (`sys_dm_job` `33eadc07…f204`, runs in `sys_dm_run`), **once an hour at :19:12** (verified over 8 hours of runs). The `[TableCleaner]` lines in `syslog` come from other jobs, not from this one.
+
+**Proof with a temporary rule** (test key `b_npu_cleaner_test`, age 120 s, conditions limited to the key; test data inserted 13:30). The 13:19 run did not see the rules; at **14:19:12** `DMTableCleaner` ran both: log rule `record_count=3`, batch rule `record_count=1`, no error. Left alone: L3 (`installing`, old `u_completed_at`: the state filter works; the app's monitor failed it at 14:19:50 with the usual "never launched" timeout). Deleted: L1 (`complete`), L2 (`cancelled`), L4 (`failed`, completed more than 120 s before) and the `complete` batch. Then the test rows were deleted and the rules set to the final values above (verified by reading them back). The install log is back to 167 rows (SUM `sys_mod_count` 3), 2 batches.
+
+**Deployed:** `NPUInstallLog` (twice), `PluginUpdaterAjax`, `pgi_plugin_updater`, verified by length and SHA-256 against `src/`; bundle attachments deleted. The 8 `MetricBase Dashboard Stats` entries the platform captured were moved to Default (approved), three times.
+
+**Verified:** `tools/check.js`; `tools/harness.js` **115/115** (24 new: 14 for the token, 6 for writes through `updateMultiple` — the emulation now behaves like the platform, 3 of them fail with the first token — 4 for the banner and the UI conditions). Browser with a simulated server (`.playwright-mcp/test_06b.js`, timer 15 s shortened to 600 ms): 6 consecutive `unchanged` polls with `since`, DOM untouched, "Last refreshed" updated; a change gives a complete answer, a redraw and the new token; Refresh now = complete poll with `reconcile`, no `since`; KPI filter = complete then delta on the same view; a finished batch stops the polling and the selector no longer says "running"; P4 banner in steps 1 and 2; no JS error, 0 CICD POST, 0 blocked writes, no `sn_cicd` row in `syslog_transaction`.
+
+**Open before packaging (Phase 7).** The update set still holds 2 `Task Filter` entries (re-captured hourly, cannot be moved: to delete with approval); the two `sys_dm_policy` entries come with the rules and stay. Phase 0.3 and 0.4 sets still hold platform noise.
+
 ---
 
 ## 6. Data model changes (summary)
@@ -392,6 +431,7 @@ On `release/2.0`. New update set *Now Plugin Updater 2.0.0 - Phase 0.6* (`d7f47d
 | `u_plugin_updater_batch` | ✔ Created in step 0.3 (§5.7). New in Phase 0 (O1, schema confirmed 2026-12-21): `u_batch_id` (String, unique, = log `u_session_id`), `u_owner` (ref `sys_user`), `u_state` (choice `scheduled`/`running`/`complete`/`partial`/`failed`/`cancelled`), `u_started_on`, `u_ended_on`, counters `u_total`/`u_complete`/`u_failed`/`u_cancelled` (updated by every reconciliation), `u_relaunch_of` (ref batch). Phases 2–5 add `u_target_instance`, `u_fleet_run`, `u_schedule`, `u_preflight`. Legacy 1.7.2 batches without a record are read by grouping the log (no back-fill script). |
 | Release audit table | New (SEC1) |
 | Viewer role + ACLs | New (RO1) |
+| Table Cleaner | ✔ 2 `sys_auto_flush` rules (+ the 2 `sys_dm_policy` the platform creates with them), step 0.6b (§5.12) |
 | Properties | `npu.remote.allowed_hosts`, `npu.fleet.snapshot_minutes`, `npu.fleet.live_refresh_seconds`, `npu.preflight.max_sync_age_hours`, names TBD; no retention property (PN3, decided 2026-12-21) |
 | Scheduled Jobs | Fleet snapshot job (new); monitor job extended to remote rows |
 | Script Includes | ✔ Split per AR1 (step 0.3, §5.7) |

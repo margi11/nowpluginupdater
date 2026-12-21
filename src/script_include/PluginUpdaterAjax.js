@@ -176,14 +176,16 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
     },
 
     // getBatchStatus — params: batch, reconcile ('1'), deps ('active');
-    // 2.0 (N02): status (CSV), offset, limit, order ('name' | 'active').
+    // 2.0 (N02): status (CSV), offset, limit, order ('name' | 'active');
+    // 2.0 (PN1): since (token di una risposta precedente → {unchanged:true} se nulla e' cambiato).
     getBatchStatus: function() {
         return this._run('getBatchStatus', function() {
             return this._log().batchStatus(this._p('batch'), this._p('reconcile') === '1', this._p('deps') === 'active', {
                 status: this._p('status'),
                 offset: this._p('offset'),
                 limit:  this._p('limit'),
-                order:  this._p('order')
+                order:  this._p('order'),
+                since:  this._p('since')
             });
         });
     },

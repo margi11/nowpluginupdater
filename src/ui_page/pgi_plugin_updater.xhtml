@@ -689,9 +689,17 @@ html,body{background:#f5f5f7;margin:0}
   // i passi 1-2 sembravano dire "nessun'altra app".
   function impactBanner(){
     var a=S.appData||{};
-    if(!a.impactError) return '';
-    return '<div class="alert npu-alert-warn mt16" role="status"><div><strong>Dependency impact unavailable.</strong> '
-      + 'Other applications may be updated too. The confirmation dialog checks again before you launch.</div></div>';
+    if(a.impactError){
+      return '<div class="alert npu-alert-warn mt16" role="status"><div><strong>Dependency impact unavailable.</strong> '
+        + 'Other applications may be updated too. The confirmation dialog checks again before you launch.</div></div>';
+    }
+    // 2.0 (P4) — il server segnala impact.truncated quando un tetto di lettura
+    // (store, versioni, membri di suite, profondita') e' stato raggiunto.
+    if(a.impact && a.impact.truncated){
+      return '<div class="alert npu-alert-warn mt16" role="status"><div><strong>Dependency impact may be incomplete.</strong> '
+        + 'Some dependencies could not be fully checked, so other applications may be updated too and not shown here.</div></div>';
+    }
+    return '';
   }
 
   function normalizeApps(d){
@@ -2006,7 +2014,9 @@ html,body{background:#f5f5f7;margin:0}
     });
   }
   function monIsActive(d){ var c=(d&&d.counts)||{}; return ((c.installing||0)>0) || ((c.queued||0)>0); }
-  function startMonitorPolling(){ if(S.monTimer){ clearTimeout(S.monTimer); S.monTimer=null; } pollMonitor(); }
+  // 2.0 (PN1) — ogni avvio esplicito (apertura, filtro, pagina, Refresh, esito di Cancel)
+  // fa un poll completo: il token vale solo per i poll del timer (ogni 15 s).
+  function startMonitorPolling(){ if(S.monTimer){ clearTimeout(S.monTimer); S.monTimer=null; } S.monTok=null; pollMonitor(); }
 
   // v1.7.1 (F06) — numero di sequenza: una risposta per un batch precedente (cambio
   // di batch, Refresh now ripetuto) viene scartata invece di ridisegnare la vista
@@ -2033,13 +2043,18 @@ html,body{background:#f5f5f7;margin:0}
     if(S.monOffset){ params.offset=S.monOffset; }
     if(force){ params.reconcile=1; }
     if(!full){ params.deps='active'; }
+    // 2.0 (PN1) — delta polling: since = token dell'ultima risposta, solo se la vista
+    // (batch, filtro, offset) e' la stessa e il poll non e' completo (Refresh now,
+    // nuovo batch, albero finale da leggere). Il server risponde {unchanged:true}.
+    var tkKey=batch+'|'+(S.monFilter||'')+'|'+(S.monOffset||0);
+    if(!full && S.monTok && S.monTok.key===tkKey){ params.since=S.monTok.token; }
     if(S.monTimer){ clearTimeout(S.monTimer); S.monTimer=null; }
     ajax('getBatchStatus', params, function(e,d,env){
       if(seq!==S.monSeq || batch!==S.currentBatch) return;   // risposta superata
       if(!e && d && d.batch && d.batch!==batch) return;
       // 2.0 (S21) — batch senza righe: niente polling infinito, si dice e ci si ferma.
       if(e && env && env.code==='not_found'){
-        S.monFails=0; S.monRefreshNote=''; S.monData=null; S.monKey='';
+        S.monFails=0; S.monRefreshNote=''; S.monData=null; S.monKey=''; S.monTok=null;
         $('mon-body').innerHTML='<div class="empty">This batch no longer exists. Choose another batch.</div>';
         var mc=$('mon-cancel'); if(mc){ mc.style.display='none'; }
         return;
@@ -2059,6 +2074,20 @@ html,body{background:#f5f5f7;margin:0}
       var prevSt=(S.monStatusFor===batch)?S.monStatus:null;
       S.monStatusFor=batch; S.monStatus=d.status;
       if(prevSt && prevSt!==d.status){ loadBatchList(batch); }
+      if(d.unchanged){
+        // Nulla e' cambiato: si tengono righe e dipendenze, si aggiornano conteggi e
+        // ora, senza ridisegnare. Senza i dati del batch (non dovrebbe succedere)
+        // si ripete il poll completo.
+        if(S.monData && S.monData.batch===batch){
+          S.monData.counts=d.counts; S.monData.status=d.status; S.monData.checkedAt=d.checkedAt;
+          paintMonRefresh();
+          if(monIsActive(S.monData)){ S.monTimer=setTimeout(pollMonitor, 15000); }
+        } else {
+          S.monTok=null; S.monTimer=setTimeout(pollMonitor, 500);
+        }
+        return;
+      }
+      S.monTok=d.token?{ key:tkKey, token:d.token }:null;
       if(full){ S.monDepsBatch=batch; }
       mergeMonDeps(d, full);
       renderMonitorIfChanged(d);

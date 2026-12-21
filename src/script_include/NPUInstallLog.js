@@ -329,7 +329,15 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
     //   order  — 'name' (default) o 'active' (prima le righe non finali, poi le
     //            finali, ciascun gruppo per nome).
     // Campi nuovi: rowsMatched (righe che rispettano il filtro), offset, limit,
-    // maxUpdated (sys_updated_on massimo del batch: il token 'since' di PN1).
+    // maxUpdated (sys_updated_on massimo del batch).
+    //
+    // 2.0 (PN1) — delta polling. Ogni risposta completa porta 'token', una stringa
+    // opaca (_pollState). Se il client rimanda opts.since uguale al token attuale,
+    // la risposta e' { unchanged: true, token, counts, status, checkedAt }: senza
+    // righe, _statusSegments, nomi da sys_store_app. Mai con reconcile=1 (il
+    // reconcile scrive: la risposta deve rifletterlo). Il token si calcola PRIMA di
+    // leggere le righe: un cambio nel mezzo rende il token piu' vecchio dei dati e
+    // il poll dopo e' completo (mai una modifica persa).
     batchStatus: function(batch, wantReconcile, activeDepsOnly, opts) {
         batch = ('' + (batch || '')).trim();
         if (!batch) { return this._err('bad_request', 'batch required'); }
@@ -350,11 +358,25 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
             catch (er) { gs.warn('[PluginUpdater] getBatchStatus reconcile failed: ' + er); }
         }
 
+        // ---- Token di polling (PN1) e risposta 'unchanged' ----
+        var poll = this._pollState(batch, win);
+        var since = ('' + ((opts && opts.since) || '')).substring(0, 600);
+
         // ---- Conteggi sull'intero batch (una query aggregata) ----
         var counts = this.batchCounts(batch);
         // 2.0 (S21) — un batch senza righe (chiave sbagliata, righe cancellate) era
         // 'running' con 0 righe, e il Monitor lo pollava per sempre.
         if (counts.total === 0) { return this._err('not_found', 'Batch not found: ' + batch); }
+        if (!wantReconcile && since && poll.token && since === poll.token) {
+            return this._ok({
+                batch:     batch,
+                unchanged: true,
+                token:     poll.token,
+                status:    this.batchState(counts),
+                counts:    counts,
+                checkedAt: '' + new GlideDateTime().getDisplayValue()
+            });
+        }
 
         // ---- Righe: filtro e finestra (N02) ----
         var rows = [], progressIds = [];
@@ -442,7 +464,8 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
             offset:   win.offset,
             limit:    win.limit,
             truncated: (rowsMatched > rows.length),
-            maxUpdated: this._maxUpdated(batch),
+            maxUpdated: poll.max,
+            token:    poll.token,
             depsTruncated: tree.truncated,
             // v1.7.1 (N3) — ora del server nel fuso e formato dell'utente, come
             // "Checked" della scheda della coda: una sola convenzione per schermata.
@@ -618,8 +641,19 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         return this._casTok;
     },
 
+    // 2.0 (PN1) — token di scrittura: 13 cifre di millisecondi dall'epoca (larghezza
+    // fissa, quindi l'ordine alfabetico e' quello temporale) + 26 caratteri del GUID
+    // = 39 (il campo e' string 40). updateMultiple NON aggiorna sys_mod_count ne'
+    // sys_updated_on (misurato 2026-12-21): MAX(u_cas_token) e' l'unico aggregato
+    // che vede le scritture di casRow e failRows; _pollState lo usa.
+    _newCasToken: function() {
+        var ms = '' + new GlideDateTime().getNumericValue();
+        while (ms.length < 13) { ms = '0' + ms; }
+        return ms + ('' + gs.generateGUID()).substring(0, 26);
+    },
+
     casRow: function(r, set) {
-        var tok = this._casTokenOk() ? '' + gs.generateGUID() : '';
+        var tok = this._casTokenOk() ? this._newCasToken() : '';
         var g = new GlideRecord(this.LOG_TABLE);
         g.addQuery('sys_id', r.id);
         g.addQuery('u_status', r.status);
@@ -823,7 +857,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
             if (!r.msg && this._casTokenOk()) { bulk.push(r.id); } else { single.push(r); }
         }
         if (bulk.length) {
-            var tok = '' + gs.generateGUID(), when = new GlideDateTime();
+            var tok = this._newCasToken(), when = new GlideDateTime();
             for (var c = 0; c < bulk.length; c += this.IN_CHUNK) {
                 var u = new GlideRecord(this.LOG_TABLE);
                 u.addQuery('sys_id', 'IN', bulk.slice(c, c + this.IN_CHUNK).join(','));
@@ -979,14 +1013,60 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         return segs;
     },
 
-    // N02/PN1 — sys_updated_on massimo delle righe del batch (UTC), '' se vuoto.
-    _maxUpdated: function(batch) {
+    // 2.0 (PN1) — stato di polling del batch: { token, max }.
+    // sys_updated_on ha risoluzione al secondo e le dipendenze delle righe attive
+    // cambiano sui tracker senza toccare il log, quindi il token somma:
+    //   - COUNT + SUM(sys_mod_count) + MAX(sys_updated_on) + MAX(u_cas_token) del
+    //     batch (un aggregato). Le scritture di casRow/failRows passano da
+    //     updateMultiple, che non muove sys_mod_count ne' sys_updated_on: le vede
+    //     solo MAX(u_cas_token), che cresce a ogni scrittura (_newCasToken). COUNT,
+    //     SUM e MAX(sys_updated_on) coprono inserimenti, cancellazioni, update();
+    //   - numero di nodi e MAX(sys_updated_on) dell'albero dei tracker delle sole
+    //     righe attive (stessa camminata a livelli di _dependencyTreeForBatch);
+    //   - i parametri della richiesta (filtro, finestra, ordine): un token non vale
+    //     per un'altra vista dello stesso batch. 'deps' non c'entra: cambia solo
+    //     quali righe portano le dipendenze, e il client le tiene dalla risposta
+    //     completa (un token di una risposta completa vale anche per deps=active).
+    // max e' sys_updated_on massimo delle righe (UTC, '' se vuoto).
+    _pollState: function(batch, win) {
         var ag = new GlideAggregate(this.LOG_TABLE);
         ag.addQuery('u_session_id', batch);
+        var casOk = this._casTokenOk();
+        ag.addAggregate('COUNT');
+        ag.addAggregate('SUM', 'sys_mod_count');
         ag.addAggregate('MAX', 'sys_updated_on');
+        if (casOk) { ag.addAggregate('MAX', 'u_cas_token'); }
         ag.setGroup(false);
         ag.query();
-        return ag.next() ? '' + (ag.getAggregate('MAX', 'sys_updated_on') || '') : '';
+        var cnt = '0', sum = '0', mx = '', cas = '';
+        if (ag.next()) {
+            cnt = '' + (ag.getAggregate('COUNT') || '0');
+            sum = '' + (ag.getAggregate('SUM', 'sys_mod_count') || '0');
+            mx  = '' + (ag.getAggregate('MAX', 'sys_updated_on') || '');
+            if (casOk) { cas = '' + (ag.getAggregate('MAX', 'u_cas_token') || ''); }
+        }
+        // Albero delle sole righe attive (con pid): una query sul log + i livelli.
+        var roots = [];
+        var ar = new GlideRecord(this.LOG_TABLE);
+        ar.addQuery('u_session_id', batch);
+        ar.addQuery('u_status', 'IN', 'queued,installing,in_progress');
+        ar.addNotNullQuery('u_progress_id');
+        ar.setLimit(2000);
+        ar.query();
+        while (ar.next()) { roots.push('' + ar.getValue('u_progress_id')); }
+        var nodes = 0, treeMax = '';
+        if (roots.length > 0) {
+            this._trackerLevels(roots, { depth: 8, levelCap: 5000, onNode: function(gr) {
+                nodes++;
+                var u = '' + (gr.getValue('sys_updated_on') || '');
+                if (u > treeMax) { treeMax = u; }
+            } });
+        }
+        var key = [win.status.join('+'), win.offset, win.limit, win.order].join(',');
+        // Senza u_cas_token (aggiornamento parziale) le scritture di casRow sono
+        // invisibili: token vuoto, il client non lo usa e il server non risponde mai
+        // 'unchanged'.
+        return { max: mx, token: casOk ? ['1', cnt, sum, mx, cas, nodes, treeMax, key].join('|') : '' };
     },
 
     // Stato del batch dai conteggi: stessa regola per Monitor, record e selettore.

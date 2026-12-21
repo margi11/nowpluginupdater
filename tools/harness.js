@@ -54,7 +54,7 @@ var gs = {
     getUserName: function() { return 'admin'; },
     getProperty: function(n, d) { return d; },
     nil: function(v) { return v === null || v === undefined || v === ''; },
-    generateGUID: function() { return newId(); },
+    generateGUID: function() { return require('crypto').randomBytes(16).toString('hex'); },
     getCurrentApplicationId: function() { return 'global'; }
 };
 
@@ -135,8 +135,9 @@ GlideRecord.prototype.insert = function() { var r = put(this.t, this.vals); retu
 GlideRecord.prototype.update = function() { if (this.cur) { for (var k in this.vals) { this.cur[k] = this.vals[k]; } bump(this.cur); } return this.cur ? this.cur.sys_id : null; };
 GlideRecord.prototype.updateMultiple = function() {
     var rs = this._select(), vals = this.vals;
-    // updateMultiple incrementa sys_mod_count (non usato dalla regola: serve solo a contare le scritture nei test).
-    rs.forEach(function(r) { for (var k in vals) { r[k] = vals[k].substring(0, k === 'u_error_message' ? 1000 : 4000); } bump(r); });
+    // 2.0 (PN1) — come la piattaforma (misurato 2026-12-21): updateMultiple scrive i campi ma NON
+    // aggiorna sys_mod_count ne' sys_updated_on. (Fino alla 0.6 l'emulazione li aggiornava.)
+    rs.forEach(function(r) { for (var k in vals) { r[k] = vals[k].substring(0, k === 'u_error_message' ? 1000 : 4000); } });
 };
 
 // 2.0 (step 0.5) — API in piu' usate dalle correzioni S9-S21.
@@ -194,6 +195,7 @@ GlideAggregate.prototype.query = function() {
         aggs.forEach(function(a) {
             if (a.a === 'COUNT') { row['COUNT'] = '' + groups[k].length; }
             if (a.a === 'MAX') { row['MAX.' + a.f] = groups[k].map(function(r) { return val(r[a.f]); }).sort().pop(); }
+            if (a.a === 'SUM') { row['SUM.' + a.f] = '' + groups[k].reduce(function(t, r) { return t + (parseInt(val(r[a.f]), 10) || 0); }, 0); }
             if (a.a === 'MIN') { row['MIN.' + a.f] = groups[k].map(function(r) { return val(r[a.f]); }).sort()[0]; }
         });
         return row;
@@ -396,8 +398,8 @@ test('first writer wins, second writer with the same snapshot and values loses',
     var set = { u_status: 'cancelled', u_error_message: 'Cancelled by admin before the install started' };
     eq(log.casRow(s1, set), true, 'first');
     eq(log.casRow(s2, set), false, 'second');
-    eq(get(r).sys_mod_count, '1', 'one write');
-    ok(get(r).u_cas_token.length === 32, 'token is a GUID');
+    eq(get(r).sys_mod_count, '0', 'updateMultiple does not move sys_mod_count (platform behaviour)');
+    ok(/^\d{13}[0-9a-f]{26}$/.test(get(r).u_cas_token), 'token = 13-digit ms + 26 GUID chars (39 <= field length 40)');
 });
 test('without the u_cas_token field casRow keeps the 1.7.2 rule', function() {
     var r = row({ batch: 'b_c', status: 'queued', started: '2026-12-21 08:00:00' });
@@ -1060,6 +1062,201 @@ test('record batch older than 90 days listed; legacy batch older than 90 days no
     var log = new NPUInstallLog(); log._batchTableOk = function() { return true; }; log._fmtDateTime = function(x) { return x; };
     var keys = log.listBatches().data.batches.map(function(b) { return b.batch; });
     eq(J(keys), J(['b_newleg', 'b_rec']));
+});
+
+console.log('\nPN1 — delta polling token');
+var PR = 'bbbb0000000000000000000000000001';     // root tracker of the active row
+function pollBatch() {
+    // 130 rows: 3 active (one with a pid and a 2-node tree), the rest final
+    for (var i = 0; i < 130; i++) {
+        var act = i < 3;
+        put(LOG, { u_session_id: 'b_w', u_store_app_id: 'app' + i, u_app_name: 'App ' + ('000' + i).slice(-3),
+            u_status: act ? (i === 0 ? 'installing' : 'queued') : 'complete', u_target_version: '1.0.1', u_previous_version: '1.0.0',
+            u_progress_id: i === 0 ? PR : (i === 5 ? 'cccc0000000000000000000000000005' : ''), u_started_at: '2026-12-21 08:00:00',
+            u_percent_complete: '0', sys_updated_on: '2026-12-21 09:00:00' });
+    }
+    put('sys_execution_tracker', { sys_id: 'dddd0000000000000000000000000001', parent: PR, name: 'Installing application x_a.b:1.0.1', state: '1', sys_updated_on: '2026-12-21 09:00:00' });
+    put('sys_execution_tracker', { sys_id: 'dddd0000000000000000000000000002', parent: 'dddd0000000000000000000000000001', name: 'Installing application x_a.c:2.0.0', state: '1', sys_updated_on: '2026-12-21 09:00:05' });
+    // tracker of a FINAL row (i === 5): not part of the token
+    put('sys_execution_tracker', { sys_id: 'dddd0000000000000000000000000009', parent: 'cccc0000000000000000000000000005', name: 'Installing application x_f.g:1.0.0', state: '2', sys_updated_on: '2026-12-21 09:00:00' });
+}
+function pstatus(opts) {
+    var log = new NPUInstallLog();
+    log._dependencyTreeForBatch = function() { return { byRoot: {}, truncated: false }; };
+    log._depRowsFor = function() { return []; };
+    return log.batchStatus('b_w', !!(opts && opts.reconcile), true, opts);
+}
+function tokenOf(opts) { return pstatus(opts).data.token; }
+test('full response carries an opaque token; same state -> same token', function() {
+    pollBatch();
+    var a = tokenOf({}), b = tokenOf({});
+    ok(typeof a === 'string' && a.length > 0, 'token present'); eq(a, b);
+});
+test('since = token -> unchanged with counts, status, checkedAt and no rows', function() {
+    pollBatch();
+    var t = tokenOf({ order: 'active' });
+    var r = pstatus({ order: 'active', since: t });
+    eq(r.ok, true); eq(r.data.unchanged, true); eq(r.data.token, t);
+    eq(r.data.counts.total, 130); eq(r.data.counts.installing, 1); eq(r.data.counts.queued, 2); eq(r.data.status, 'running');
+    ok(!!r.data.checkedAt, 'checkedAt'); eq(r.data.rows, undefined); eq(r.data.rowsShown, undefined);
+});
+test('unchanged poll: no row read beyond the active ones, no segments, no sys_store_app', function() {
+    pollBatch();
+    var t = tokenOf({ order: 'active' });
+    qcReset(); var full = pstatus({ order: 'active' });
+    var fullQ = QC.n, fullRows = QC.rows[LOG] || 0;
+    qcReset(); var un = pstatus({ order: 'active', since: t });
+    eq(un.data.unchanged, true);
+    ok(QC.n < fullQ, 'fewer queries: ' + QC.n + ' < ' + fullQ);
+    ok((QC.rows[LOG] || 0) < fullRows, 'fewer log rows read: ' + (QC.rows[LOG] || 0) + ' < ' + fullRows);
+    ok(!QC.by.sys_store_app, 'no sys_store_app read');
+    console.log('       (full: ' + fullQ + ' queries, ' + fullRows + ' log rows, ' + JSON.stringify(full.data).length + ' bytes; unchanged: ' + QC.n + ' queries, ' + (QC.rows[LOG] || 0) + ' log rows, ' + JSON.stringify(un.data).length + ' bytes)');
+});
+test('a write in the same second changes the token (SUM of sys_mod_count)', function() {
+    pollBatch();
+    var t = tokenOf({}), r = table(LOG).filter(function(x) { return x.u_status === 'queued'; })[0];
+    r.u_error_message = 'x'; bump(r); r.sys_updated_on = '2026-12-21 09:00:00';   // same second as before
+    var r2 = pstatus({ since: t });
+    ok(!r2.data.unchanged, 'not unchanged'); ok(r2.data.token !== t, 'token moved'); eq(r2.data.rows.length, 130);
+});
+test('a row finishing changes the token and the counts', function() {
+    pollBatch();
+    var t = tokenOf({}), r = table(LOG).filter(function(x) { return x.u_status === 'installing'; })[0];
+    r.u_status = 'complete'; bump(r);
+    var r2 = pstatus({ since: t }); ok(!r2.data.unchanged, 'full'); eq(r2.data.counts.installing, 0);
+});
+test('a deleted row changes the token (COUNT)', function() {
+    pollBatch();
+    var t = tokenOf({}), tb = table(LOG), last = tb[tb.length - 1]; tb.splice(tb.indexOf(last), 1);
+    ok(!pstatus({ since: t }).data.unchanged, 'full'); 
+});
+test('dependency tree of an active row: new node and updated node change the token', function() {
+    pollBatch();
+    var t0 = tokenOf({});
+    put('sys_execution_tracker', { sys_id: 'dddd0000000000000000000000000003', parent: 'dddd0000000000000000000000000001', name: 'Installing application x_a.d:1.0.0', state: '0', sys_updated_on: '2026-12-21 09:00:06' });
+    var t1 = tokenOf({}); ok(t1 !== t0, 'new node');
+    table('sys_execution_tracker').filter(function(x) { return x.sys_id === 'dddd0000000000000000000000000002'; })[0].sys_updated_on = '2026-12-21 09:00:40';
+    var t2 = tokenOf({}); ok(t2 !== t1, 'updated node');
+    eq(pstatus({ since: t1 }).data.unchanged, undefined, 'old token no longer valid');
+});
+test('tracker of a FINAL row does not move the token', function() {
+    pollBatch();
+    var t = tokenOf({});
+    table('sys_execution_tracker').filter(function(x) { return x.sys_id === 'dddd0000000000000000000000000009'; })[0].sys_updated_on = '2026-12-21 09:30:00';
+    eq(pstatus({ since: t }).data.unchanged, true);
+});
+test('a token is valid only for the same view (status, offset, limit, order)', function() {
+    pollBatch();
+    var t = tokenOf({ order: 'active' });
+    eq(pstatus({ order: 'active', status: 'failed', since: t }).data.unchanged, undefined, 'other filter');
+    eq(pstatus({ order: 'active', offset: 5, since: t }).data.unchanged, undefined, 'other offset');
+    eq(pstatus({ order: 'name', since: t }).data.unchanged, undefined, 'other order');
+    eq(pstatus({ order: 'active', since: t }).data.unchanged, true, 'same view');
+});
+test('reconcile=1 never answers unchanged', function() {
+    pollBatch();
+    var t = tokenOf({});
+    var r = pstatus({ reconcile: true, since: t });
+    eq(r.data.unchanged, undefined); eq(r.data.rows.length, 130);
+});
+test('deps=active token also valid for deps=all (same view)', function() {
+    pollBatch();
+    var log = new NPUInstallLog(); log._dependencyTreeForBatch = function() { return { byRoot: {}, truncated: false }; }; log._depRowsFor = function() { return []; };
+    var tAll = log.batchStatus('b_w', false, false, {}).data.token;
+    eq(log.batchStatus('b_w', false, true, { since: tAll }).data.unchanged, true);
+});
+test('garbage or oversize since -> full answer; missing batch with since -> not_found', function() {
+    pollBatch();
+    eq(pstatus({ since: 'nonsense' }).data.rows.length, 130);
+    eq(pstatus({ since: new Array(2000).join('x') }).data.rows.length, 130);
+    var log = new NPUInstallLog(); eq(log.batchStatus('b_missing', false, true, { since: 'x' }).code, 'not_found');
+});
+test('full response after a change: token matches the next unchanged poll', function() {
+    pollBatch();
+    var r = table(LOG)[1]; r.u_error_message = 'y'; bump(r);
+    var full = pstatus({}); var un = pstatus({ since: full.data.token });
+    eq(un.data.unchanged, true); eq(un.data.token, full.data.token);
+});
+test('empty active set: no tracker read', function() {
+    for (var i = 0; i < 3; i++) { put(LOG, { u_session_id: 'b_w', u_status: 'complete', u_app_name: 'A' + i, u_progress_id: 'eeee000000000000000000000000000' + i }); }
+    qcReset(); tokenOf({});
+    ok(!QC.by.sys_execution_tracker, 'no tracker query');
+});
+
+console.log('\nPN1 — writes through updateMultiple (casRow, failRows) move the token');
+function tick(sec) { NOW = fromMs(toMs(NOW) + sec * 1000); }
+function withClock(fn) { var keep = NOW; try { fn(); } finally { NOW = keep; } }
+function casLog() { var l = new NPUInstallLog(); l._dependencyTreeForBatch = function() { return { byRoot: {}, truncated: false }; }; l._depRowsFor = function() { return []; }; return l; }
+function logTok() { return casLog().batchStatus('b_w', false, true, {}).data.token; }
+function snapNow(r) { return casLog().rowSnap(r.sys_id); }
+test('casRow status change: sys fields stay put, the token moves', function() { withClock(function() {
+    pollBatch(); var t0 = logTok(), r = table(LOG).filter(function(x) { return x.u_status === 'queued'; })[0];
+    tick(5); var modBefore = r.sys_mod_count, updBefore = r.sys_updated_on;
+    eq(casLog().casRow(snapNow(r), { u_status: 'installing', u_percent_complete: 10 }), true);
+    eq(r.sys_mod_count, modBefore, 'sys_mod_count untouched'); eq(r.sys_updated_on, updBefore, 'sys_updated_on untouched');
+    var r2 = casLog().batchStatus('b_w', false, true, { since: t0 });
+    ok(r2.data.unchanged !== true, 'not unchanged'); ok(r2.data.token !== t0, 'token moved');
+}); });
+test('casRow percent only and message only (claim-like) move the token', function() { withClock(function() {
+    pollBatch(); var r = table(LOG).filter(function(x) { return x.u_status === 'queued'; })[0];
+    var t0 = logTok(); tick(2);
+    eq(casLog().casRow(snapNow(r), { u_percent_complete: 40 }), true);
+    var t1 = logTok(); ok(t1 !== t0, 'percent'); tick(2);
+    eq(casLog().casRow(snapNow(r), { u_error_message: 'Launching (claim) 2026-12-21 10:00:09 UTC' }), true);
+    var t2 = logTok(); ok(t2 !== t1, 'message only, status unchanged'); eq(get(r).u_status, 'queued');
+    eq(casLog().batchStatus('b_w', false, true, { since: t1 }).data.unchanged, undefined);
+    eq(casLog().batchStatus('b_w', false, true, { since: t2 }).data.unchanged, true);
+}); });
+test('every write gets a larger token than the previous one (clock moving forward)', function() { withClock(function() {
+    pollBatch(); var r = table(LOG)[1], prev = '';
+    for (var i = 0; i < 6; i++) {
+        tick(1); var pct = 10 + i; eq(casLog().casRow(snapNow(r), { u_percent_complete: pct }), true);
+        ok(get(r).u_cas_token > prev, 'token ' + i + ' increases'); prev = get(r).u_cas_token;
+    }
+}); });
+test('failRows bulk write moves the token', function() { withClock(function() {
+    pollBatch(); var t0 = logTok(); tick(3);
+    var ids = table(LOG).filter(function(x) { return x.u_status === 'queued'; }).map(function(x) { return x.sys_id; });
+    var res = casLog().failRows(ids.join(','), 'Session expired');
+    ok(res.data.failed >= 1, 'rows failed');
+    var r2 = casLog().batchStatus('b_w', false, true, { since: t0 });
+    ok(r2.data.unchanged !== true, 'full answer'); ok(r2.data.token !== t0, 'token moved'); eq(r2.data.counts.queued, 0);
+}); });
+test('without u_cas_token: empty token, never unchanged', function() {
+    pollBatch();
+    var l = casLog(); l._casTok = false;
+    var r1 = l.batchStatus('b_w', false, true, {});
+    eq(r1.data.token, ''); eq(l.batchStatus('b_w', false, true, { since: '' }).data.unchanged, undefined);
+    eq(l.batchStatus('b_w', false, true, { since: '1|130|0|x' }).data.unchanged, undefined);
+});
+test('token field length: 39 characters, fits u_cas_token (40)', function() {
+    var t = casLog()._newCasToken(); eq(t.length, 39); ok(/^\d{13}[0-9a-f]{26}$/.test(t), t);
+});
+
+console.log('\nP4 — impactBanner (UI)');
+var uiSrc = fs.readFileSync(path.join(ROOT, 'src', 'ui_page', 'pgi_plugin_updater.xhtml'), 'utf8');
+function bannerFor(appData) {
+    var m = uiSrc.match(/function impactBanner\(\)\{[\s\S]*?\n  \}\n/);
+    if (!m) { throw new Error('impactBanner not found'); }
+    var c = vm.createContext({ S: { appData: appData } });
+    vm.runInContext(m[0] + '\nthis.out = impactBanner();', c);
+    return c.out;
+}
+test('impactError -> "Dependency impact unavailable" (N04 unchanged)', function() {
+    ok(bannerFor({ impactError: 'x', impact: null }).indexOf('Dependency impact unavailable') >= 0);
+});
+test('impact.truncated -> "Dependency impact may be incomplete"', function() {
+    var h = bannerFor({ impact: { truncated: true } });
+    ok(h.indexOf('Dependency impact may be incomplete') >= 0, h); ok(h.indexOf('role="status"') >= 0);
+});
+test('complete impact -> no banner; both -> the error wins', function() {
+    eq(bannerFor({ impact: { truncated: false } }), ''); eq(bannerFor({}), '');
+    ok(bannerFor({ impactError: 'x', impact: { truncated: true } }).indexOf('unavailable') >= 0);
+});
+test('UI: step 1 and step 2 render the banner; poll sends since only on a timer poll of the same view', function() {
+    eq((uiSrc.match(/impactBanner\(\)/g) || []).length >= 3, true, 'banner used in both steps');
+    ok(/if\(!full && S\.monTok && S\.monTok\.key===tkKey\)\{ params\.since=S\.monTok\.token; \}/.test(uiSrc), 'since condition');
+    ok(/function startMonitorPolling\(\)\{[^\n]*S\.monTok=null; pollMonitor\(\)/.test(uiSrc), 'explicit start clears the token');
 });
 
 console.log('\n' + (count - failures) + '/' + count + ' passed');
