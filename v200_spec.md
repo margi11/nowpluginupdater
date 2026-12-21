@@ -212,11 +212,13 @@ The result is shown in the confirm dialog and stored on the batch.
 ### 5.2 Outcome bugs (new, from the 2026-12-21 review)
 | Id | Sev. | Where | Problem | Fix |
 |---|---|---|---|---|
-| N01 ✔ | high | SI `_reverifyPass` | A `failed` row **with pid** becomes `complete` when the same app is installed by another batch; `u_error_message` is wiped. `cancelled` rows with pid have no age limit. | For rows with pid, complete only if that pid's operation succeeded, or apply "no newer row for the same app"; never wipe the message ("Superseded: …"). |
-| N02 ✔ | med | SI `getBatchStatus` / UI Monitor | KPI filter and "Show only failures" work client-side on the first 500 rows (ROW_CAP, by name). | Server-side `status` filter and pagination, or non-complete rows first. |
-| N03 ✔ | med | UI `handleTrigger` | `attachWorker` result ignored; on timeout/`ok:false` the row keeps the claim without pid and later fails as "never launched". | Retry `attachWorker`, then `findLaunch`, warn in the Launch view. |
-| N04 ✔ | med | UI Steps 1–2 | `impactError` / `queueHealthError` never read: impact failure is silent. | Banner "Dependency impact unavailable". |
+| N01 | high | SI `_reverifyPass` | A `failed` row **with pid** becomes `complete` when the same app is installed by another batch; `u_error_message` is wiped. `cancelled` rows with pid have no age limit. | For rows with pid, complete only if that pid's operation succeeded, or apply "no newer row for the same app"; never wipe the message ("Superseded: …"). |
+| N02 | med | SI `getBatchStatus` / UI Monitor | KPI filter and "Show only failures" work client-side on the first 500 rows (ROW_CAP, by name). | Server-side `status` filter and pagination, or non-complete rows first. |
+| N03 | med | UI `handleTrigger` | `attachWorker` result ignored; on timeout/`ok:false` the row keeps the claim without pid and later fails as "never launched". | Retry `attachWorker`, then `findLaunch`, warn in the Launch view. |
+| N04 | med | UI Steps 1–2 | `impactError` / `queueHealthError` never read: impact failure is silent. | Banner "Dependency impact unavailable". |
 | N05–N09 | low | | Refresh not view-aware; Installing KPI opens the wrong batch; complete+cancelled batch says "All updates installed" (needs `partial`); `_casRow` double counts; `isTransient` too broad. | See review notes. |
+
+The review of 2026-12-21 confirmed N01–N04 **present** in the code (the earlier ✔ meant "confirmed", not "fixed"); none of N01–N09 is fixed yet.
 
 ### 5.3 Deferred v1.7.2 findings (§19.15) — all re-confirmed present on 2026-12-21
 - Script Include: S8, S9, S10, S11, S12, S13, S14, S16, S17, S18, S20, S21 (S19 to verify).
@@ -278,7 +280,12 @@ Covers AR1, AR5, AR7 and the batch table of §6 (O1). Commit `440064a` on `relea
 
 **Verified:** offline checks; a Node harness (AR5 envelope, `forbidden`/`bad_request`, batch state rule, `_cmpVer`, shared modules, adapter refusal); a read-only smoke test of the façade on the instance (every method in the new contract, `conflict` on a claim of a complete row, 6 legacy batches listed, queue healthy); the monitor job runs on the new code without errors. Found and fixed by the smoke test: `createBatch` with `[]` reported "apps must be an array" because an empty array is falsy in the global Rhino (v1 §15.17).
 
-**Not verified yet:** the UI in a browser (Playwright had no session on the instance), and a real install writing the batch record (the instance has 0 updatable apps).
+**Verified on 2026-12-21 (browser and real install):**
+- UI in the browser (Playwright, autonomous login): Home (v2.0.0, instance data, KPIs), Wizard up to the confirmation dialog and back with "Review selection", Monitor (queue healthy, legacy batches, batch detail), Guide; no NPU error in the console, no "reload the page" banner. `getUpdateImpact` answers in the AR5 envelope (`apiVersion` 2.0.0).
+- Store sync from the Home button (NPUStoreSync): finished in ~90 s, 1 update found (ITOM Cloud Services Core 4.3.0 → 4.3.4).
+- Batch record without install: `createBatch` + Cancel queued (`b_mxx3d6yl_6816f79c`) → record created with `u_total=1`, closed `cancelled` with `u_cancelled=1` and `u_ended_on`.
+- Real install from the Wizard (`b_mxx3e9fz_6816f79c`): installed version 4.3.4; row `complete` with pid; batch record `complete`, `u_complete=1`, `u_ended_on` set (~75 s). The `cancelled` row of the same app in the previous batch stayed `cancelled` with its message.
+- Found: after the batch completes, the Monitor batch selector still labels it "running" (the list is not reloaded); to fix with N05.
 
 ---
 
