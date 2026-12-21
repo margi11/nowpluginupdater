@@ -1,0 +1,340 @@
+# Now Plugin Updater 2.0 — Requirements, decisions and implementation plan
+
+**Application:** Now Plugin Updater · **Author:** Gianmario Marongiu
+**Status:** brainstorming output (2026-12-21), input for implementation. Nothing in this document is built yet.
+**Baseline:** v1.7.2 (`NowPluginUpdater172.xml`, §18.8 of `plugin_updater_spec.md`).
+**Companion documents:** `plugin_updater_spec.md` (the v1.x specification; its §2 constraints and §15 lessons still apply unless this document overrides them explicitly), `v172_backlog.md` (finding ids S*, P*, U*, A*, C*, F*).
+
+Legend used throughout:
+- **✔ verified** — checked on the code or on an instance.
+- **~ to verify** — plausible, must be validated on the platform before it is relied on (§9).
+
+---
+
+## 1. Goal and positioning
+
+v2.0 turns Now Plugin Updater from a single-instance batch updater into a **fleet updater**: one console instance that shows, updates, schedules and monitors Store applications on itself **and on remote instances**.
+
+It must clearly beat the third-party fork `robertodossi/SN-NowPluginUpdaterBA` (§2) in a side-by-side comparison, on three axes:
+
+1. **Breadth** — everything the fork does (remote instances, AI Suite install, demo data, REST sync), plus what it does not (fleet dashboard, multi-instance update, native scheduling, pre-flight check, relaunch failed, queue health, observed dependency rows).
+2. **Correctness** — the v1.x outcome rules (installed version is the only arbiter, CAS claim against double launch, re-verification) hold for local *and* remote rows.
+3. **Ease of adoption** — still **one update set XML**, no build, no toolchain, works on any instance of the supported families.
+
+---
+
+## 2. The fork — what it is, what we take, what we reject
+
+### 2.1 Summary
+A scoped (`x_snc_now_plugin_u`) Fluent SDK 4.15 + React 19 rewrite of NPU (git history v1…v12, 7–20/12/2026). Its server Script Include (3,701 lines) is a rewrite, not a patch of ours.
+
+| Fork feature | How it works | v2.0 decision |
+|---|---|---|
+| Remote instances | Table `x_snc_now_plugin_u_instance` (URL, user, Password2). The local instance proxies every call: GlideAjax → `sn_ws.RESTMessageV2` Basic Auth → remote Table API / App Manager / CICD. A read-only `NPURemoteRecord` shim mimics GlideRecord over REST; `sys_store_app` (403 via Table API) is read through `POST /api/sn_appclient/v1/appmanager/apps`. The monitor job reconciles each row against its own target. | **Adopt the concept, rebuild it** (§4.1) with Credential Alias, host allow-list, no password reveal, our outcome rules. |
+| AI Suite install | `sys_suite_config` overview, per-member plan, dependency resolution through `POST …/appmanager/batch/dependencies`, install through `…/appmanager/product/install`, one tracker for all rows. Experimental "Align" mode. | **Adopt** suite update (§4.5), after platform validation. **Reject** Align mode. |
+| Demo data opt-in | Checks `sys_app_version.demo_data == 'has_demo_data'`; installs with `sn_appclient.AppUpgrader().installAndUpdateApps({…load_demo_data})`; sequential with mutex wait and one requeue. | **Adopt** (§4.6), after validation. |
+| Store sync via REST | `GET /api/sn_appclient/v1/appmanager/sync_apps?request_type=trigger_apps_sync`, then `get_apps_sync_status`. | **Adopt if an A/B test beats our Run Once job** (§4.7). |
+| Fixed Horizon theme | Forces `--now-*` palette with `!important`. | **Reject** (our UI is self-contained under `#app`). |
+| Export panel, KPI cards | Instructions/links; clickable KPIs. | Nothing new for us. |
+
+### 2.2 Fork defects we must not reproduce (selling points for v2.0)
+1. **`state_code` used as a failure criterion** (`_readTracker`), against our lesson §15.7: a delayed `sys_store_app` turns a successful install into `failed`.
+2. **`revealInstancePassword`** returns the remote password in clear to the browser.
+3. **No host allow-list:** an admin can make the instance call any https host with stored credentials.
+4. Remote requires Basic Auth, no SSO, no MFA; the remote audit shows only the service user.
+5. **No queue health, no CAS claim** (double launch possible), **no observed dependency rows**.
+6. Uses `…/appmanager/product/install` (our lesson §15.2) and `gs.getProperty` for sync properties (lesson §15.23).
+7. Repository incomplete: `.gitignore` excludes `target/`, so the instance-management UI is missing and the last commit does not build.
+
+### 2.3 Good ideas from the fork to reuse
+- **Target lock** during long operations (the target cannot change mid-launch).
+- **Prescriptive REST error messages** for 401/403 (non-SSO user, MFA, required roles).
+- `deleteInstance` refused while the instance has open rows.
+- Robust tracker-id extraction from heterogeneous responses (`_findTrackerId`).
+- Busy check (`_installActivity`) before each launch.
+- One transport outcome type for local and remote calls.
+
+---
+
+## 3. Decisions (decision record for 2.0)
+
+| # | Decision | Rationale |
+|---|---|---|
+| D1 | **Architecture stays no-build**: UI Page vanilla JS IIFE, Script Includes ES5, Global scope, one classic update set. | Strongest differentiator against the fork: one XML, no toolchain. All `plugin_updater_spec.md` §2 constraints remain, except D3. |
+| D2 | **Remote update is mandatory**, with full parity (discover, impact, install, monitor, sync, queue health) and a **fleet view**. | Explicit user requirement; it is the fork's headline feature. |
+| D3 | **Remote credentials live in an OOB Connection & Credential Alias** (`sys_alias` + Basic or OAuth 2.0 client-credentials credential). NPU stores no password field of its own. | Overrides, **deliberately and only for remote targets**, the rule "no stored credentials" (§2.3, §15.5 of the v1 spec). Local installs keep using the admin session. Standard rotation and management, OAuth option avoids the MFA/SSO limit. |
+| D4 | **Remote identity = one service user per instance.** The real admin is written to the local log and to the notes of the remote batch. | Per-user OAuth would make the periodic job need a service identity anyway. |
+| D5 | **The fleet dashboard is the new Home.** The local instance is always the first card. Without remote instances the Home behaves like v1.7.2. | Single-page view of instances, versions and running jobs (user request). |
+| D6 | **Dashboard data: a periodic snapshot job (default 15 min, property) plus live refresh (15–30 s) of instances with active batches while the page is open.** | Fast open, no REST storm per visit, live where it matters. |
+| D7 | **Fleet action = "update on several instances"** to the latest version, one batch per instance. No golden-instance alignment. | User choice. |
+| D8 | **Scheduling uses the native engine** (`sys_installation_schedule`), and NPU monitors it with the installed-version rule. | The platform already has scheduling, busy retries and `retry_next_day` (§4.4). |
+| D9 | From the fork: **demo data opt-in, AI Suite update, REST sync** (the last after an A/B test). | User choice. |
+| D10 | New features: **Pre-flight check** and **Relaunch failed**. | User choice. |
+| D11 | Roles: **admin** (everything) + new **read-only viewer role**. | Dashboard and history visible to release managers / auditors without admin. |
+| D12 | **Quality is Phase 0**: outcome bugs, deferred §19.15 findings, Script Include split, single response contract, offline checks, ATF tests — before features. | Remote doubles every code path; building it on the 160 KB monolith multiplies risk. |
+| D13 | UX scope: **responsive layout and dark mode**. | User choice. |
+| D14 | Test instances: console **empgmarongiu1**; remote targets **demobcrmeraptor172149** and **democrmfalectriae163723**. | User choice. |
+
+**Out of scope for 2.0:** e-mail notifications, platform plugins (`com.*`), auto-update policies, golden-instance alignment, pinned/excluded apps, Change Request integration, fixed theme, a dedicated WCAG AA pass, merging Wizard Step 1 and Step 2, rollback, category grouping, editing/deleting log rows from the UI.
+
+---
+
+## 4. Functional requirements
+
+### 4.1 Remote instances (R)
+
+**R1 — Instance registry.** New Global table `u_plugin_updater_instance` (name TBD at build):
+
+| Field | Type | Notes |
+|---|---|---|
+| `u_name` | String | Display name |
+| `u_url` | URL | Normalized, `https://` only, no path |
+| `u_alias` | Reference `sys_alias` | Connection & Credential Alias; NPU never reads the secret itself |
+| `u_active` | True/False | |
+| `u_last_test_status`, `u_last_test_message`, `u_last_tested_on` | | Result of the connection test |
+| `u_family`, `u_build` | String | Filled by the test / snapshot |
+
+ACLs: CRUD admin only; read for the viewer role without the alias reference. No web service access.
+
+**R2 — Host allow-list.** Property (e.g. `npu.remote.allowed_hosts`, default `*.service-now.com`). A URL that does not match is refused at save time and at every call.
+
+**R3 — Credentials never reach the browser.** No reveal method. The client only sees name, URL, status. The alias is created in the standard Connection & Credential Aliases UI; NPU links to it and validates it.
+
+**R4 — Connection test** (`testInstance`): instance name and build, service user identity, required roles (`admin`; `sn_cicd.sys_ci_automation` for the CICD install API), App Manager reachability. Prescriptive messages for 401/403/timeouts (fork idea, §2.3).
+
+**R5 — Proxy transport.** The browser talks only to the console. Every NPU Ajax method accepts an optional instance id; the server routes to the local implementation or to a remote adapter built on `sn_ws.RESTMessageV2` with the alias (~ how to bind an alias to `RESTMessageV2` in a script, §9 V1). All remote calls go through one function with: an allow-list of endpoints (as the fork), timeout, body size cap, one uniform outcome `{ok, code, status, data, error}`.
+
+**R6 — Remote data access.** `sys_store_app` is 403 via Table API (✔ v1 lesson §15.13): read it through the App Manager apps endpoint (~ §9 V5), other tables through Table API / Aggregate API. Rewrite the shim idea under our Rhino rules (no array truthiness §15.17, `'' +` on Java strings §15.18, ES3 reserved words §15.20).
+
+**R7 — Remote install.** Same sequential, single-flight launch as local (§7.3 of v1 spec), via `POST /api/sn_cicd/app_repo/install` on the target, retries and backoff included. Different instances may launch in parallel; one instance never runs two launches at once. CAS claim (`claimRow`/`findLaunch`) applies to remote rows too.
+
+**R8 — Remote monitor.** `u_plugin_updater_install_log` gets `u_target_instance` (reference, empty = local). The monitor job reconciles every open row against its own instance, with the **installed version as the only arbiter** (v1 §10.2) — never `state_code`. One remote read of installed versions per instance per cycle, not per row.
+
+**R9 — Remote sync and queue health.** Store sync (§4.7) and queue health (`getQueueHealth`) work on remote instances. `releaseStuckOperation` remote: only if the service user can update `sys_execution_tracker` and delete `sys_padlock` rows through REST (~ §9 V6); otherwise the card is read-only with the background-script instructions.
+
+**R10 — Target lock.** While a launch, sync or release runs on an instance, the UI cannot switch that instance's context.
+
+**R11 — Traceability.** Local log: real admin (`u_triggered_by`) + instance. Remote: the batch notes / install request carry "Launched by <user> from <console instance> via Now Plugin Updater" where the API allows (~ §9 V7). `deleteInstance` refused while the instance has open rows.
+
+### 4.2 Fleet dashboard — new Home (H)
+
+**H1 — Instance cards**, local first, then remote by name. Each card: name, family/patch, connection status, last Store sync, updates available / up to date, installs running, queue health traffic light, upcoming native schedules, last batch outcome (link to Monitor), "as of" timestamp.
+
+**H2 — Running activity**: NPU batches, installs started outside NPU (App Manager, CICD — same detection as `_inFlightApps`), active native schedules.
+
+**H3 — Snapshot job.** New table `u_plugin_updater_fleet_snapshot` (one current row per instance + optional short history) filled by a Scheduled Job every N minutes (`npu.fleet.snapshot_minutes`, default 15). A failure on one instance never blocks the others; the card shows "unreachable since …".
+
+**H4 — Live refresh.** While the page is open, instances with active batches refresh every 15–30 s; a manual "Refresh" per card and for the whole fleet.
+
+**H5 — Version matrix** (second view): rows = apps, columns = instances, cells = installed version, highlight the ones behind the latest available. Filters: only differences, only updatable, by instance.
+
+**H6 — Drill-down.** Clicking a card enters that instance's context (Wizard, Monitor, Queue) with a visible context bar "Working on: <instance>".
+
+**H7 — No remote configured** → the Home looks and behaves like v1.7.2, with an "Add instance" entry point.
+
+### 4.3 Multi-instance update (M)
+
+**M1.** From the version matrix or the Wizard: select apps and N instances → "Update to latest" creates **one batch per instance**, grouped by a fleet-run id (new field on the log, or a batch table — §10 open question O1).
+**M2.** Each instance's target version = latest available **on that instance** (instances can have different families/entitlements). Dependency impact computed per instance and shown in one confirm dialog, grouped by instance.
+**M3.** Pre-flight (§4.8) runs on every selected instance; instances that fail are excluded with the reason, not silently.
+**M4.** Launch: instances in parallel, apps sequential per instance (R7).
+**M5.** The Monitor shows the fleet run with one section per instance and an aggregate summary.
+
+### 4.4 Native scheduling (SC)
+
+What exists on the platform (✔ read on `democrmfalectriae152010`, 2026-12-21):
+- tables `sys_installation_schedule` and `sys_installation_schedule_item` (apps and plugins; `version`, `load_demo_data`, `offering`, `failure_strategy`, `state`, `execution_tracker_id`);
+- `sn_appclient.ScheduledInstallService` (**package_private**): create/update/delete, slot conflict check (`isConflictingSchedule`, `getNextAvailableScheduleSlot`, 1 h per app estimate), event `sn_appclient.install.scheduled.plugins` queued at `start_time`, processing via `new AppUpgrader().installBatch(payload, true)`, busy check (`sn_app_api.AppStoreAPI.isUpdateMutexAvailable()`, retry every 15 min up to 3 times), `failure_strategy = retry_next_day`;
+- `sn_appclient.AppUpgrader` is **public**.
+
+Requirements:
+**SC1.** In the Wizard confirm dialog: "Install now" or "Schedule for <date/time>", with the next free slot suggested and conflicts shown.
+**SC2.** NPU creates the native schedule (so it is also visible in Application Manager) and an NPU batch whose rows are `scheduled`; when the schedule runs, the monitor reconciles the rows with the installed-version rule.
+**SC3.** List, edit and cancel NPU-created schedules from the Monitor; show foreign schedules read-only.
+**SC4.** Remote instances: same, through REST, if the creation path works remotely (~ §9 V2).
+**SC5.** Failure strategy selectable (stop / retry next day), demo data per item (§4.6).
+
+Open platform risks: how to create a schedule **from Global** (package_private service; direct inserts may not queue the event — §9 V2), and whether `installBatch` is reliable server-side (v1 lesson §15.2 is about the REST batch endpoint — §9 V3).
+
+### 4.5 AI Suite update (SU)
+**SU1.** Suites panel: installed suites (`sys_suite_config`), latest compatible version (no RC), per-member plan (update / current / unavailable / blocked).
+**SU2.** "Update suite" creates one batch with all members; dependency resolution as the Upgrade Console (~ §9 V4).
+**SU3.** Outcome per member with the installed-version rule; no `state_code`.
+**SU4.** Local and remote. No "Align" mode.
+
+### 4.6 Demo data opt-in (DD)
+**DD1.** Per row (and "all") checkbox "Load demo data", enabled only when the target version has demo data (`sys_app_version.demo_data`, ~ value to verify).
+**DD2.** Install path with demo data validated on the platform (`AppUpgrader.installAndUpdateApps` locally, CICD/App Manager parameter remotely — ~ §9 V5).
+**DD3.** Sequential, mutex-aware (wait idle, one requeue on "Another update operation…").
+**DD4.** The log row records `u_load_demo_data`.
+
+### 4.7 Store sync via REST (SY)
+**SY1.** A/B test on the console and on one remote: `sync_apps` endpoint vs the v1.7.2 Run Once job (duration, real progress, outcome visibility, behaviour with a scoped app selected in the picker — the buildagentitalia incident).
+**SY2.** If REST wins: use it locally and remotely, keep the job path as fallback for one release. If not: job locally, REST only for remote.
+**SY3.** Platform sync properties read from the record, never `gs.getProperty` (§15.23).
+
+### 4.8 Pre-flight check (PF)
+Runs before every launch/schedule, per target instance. Blocking (✖) or warning (⚠):
+
+| Check | Level | Origin |
+|---|---|---|
+| Application picker on Global (local) | ✖ | buildagentitalia incident (memory "Current-app scope trap") |
+| Store download enabled (`upload_base_url` not pointing to `disabled.service-now.com`) | ✖ | sicuritaliafsmau incident |
+| Platform install queue free / no stuck operation | ✖ | v1.7.0 queue health |
+| Install already running outside NPU for a selected app | ✖ | S14 |
+| Last Store sync older than N hours (property) | ⚠ + "Sync now" | |
+| Remote: connection, roles, alias valid | ✖ | R4 |
+| Demo data requested on a version without demo data | ⚠ | DD1 |
+
+The result is shown in the confirm dialog and stored on the batch.
+
+### 4.9 Relaunch failed (RF)
+**RF1.** From a batch summary (local, remote or fleet run): "Relaunch failed" opens the Wizard on that instance with only the failed/timed-out apps preselected, target = latest available now.
+**RF2.** The new batch references the original one; the original rows keep their failure reason (see N01).
+
+### 4.10 Roles (RO)
+**RO1.** New role (Global, name TBD, e.g. `npu_viewer`, created as a real `sys_user_role` with its `sys_security_acl_role` rows — v1 lesson §15.14): read dashboard, version matrix, Monitor, history, queue health.
+**RO2.** Every write method stays admin-only **server-side**; the viewer UI hides actions but the server is the guard.
+
+### 4.11 UX (UX)
+**UX-R1 Responsive:** breakpoints for nav, dashboard cards, KPI grid and tables (secondary columns hidden), usable in narrow Polaris panels.
+**UX-R2 Dark mode:** follows `prefers-color-scheme` / Polaris dark theme; token-based palette under `#app`, keep the Apple-inspired style. The `html,body` background exception (§14.9) follows the theme.
+**UX-R3** Keep the v1 rules: CSS under `#app`, prefix `.npu-`, never `.modal`, no angle brackets outside `<script>` (§15.16).
+
+---
+
+## 5. Phase 0 — quality foundations
+
+### 5.1 Hygiene
+- `buildagentitalia.cred` in the repo root holds a plain-text password and was not ignored: add `*.cred` to `.gitignore`.
+- ✔ Decided 2026-12-21: `buildagentitalia.cred` stays local, ignored by `*.cred`; `v171_spec.md`, `v172_backlog.md` and this document are committed.
+
+### 5.2 Outcome bugs (new, from the 2026-12-21 review)
+| Id | Sev. | Where | Problem | Fix |
+|---|---|---|---|---|
+| N01 ✔ | high | SI `_reverifyPass` | A `failed` row **with pid** becomes `complete` when the same app is installed by another batch; `u_error_message` is wiped. `cancelled` rows with pid have no age limit. | For rows with pid, complete only if that pid's operation succeeded, or apply "no newer row for the same app"; never wipe the message ("Superseded: …"). |
+| N02 ✔ | med | SI `getBatchStatus` / UI Monitor | KPI filter and "Show only failures" work client-side on the first 500 rows (ROW_CAP, by name). | Server-side `status` filter and pagination, or non-complete rows first. |
+| N03 ✔ | med | UI `handleTrigger` | `attachWorker` result ignored; on timeout/`ok:false` the row keeps the claim without pid and later fails as "never launched". | Retry `attachWorker`, then `findLaunch`, warn in the Launch view. |
+| N04 ✔ | med | UI Steps 1–2 | `impactError` / `queueHealthError` never read: impact failure is silent. | Banner "Dependency impact unavailable". |
+| N05–N09 | low | | Refresh not view-aware; Installing KPI opens the wrong batch; complete+cancelled batch says "All updates installed" (needs `partial`); `_casRow` double counts; `isTransient` too broad. | See review notes. |
+
+### 5.3 Deferred v1.7.2 findings (§19.15) — all re-confirmed present on 2026-12-21
+- Script Include: S8, S9, S10, S11, S12, S13, S14, S16, S17, S18, S20, S21 (S19 to verify).
+- Performance: P1–P8.
+- UI Page: U7–U19; accessibility A1, A2.
+- Clean-up: C2 (partial), C3–C8.
+- Fix scripts: F1–F13 (not re-checked line by line).
+
+All are fixed in Phase 0 unless the Script Include split removes the code they live in.
+
+### 5.4 Performance (new)
+- **PN1** Delta polling of the Monitor (`since` = max `sys_updated_on`, or `unchanged:true` + counts hash) instead of up to 500 rows every 15 s.
+- **PN2** Bound every `sys_execution_tracker` query by `sys_created_on` (e.g. 7 days); avoid `detail_message CONTAINS` where possible; measure.
+- **PN3** Log retention: date bound in `listBatches` (e.g. 90 days) + OOB Table Cleaner (`sys_auto_flush`) on final rows older than N months (property).
+- **PN4** Server cache of the dependency impact keyed by last sync time + max `sys_store_app.sys_updated_on`.
+
+### 5.5 Security (new)
+- **SEC1** `releaseStuckOperation`: persistent audit record (who, when, instance, tracker, app, lock count, backup id); evaluate requiring elevated `security_admin` (~ verify `gs.hasRole` behaviour with elevation).
+- **SEC2** `monitorBatches` and unused legacy endpoints (`getInstanceInfo`) not client-callable: job-only wrapper.
+- **SEC3** Client sends reason codes + HTTP status, the server composes the log text.
+- Template helper with escaping by default in the UI (today every value goes through `esc()` ✔, by discipline).
+
+### 5.6 Architecture
+- **AR1 Split the Script Include** (Global, non client-callable, unique names to avoid §15.10 shadowing):
+  `NPUCatalog` (index, updatable apps, impact) · `NPUStoreSync` · `NPUInstallLog` (snapshots, CAS, claim) · `NPUReconciler` (monitor, re-verify) · `NPUQueueHealth` · `NPURemote` (alias, transport, remote adapters) · `NPUFleet` (snapshot, matrix) · `NPUSchedule` · `PluginUpdaterAjax` reduced to a façade (guard, parameters, JSON).
+  Local and remote share one interface: each module receives a data-access adapter (local GlideRecord / remote REST).
+- **AR2** Move version history out of code comments into the spec; keep invariants only.
+- **AR3** UI modules inside the IIFE: Api, State, Router, views (Home/Fleet, Wizard, Monitor, Queue, Instances, Guide), Render helpers. Remove dead state (`installRows`, `historyRows`, `sessionId`, `POLL_*`, `BATCH`, `pollTimers`, `pollDeadlines`, `if(true) return ''` in `renderSuitePanel`). ~ Evaluate moving the JS into the `client_script` field of `sys_ui_page` (not a UI Script, so allowed by CLAUDE.md) to escape the Jelly parser constraints (§15.16).
+- **AR5 Single response contract** for every Ajax method: `{ok, code, error, data, apiVersion}`. An `apiVersion` mismatch shows "The app was updated, reload the page".
+- **AR6 Tests:**
+  - offline check script **committed in the repo** (`node --check`, ES3 reserved-word check, strict-XML check of the UI Page with `<script>` masked);
+  - ATF server-side tests for `_cmpVer`, bounded JSON, operation-detail parsing, impact walk on fixtures, CAS flows, outcome rule.
+- **AR7** De-duplicate root-operation lookup (`findLaunch` / `_ownsInstall`); remove `_findWorker` (no callers).
+
+---
+
+## 6. Data model changes (summary)
+
+| Object | Change |
+|---|---|
+| `u_plugin_updater_instance` | New (R1) |
+| `u_plugin_updater_fleet_snapshot` | New (H3) |
+| `u_plugin_updater_install_log` | + `u_target_instance`, `u_fleet_run`, `u_load_demo_data`, `u_schedule` (native schedule id), `u_relaunch_of`; choices + `scheduled`, `partial` batch state if O1 keeps batches implicit |
+| Batch table | Open question O1 |
+| Release audit table | New (SEC1) |
+| Viewer role + ACLs | New (RO1) |
+| Properties | `npu.remote.allowed_hosts`, `npu.fleet.snapshot_minutes`, `npu.fleet.live_refresh_seconds`, `npu.preflight.max_sync_age_hours`, `npu.log.retention_months` (names TBD) |
+| Scheduled Jobs | Fleet snapshot job (new); monitor job extended to remote rows |
+| Script Includes | Split per AR1 |
+
+All new tables/roles/ACLs must be captured with their `sys_security_acl_role` rows and the update set must follow the lineage rules (v1 §12.2, memory "Update set lineage").
+
+---
+
+## 7. Implementation plan
+
+| Phase | Content | Exit criteria |
+|---|---|---|
+| **0 — Foundations** | §5: hygiene, N01–N09, deferred §19.15, PN1–PN4, SEC1–SEC3, AR1–AR7. No new feature. | All existing v1.7.2 acceptance criteria (v1 §16) pass on empgmarongiu1 on the refactored code; offline checks and ATF green. |
+| **1 — Platform validation** | Spikes for §9 V1–V8 on empgmarongiu1 and the two targets. Read-only first; writes only with explicit approval. | Each V item marked verified / rejected with evidence; requirements adjusted. |
+| **2 — Remote** | R1–R11, adapters behind the AR1 interface, Instances view, context bar, target lock. | Discover, impact, install, monitor, sync, queue health work on both targets from empgmarongiu1; outcome rule holds (§8). |
+| **3 — Fleet dashboard + multi-instance** | H1–H7, M1–M5, snapshot job. | Home shows 3 instances with correct data; a fleet run on 2 instances completes and is monitored. |
+| **4 — Scheduling, Suite, Demo data, Sync** | SC1–SC5, SU1–SU4, DD1–DD4, SY1–SY3. | As in each section; A/B sync result documented. |
+| **5 — Pre-flight, Relaunch, Roles** | PF, RF1–RF2, RO1–RO2. | Each pre-flight check demonstrated failing and passing; viewer cannot call any write method. |
+| **6 — UX** | UX-R1–R3. | Layout usable at 768 px and in a Polaris side panel; dark mode on all views. |
+| **7 — Packaging & certification** | Update set built on the published 1.7.2 lineage; spec + README + landing page. | From-scratch install on empgmarongiu1 and 1.7.2 → 2.0 upgrade with 0 preview problems; remote targets verified. |
+
+Before each instance-changing step: show the plan (records and files) and wait for explicit approval (CLAUDE.md).
+
+---
+
+## 8. Acceptance criteria (2.0 additions)
+
+- A remote instance can be added only with an allowed `https` host and a valid Credential Alias; no API ever returns a credential to the client.
+- On a remote instance, Discover lists exactly the same apps that NPU on that instance would list (same §8 filters of the v1 spec).
+- A remote install is launched sequentially, claimed (no double launch with two tabs), and finalized `complete` **only** if the remote installed version ≥ target; the page can be closed after launch.
+- A failed row is never turned into `complete` by another batch's install, and its reason is never lost (N01).
+- The Home shows one card per instance with data not older than the snapshot interval, and live data for instances with active batches.
+- A multi-instance update creates one batch per instance; one unreachable instance does not block the others.
+- A native schedule created from NPU appears in Application Manager, runs without a browser, and its rows are finalized by the version rule.
+- Pre-flight blocks the launch for each blocking condition in §4.8 with a clear reason.
+- "Relaunch failed" preselects exactly the failed apps of the batch on the right instance.
+- The viewer role sees the dashboard, Monitor and history, and every write method refuses it server-side.
+- The UI is usable at 768 px width and in dark mode.
+- Still: no build, no JS errors, no `.modal` class, one update set with 0 preview problems from scratch and as an upgrade of 1.7.2.
+
+---
+
+## 9. Platform facts to verify before building (Phase 1)
+
+| Id | Question | Where it matters |
+|---|---|---|
+| V1 | How to bind a Connection & Credential Alias to an outbound call from a Global script (e.g. `RESTMessageV2` authentication profile vs the connection-info API), for Basic and OAuth 2.0 client credentials. | R3, R5 |
+| V2 | How to create a native schedule from Global: can Global insert into `sys_installation_schedule(_item)`? Does an insert queue `sn_appclient.install.scheduled.plugins`, or only `ScheduledInstallService.createSchedule` (package_private)? Is there a REST endpoint that wraps it (needed for remote)? | SC2, SC4 |
+| V3 | Is `AppUpgrader.installBatch` (server-side) reliable for multi-app schedules, given lesson §15.2 on the REST batch endpoint? | SC2 |
+| V4 | Contract of `…/appmanager/batch/dependencies` and `…/appmanager/product/install` for suites (undocumented, reconstructed by the fork). | SU2 |
+| V5 | Demo data: value of `sys_app_version.demo_data`; signature of `AppUpgrader.installAndUpdateApps`; whether `/api/sn_cicd/app_repo/install` or an App Manager endpoint supports demo data remotely; contract of `POST …/appmanager/apps` used to read remote `sys_store_app`. | DD, R6 |
+| V6 | Can a service user update `sys_execution_tracker` and delete `sys_padlock` through the Table API (remote release)? | R9 |
+| V7 | Can install notes / requester text be set on a remote install so the remote audit shows the real admin? | R11 |
+| V8 | Contract and behaviour of `sync_apps` (`trigger_apps_sync`, `get_apps_sync_status`), including with a scoped app selected in the picker. | SY1 |
+| V9 | Release family of `demobcrmeraptor172149`. | Certification |
+
+---
+
+## 10. Open questions for implementation
+
+- **O1** ✔ **Decided 2026-12-21: real batch table `u_plugin_updater_batch`, introduced in Phase 0.** Original question: introduce a real batch table (`u_plugin_updater_batch`: name, owner, instance, fleet run, schedule, pre-flight result, start/end, counts) or keep the batch as a string on the log? The review recommends the table (visibility across admins, reports, retention); fleet runs and schedules make it more attractive.
+- **O2** Names: tables, role, properties (Global scope: `u_` tables, no scope prefix).
+- **O3** ✔ **Decided 2026-12-21: one release, `2.0.0`; Phase 0 is not shipped alone.** Original question: version number of the client/server and whether Phase 0 is shipped alone as an intermediate release.
+
+---
+
+## 11. Test instances
+
+| Role | Instance | Family |
+|---|---|---|
+| Console (from-scratch install and 1.7.2 → 2.0 upgrade) | `empgmarongiu1` | Brazil (dedicated to reset tests) |
+| Remote target | `demobcrmeraptor172149` | ~ to verify (V9) |
+| Remote target | `democrmfalectriae163723` | Australia (Patch 8w47 at v1.7.2) |
+
+Zurich remains "not tested" unless an instance is added.
