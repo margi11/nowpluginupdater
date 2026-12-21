@@ -77,6 +77,17 @@ NPUBase.prototype = {
 
     // ---- helper comuni ----
     // sys_id presi dal client: solo 32 caratteri esadecimali (niente encoded query injection).
+    // 2.0 — token di scrittura condizionata (casRow, failRows, stato della sync): 13 cifre
+    // di millisecondi dall'epoca (larghezza fissa, quindi l'ordine alfabetico e' quello
+    // temporale) + 26 caratteri del GUID = 39 (i campi u_cas_token sono string 40).
+    // updateMultiple NON aggiorna sys_mod_count ne' sys_updated_on (misurato 2026-12-21):
+    // la condizione e il segnale di cambiamento stanno in un campo che la scrittura stessa imposta.
+    _newCasToken: function() {
+        var ms = '' + new GlideDateTime().getNumericValue();
+        while (ms.length < 13) { ms = '0' + ms; }
+        return ms + ('' + gs.generateGUID()).substring(0, 26);
+    },
+
     _sysId: function(v) { v = ('' + (v || '')).trim(); return /^[0-9a-f]{32}$/i.test(v) ? v : ''; },
 
     // _cmpVer — confronto semantico di versione: -1, 0, 1.

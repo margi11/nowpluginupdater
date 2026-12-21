@@ -10,6 +10,28 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
     // non finale viene chiusa con la regola della versione.
     ROW_STALE_HOURS: 24,
 
+    // runJob — 2.0 (SEC2) — punto d'ingresso del Scheduled Job "Plugin Updater - Monitor Batches"
+    // (ogni minuto, server-side, nessun parametro):
+    //   new global.NPUBase()._reconciler().runJob()
+    // Prima era PluginUpdaterAjax.monitorBatches, quindi chiamabile dal browser via GlideAjax.
+    // Questo modulo non e' client-callable. Il guard e' lo stesso di prima, ma logga a
+    // gs.error: se il job venisse riconfigurato con un "Run as" senza privilegi il
+    // monitoraggio si fermerebbe altrimenti in silenzio, lasciando i batch appesi per sempre.
+    // La versione installata e' l'arbitro unico dell'esito (v1.4.0, spec v1 §10).
+    runJob: function() {
+        if (!gs.hasRole('admin')) {
+            gs.error('[PluginUpdater] monitorBatches aborted: caller "' + gs.getUserName() +
+                     '" lacks the admin role. Check the "Run as" user on the monitor Scheduled Job.');
+            return { ok: false, code: 'forbidden', error: 'forbidden: admin role required', data: null };
+        }
+        try {
+            return this._ok(this.run(''));
+        } catch (e) {
+            gs.error('[PluginUpdater] monitorBatches failed: ' + e);
+            return this._err('error', 'monitorBatches failed: ' + e);
+        }
+    },
+
     // run (era _reconcile) — corpo di monitorBatches. Restituisce { checked, finalized }.
     // 2.0 — dopo il giro ricalcola il record di ogni batch con una riga finalizzata
     // (NPUInstallLog.refreshBatches).

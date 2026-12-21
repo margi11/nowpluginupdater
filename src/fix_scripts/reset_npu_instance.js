@@ -45,6 +45,9 @@
 
     var SET_PREFIX = 'Now Plugin Updater';
     var LOG_TABLE = 'u_plugin_updater_install_log';
+    // 2.0 — tutte le tabelle dell'app (log, batch, stato della sync, audit): righe, choice,
+    // etichette e dizionario si puliscono per ciascuna.
+    var TABLES = [LOG_TABLE, 'u_plugin_updater_batch', 'u_plugin_updater_state', 'u_plugin_updater_audit'];
     var JOB_PREFIX = 'Plugin Updater - ';
     // x_npu.sync_runtime_state: stato privato della sync dalla v1.7.1 (D7); le
     // altre due sono quelle fino alla v1.7.0.
@@ -141,13 +144,15 @@
 
     // --- verify: solo controlli ------------------------------------------
     if (MODE === 'verify') {
-        var tbl = new GlideRecord(LOG_TABLE);
-        log('table ' + LOG_TABLE + ' valid: ' + tbl.isValid());
-        log('sys_db_object ' + LOG_TABLE + ': ' + count('sys_db_object', 'name=' + LOG_TABLE));
-        log('sys_dictionary ' + LOG_TABLE + ': ' + count('sys_dictionary', 'name=' + LOG_TABLE));
-        log('sys_documentation ' + LOG_TABLE + ': ' + count('sys_documentation', 'name=' + LOG_TABLE));
-        log('sys_choice ' + LOG_TABLE + ': ' + count('sys_choice', 'name=' + LOG_TABLE));
-        log('sys_choice_set ' + LOG_TABLE + ': ' + count('sys_choice_set', 'name=' + LOG_TABLE));
+        for (var vt = 0; vt < TABLES.length; vt++) {
+            var T = TABLES[vt];
+            log('table ' + T + ' valid: ' + new GlideRecord(T).isValid());
+            log('sys_db_object ' + T + ': ' + count('sys_db_object', 'name=' + T));
+            log('sys_dictionary ' + T + ': ' + count('sys_dictionary', 'name=' + T));
+            log('sys_documentation ' + T + ': ' + count('sys_documentation', 'name=' + T));
+            log('sys_choice ' + T + ': ' + count('sys_choice', 'name=' + T));
+            log('sys_choice_set ' + T + ': ' + count('sys_choice_set', 'name=' + T));
+        }
         log('sys_metadata (any app name): ' + count('sys_metadata', 'sys_update_nameLIKE' + LOG_TABLE +
             '^ORsys_update_nameLIKEc14be11ceb310310a9e2f5b9bad0cde1^ORsys_update_nameLIKE37d62d14877103103ad5851d8bbb3547'));
         log('sys_ui_page pgi_plugin_updater: ' + count('sys_ui_page', 'name=pgi_plugin_updater'));
@@ -174,8 +179,8 @@
     // --- 2) Dati runtime --------------------------------------------------
     purge('sys_trigger', 'nameSTARTSWITH' + JOB_PREFIX, 'sys_trigger ' + JOB_PREFIX + '*');
     purge('sys_properties', 'nameIN' + RUNTIME_PROPS.join(','), 'runtime properties', true);
-    if (new GlideRecord(LOG_TABLE).isValid()) {
-        purge(LOG_TABLE, '', LOG_TABLE + ' rows');
+    for (var rt = 0; rt < TABLES.length; rt++) {
+        if (new GlideRecord(TABLES[rt]).isValid()) { purge(TABLES[rt], '', TABLES[rt] + ' rows'); }
     }
 
     // --- 3) Oggetti dell'app ---------------------------------------------
@@ -225,13 +230,16 @@
         gs.error(out.join('\n'));
         return;
     }
-    purge('sys_choice', 'name=' + LOG_TABLE, 'sys_choice ' + LOG_TABLE);
-    // Il contenitore della choice list (sys_choice_set, sys_update_name
-    // sys_choice_<tabella>_<campo>) non cade con la tabella ne' con le sys_choice:
-    // sopravvissuto a ogni reset, faceva risultare la choice list come "update".
-    purge('sys_choice_set', 'name=' + LOG_TABLE, 'sys_choice_set ' + LOG_TABLE, true);
-    purge('sys_documentation', 'name=' + LOG_TABLE, 'sys_documentation leftovers');
-    purge('sys_dictionary', 'name=' + LOG_TABLE, 'sys_dictionary leftovers');
+    for (var ct = 0; ct < TABLES.length; ct++) {
+        var CT = TABLES[ct];
+        purge('sys_choice', 'name=' + CT, 'sys_choice ' + CT);
+        // Il contenitore della choice list (sys_choice_set, sys_update_name
+        // sys_choice_<tabella>_<campo>) non cade con la tabella ne' con le sys_choice:
+        // sopravvissuto a ogni reset, faceva risultare la choice list come "update".
+        purge('sys_choice_set', 'name=' + CT, 'sys_choice_set ' + CT, true);
+        purge('sys_documentation', 'name=' + CT, 'sys_documentation leftovers ' + CT);
+        purge('sys_dictionary', 'name=' + CT, 'sys_dictionary leftovers ' + CT);
+    }
     purge('sysauto_script', 'nameSTARTSWITH' + JOB_PREFIX, 'sysauto_script ' + JOB_PREFIX + '* leftovers');
 
     // --- 4) Storia ---------------------------------------------------------
@@ -239,7 +247,7 @@
     // set NPU (ruoli ACL snc_internal creati dal fallback di piattaforma,
     // ua_table_licensing_config creato con la tabella): si riconoscono dalla voce
     // DELETE catturata sul target dell'app, ovunque sia finita.
-    var DELETE_TARGETS = 'action=DELETE^target_nameSTARTSWITH' + LOG_TABLE +
+    var DELETE_TARGETS = 'action=DELETE^target_nameSTARTSWITH' + TABLES.join('^ORtarget_nameSTARTSWITH') +
                          '^ORtarget_nameSTARTSWITHpgi_plugin_updater';
     var cx = new GlideRecord('sys_update_xml');
     cx.addEncodedQuery(DELETE_TARGETS);
@@ -260,9 +268,11 @@
     }
     // Varianti di nome storiche (es. sys_choice_<tabella>_null della v1.4.0) e voci
     // DELETE con target non riconoscibile (es. quella del sys_choice_set).
-    purge('sys_update_xml', 'nameLIKE' + LOG_TABLE, 'sys_update_xml name variants');
-    purge('sys_update_version', 'nameLIKE' + LOG_TABLE, 'sys_update_version name variants');
-    purge('sys_metadata_delete', 'sys_update_nameLIKE' + LOG_TABLE, 'sys_metadata_delete name variants');
+    for (var nv = 0; nv < TABLES.length; nv++) {
+        purge('sys_update_xml', 'nameLIKE' + TABLES[nv], 'sys_update_xml name variants ' + TABLES[nv]);
+        purge('sys_update_version', 'nameLIKE' + TABLES[nv], 'sys_update_version name variants ' + TABLES[nv]);
+        purge('sys_metadata_delete', 'sys_update_nameLIKE' + TABLES[nv], 'sys_metadata_delete name variants ' + TABLES[nv]);
+    }
     if (remoteSets.length) {
         purge('sys_update_xml', 'remote_update_setIN' + remoteSets.join(','), 'sys_update_xml in NPU remote sets');
         purge('sys_remote_update_set', 'sys_idIN' + remoteSets.join(','), 'sys_remote_update_set NPU');

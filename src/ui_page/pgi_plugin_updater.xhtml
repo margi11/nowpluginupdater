@@ -1641,7 +1641,7 @@ html,body{background:#f5f5f7;margin:0}
           finishLaunch(L, 'The server created the batch after the browser stopped waiting, so nothing was launched. Check the batch in the Monitor before launching again.');
           return;
         }
-        ajax('failRows',{ log_sys_ids:ids.join(','), message:'Not launched: the server took too long to create the batch. Launch the application again.' },function(e3,d3){
+        ajax('failRows',{ log_sys_ids:ids.join(','), reason:'batch_timeout' },function(e3,d3){
           if(S.launch!==L) return;
           finishLaunch(L, (e3 || !d3 || d3.error)
             ? 'The server created the batch after the browser stopped waiting, so nothing was launched. Check the batch in the Monitor before launching again.'
@@ -1711,13 +1711,13 @@ html,body{background:#f5f5f7;margin:0}
       if(ctl.accepted && !ctl.aborted){ unlinkedLaunch(L, item, ctl, advance); return; }
       ctl.aborted=true;
       if(ctl.current){ try{ ctl.current.abort(); }catch(eA){} }
-      failTrigger(L, item, 'The install took too long to launch (no answer within 120 seconds).', advance);
+      failTrigger(L, item, 'The install took too long to launch (no answer within 120 seconds).', advance, 'launch_timeout');
     }, LAUNCH_WATCHDOG_MS);
     var fin=function(){ clearTimeout(guard); advance(); };
     ajax('claimRow',{ log_sys_id:item.logSysId }, function(e,c,env){
       if(ctl.aborted || S.launch!==L) return;
       var refused=!!(env && env.code==='conflict');
-      if(!refused && (e || !c)){ failTrigger(L, item, 'The row could not be reserved for launch: '+(e||'no answer from the server'), fin); return; }
+      if(!refused && (e || !c)){ failTrigger(L, item, 'The row could not be reserved for launch: '+(e||'no answer from the server'), fin, 'reserve_failed'); return; }
       if(refused){
         c=c||{};
         L.skipped++;
@@ -1795,7 +1795,7 @@ html,body{background:#f5f5f7;margin:0}
     if(r.status===200||r.status===201){
       var pid=r.body&&r.body.result&&r.body.result.links&&r.body.result.links.progress&&r.body.result.links.progress.id;
       if(pid){ attachAccepted(L, item, ctl, pid, done); return; }
-      failTrigger(L, item, 'The install was accepted but no progress ID was returned, so it cannot be tracked.', done); return;
+      failTrigger(L, item, 'The install was accepted but no progress ID was returned, so it cannot be tracked.', done, 'no_progress_id'); return;
     }
     var msg=trigErr(r);
     if(r.status===400 && !withOffering){
@@ -1803,8 +1803,8 @@ html,body{background:#f5f5f7;margin:0}
       var offering=(m1&&m1[1])||(m2&&m2[1])||null;
       if(offering && (''+msg).toLowerCase().indexOf('offering')>-1){ fire(L, item, ctl, done, attempt, true, offering); return; }
     }
-    if(isTransient(r.status, msg)){ retryOrFail(L, item, ctl, done, attempt, msg); return; }
-    failTrigger(L, item, 'HTTP ' + r.status + ' — ' + msg, done);
+    if(isTransient(r.status, msg)){ retryOrFail(L, item, ctl, done, attempt, msg, r.status); return; }
+    failTrigger(L, item, 'HTTP ' + r.status + ' — ' + msg, done, 'http_rejected', r.status);
   }
   // 2.0 (N03) — la POST e' stata accettata: l'install parte comunque, quindi
   // non si ripete mai. Fino alla 1.7.2 il risultato di attachWorker era ignorato:
@@ -1854,19 +1854,19 @@ html,body{background:#f5f5f7;margin:0}
       if(ctl.aborted || L.stopped) return;
       if(!e && f && f.found){ L.triggered++; done(); return; }
       if(e || !f || f.ok===false || f.unknown){
-        failTrigger(L, item, msg+' — and it could not be checked whether the install was accepted. If it was, its row turns Complete by itself.', done);
+        failTrigger(L, item, msg+' — and it could not be checked whether the install was accepted. If it was, its row turns Complete by itself.', done, 'unverified_after_error');
         return;
       }
       retryOrFail(L, item, ctl, done, attempt, msg);
     });
   }
-  function retryOrFail(L, item, ctl, done, attempt, msg){
+  function retryOrFail(L, item, ctl, done, attempt, msg, status){
     var MAX=8;
     if(attempt<MAX){
       renderLaunch('Waiting for the CICD queue… (retry '+(attempt+1)+'/'+MAX+')');
       setTimeout(function(){ fire(L, item, ctl, done, attempt+1, false, null); }, 2000 + attempt*800);
     } else {
-      failTrigger(L, item, 'Still rejected after '+MAX+' retries — ' + msg, done);
+      failTrigger(L, item, 'Still rejected after '+MAX+' retries — ' + msg, done, 'retries_exhausted', status);
     }
   }
   // D6 — sessione scaduta (o redirect al login): si ferma tutto il lancio e le
@@ -1879,7 +1879,7 @@ html,body{background:#f5f5f7;margin:0}
     for(var i=0;i<L.queue.length;i++){ ids.push(L.queue[i].logSysId); }
     var n=ids.length;
     L.queue=[];
-    ajax('failRows',{ log_sys_ids:ids.join(','), message:'Not launched: the session expired during the launch.' }, function(e,d){
+    ajax('failRows',{ log_sys_ids:ids.join(','), reason:'session_expired' }, function(e,d){
       L.failed+=n;
       L.errors.push({ key:'session', kind:'session', name:plural(n,'application','applications')+' not launched', scope:'', target:'',
                       message:SESSION_MSG+(e?(' (The rows could not be updated: '+e+'. They time out by themselves.)'):'') });
@@ -1888,12 +1888,14 @@ html,body{background:#f5f5f7;margin:0}
   }
   // Registra il motivo del mancato avvio, oltre a marcare la riga sul server.
   // F08: il server scrive solo se la riga e' ancora 'queued'.
-  function failTrigger(L, item, message, done){
+  // 2.0 (SEC3) — message e' il testo mostrato nell'elenco locale; al server vanno solo il
+  // codice del motivo e lo stato HTTP (se c'e'): il testo del log lo compone il server.
+  function failTrigger(L, item, message, done, reason, status){
     L.failed++;
     var err={ key:item.logSysId || ('e'+L.errors.length), kind:'failed', name:(item.app&&item.app.name)||'(unknown application)',
               scope:(item.app&&item.app.scope)||'', target:(item.app&&item.app.latest)||'', message:message };
     L.errors.push(err);
-    ajax('failRow',{ log_sys_id:item.logSysId, message:message }, function(e,d,env){
+    ajax('failRow',{ log_sys_id:item.logSysId, reason:reason||'launch_failed', http_status:(status||'') }, function(e,d,env){
       if(env && env.code==='conflict' && d && d.status){ err.message+=' (On the server the row was already '+d.status+', so it was left as is.)'; }
       done();
     });

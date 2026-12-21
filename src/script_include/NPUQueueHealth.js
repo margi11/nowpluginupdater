@@ -507,7 +507,94 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
     //   - si cancellano solo i sys_id dei padlock del piano, e solo se il loro
     //     sys_updated_on e' invariato (prima: tutti i padlock con la lock_key,
     //     trovati con una nuova query).
+    //
+    // 2.0 (SEC1) — ogni tentativo che supera le verifiche lascia un record in
+    // u_plugin_updater_audit (chi, quando, istanza, tracker, app, lock, backup,
+    // esito). Il record 'attempt' e' scritto PRIMA di qualsiasi modifica: se non si
+    // riesce a salvarlo, la release non parte. L'esito lo aggiorna alla fine, anche
+    // se il corpo lancia un'eccezione. I rifiuti delle verifiche sono registrati come
+    // 'refused' (best effort: non modificano nulla). Nessuna retention (decisione
+    // 2026-12-21): e' una traccia di audit.
     release: function(id) {
+        var aud = { id: '', plan: null };
+        var res;
+        try { res = this._releaseRun(id, aud); }
+        catch (e) { this._auditEnd(aud, { ok: false, released: false, error: '' + e }, 'error'); throw e; }
+        this._auditEnd(aud, res, '');
+        return res;
+    },
+
+    AUDIT_TABLE: 'u_plugin_updater_audit',
+
+    _auditApp: function(plan) {
+        var d = (plan && plan.detail) || {}, id = this._sysId(d.appId), out = { app: '' + (d.appId || ''), version: '' + (d.version || '') };
+        if (id) {
+            var a = new GlideRecord('sys_store_app');
+            if (a.get(id)) { out.app = ('' + (a.getValue('name') || '')) + ' (' + ('' + (a.getValue('scope') || '')) + ')'; }
+        }
+        return out;
+    },
+
+    // Scrive (aud.id vuoto: insert; altrimenti update) un record di audit. Restituisce
+    // true se il record e' stato salvato. Non lancia mai.
+    _auditWrite: function(aud, id, result, res) {
+        try {
+            var g = new GlideRecord(this.AUDIT_TABLE);
+            if (aud.id) { if (!g.get(aud.id)) { return false; } } else { g.initialize(); }
+            var app = this._auditApp(aud.plan);
+            res = res || {};
+            g.setValue('u_action', 'release_operation');
+            if (!aud.id) {
+                g.setValue('u_user', gs.getUserID());
+                g.setValue('u_instance', '' + gs.getProperty('instance_name', ''));
+                g.setValue('u_tracker', '' + id);
+            }
+            g.setValue('u_app', ('' + app.app).substring(0, 255));
+            g.setValue('u_app_version', ('' + app.version).substring(0, 40));
+            g.setValue('u_locks', aud.plan && aud.plan.locks ? aud.plan.locks.length : 0);
+            g.setValue('u_locks_released', res.locksDeleted || 0);
+            g.setValue('u_backup_id', '' + (res.backupId || aud.backupId || ''));
+            g.setValue('u_result', result);
+            g.setValue('u_detail', ('' + (res.error || res.message || '')).substring(0, 1000));
+            var sid = aud.id ? g.update() : g.insert();
+            if (!sid) { return false; }
+            aud.id = '' + sid;
+            return true;
+        } catch (e) {
+            gs.error('[PluginUpdater] audit write failed: ' + e);
+            return false;
+        }
+    },
+
+    // Prima di qualsiasi modifica: se il record non si salva, non si procede.
+    _auditBegin: function(aud, id, plan) {
+        aud.plan = plan;
+        return this._auditWrite(aud, id, 'attempt', null);
+    },
+
+    // Rifiuto prima della modifica: traccia best effort, non cambia l'esito.
+    _auditRefused: function(id, error) {
+        this._auditWrite({ id: '', plan: null }, id, 'refused', { error: error });
+    },
+
+    // Esito finale. Con aud.id vuoto (rifiuto gia' registrato, niente da rilasciare)
+    // non scrive nulla. forced: esito imposto (eccezione).
+    _auditEnd: function(aud, res, forced) {
+        if (!aud.id) { return; }
+        res = res || {};
+        var result = forced;
+        if (!result) {
+            if (res.released) { result = res.ok ? 'released' : 'partial'; }
+            else if ((res.trackersFailed || 0) > 0 || (res.trackerErrors || 0) > 0) { result = 'error'; }
+            else { result = 'refused'; }
+        }
+        aud.backupId = res.backupId || aud.backupId || '';
+        if (!this._auditWrite(aud, '', result, res)) {
+            gs.error('[PluginUpdater] audit record ' + aud.id + ' could not be updated with the result "' + result + '"');
+        }
+    },
+
+    _releaseRun: function(id, aud) {
         // '' + : le API Glide restituiscono stringhe Java. Su una stringa Java,
         // replace() con una regex e' ambiguo e lancia un InternalError (CP4).
         var user = '' + gs.getUserName();
@@ -518,12 +605,19 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
         }
         if (!plan.ok) {
             gs.warn('[PluginUpdater] releaseStuckOperation tracker=' + id + ' by=' + user + ' refused: ' + plan.error);
+            this._auditRefused(id, plan.error);
             return { ok: false, released: false, error: plan.error };
         }
         var changed = this._planChanged(plan);
         if (changed) {
             gs.warn('[PluginUpdater] releaseStuckOperation tracker=' + id + ' by=' + user + ' refused: ' + changed);
-            return { ok: false, released: false, error: 'The operation changed during the check (' + changed + '): the install may still be alive. Nothing was changed.' };
+            var chErr = 'The operation changed during the check (' + changed + '): the install may still be alive. Nothing was changed.';
+            this._auditRefused(id, chErr);
+            return { ok: false, released: false, error: chErr };
+        }
+        if (!this._auditBegin(aud, id, plan)) {
+            gs.error('[PluginUpdater] releaseStuckOperation tracker=' + id + ' by=' + user + ': audit record not saved, nothing changed');
+            return { ok: false, released: false, error: 'The audit record could not be saved, so nothing was changed.' };
         }
         var st = this._trackerStates(), now = '' + new GlideDateTime().getValue();
         var planned = {};
@@ -553,6 +647,7 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
             gs.error('[PluginUpdater] releaseStuckOperation tracker=' + id + ' by=' + user + ': backup not saved, nothing changed');
             return { ok: false, released: false, error: 'The backup could not be saved, so nothing was changed.' };
         }
+        aud.backupId = attId;
         // Seconda verifica, subito prima della prima scrittura sui tracker. La
         // scrittura dell'allegato non aggiorna il tracker radice: se qualcosa e'
         // cambiato, e' stata la piattaforma.

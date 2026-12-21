@@ -9,8 +9,8 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
     // instanceInfo — { versionLabel, rawBuild, installsRunning, instanceName,
     // dataCenter, dbType, lastUpgraded, lastStoreSync }. versionLabel:
     // "Family · Patch N · Hot Fix M" da glide.buildname / glide.buildtag.
-    // Metodo di dati (restituisce l'oggetto, puo' lanciare): lo usano getHomeData
-    // e getInstanceInfo del façade.
+    // Metodo di dati (restituisce l'oggetto, puo' lanciare): lo usa getHomeData
+    // (getInstanceInfo e' stato tolto dal façade, SEC2).
     instanceInfo: function() {
         var info = {};
 

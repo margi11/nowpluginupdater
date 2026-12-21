@@ -1,5 +1,5 @@
 /*
- * Now Plugin Updater 2.0 — NPUStoreSync: Store sync (Run Once job + private state property)
+ * Now Plugin Updater 2.0 — NPUStoreSync: Store sync (Run Once job + state table)
  * Autore: Gianmario Marongiu
  * Global, non client-callable (v2 spec AR1). Chiamato solo da PluginUpdaterAjax e dagli altri moduli NPU*.
  */
@@ -26,12 +26,10 @@ NPUStoreSync.prototype = Object.extendsObject(NPUBase, {
     //       fra creazione del job e sua prima fase: un secondo click in quella
     //       finestra avviava una SECONDA sync concorrente.
     //
-    // La soluzione e' un unico stato serializzato in una property applicativa,
-    // scritto da noi e quindi non ambiguo (v1.7.1: x_npu.sync_runtime_state,
-    // privata — vedi SYNC_STATE_PROP):
+    // La soluzione e' un unico stato scritto da noi e quindi non ambiguo (2.0, S13:
+    // riga 'store_sync' di u_plugin_updater_state; fino alla 1.7.2 una property privata):
     //
-    //   x_npu.sync_runtime_state = {"state":"running|done|error","startedAt":"...",
-    //                       "finishedAt":"...","message":"...","by":"..."}
+    //   { state: running|done|error, startedAt, finishedAt, message, by }
     //
     // state='running' e' il LOCK (S4): vale come tale finche' non scade
     // SYNC_LOCK_TTL_MS, cosi' un job morto senza scrivere l'esito non blocca la
@@ -42,73 +40,91 @@ NPUStoreSync.prototype = Object.extendsObject(NPUBase, {
 
     SYNC_JOB_NAME:     'Plugin Updater - Store Sync (once)',
 
-    // v1.7.1 (F33, decisione D7 — spec §18.7). Fino alla v1.7.0 lo stato stava in
-    // x_npu.sync_state, scritta con gs.setProperty, e il job leggeva il proprio
-    // sys_id da __npu_sync_job_id: entrambe le property finivano nell'update set
-    // corrente dell'admin (misurato su Brazil Patch 2, 2026-11-12), quindi un admin
-    // al lavoro nel proprio update set le avrebbe spedite con le sue modifiche.
-    // Ora lo stato sta in una property NUOVA, scritta e letta con GlideRecord.
-    // v1.7.2 (C1) — ATTENZIONE: e' setWorkflow(false) in _writeSyncState che
-    // evita la cattura nell'update set, NON is_private. Misurato su Brazil Patch 2
-    // (2026-11-12, spec §15.21): con il solo is_private=true insert e update
-    // finivano comunque nell'update set corrente dell'admin. Non togliere
-    // setWorkflow(false). is_private=true resta per il suo significato
-    // documentato (la property non viene importata da un update set).
-    // ignore_cache=true: la scrittura non svuota la cache delle property del
-    // cluster (lo stato si legge sempre con GlideRecord). La vecchia
-    // x_npu.sync_state non viene piu' scritta ne' letta, e __npu_sync_job_id non
-    // serve piu' (F34: l'id del job e' nel suo script).
-    SYNC_STATE_PROP:   'x_npu.sync_runtime_state',
+    // 2.0 (S13, decisione 2026-12-21) — lo stato e il LOCK della sync stanno nella tabella
+    // u_plugin_updater_state (riga u_key = 'store_sync'), non piu' nella property
+    // x_npu.sync_runtime_state. Motivo: updateMultiple su sys_properties non scrive
+    // nulla (misurato 2026-12-21), quindi la property non permetteva una scrittura
+    // condizionata. E' un DATO, non un metadato: i record di una tabella senza
+    // update_synch non finiscono negli update set (la tabella si', come definizione).
+    //
+    // Scrittura condizionata come casRow (_casSyncState): la condizione e' lo stesso
+    // u_cas_token letto (o la sua assenza), il segnale di vittoria e' il token che la
+    // scrittura stessa imposta (39 caratteri, NPUBase._newCasToken). La prima creazione
+    // della riga e' resa atomica da un sys_id FISSO (SYNC_STATE_ID): l'insert del perdente
+    // trova la chiave primaria occupata e restituisce null (misurato 2026-12-21). Il flag
+    // unique di u_key NON basta: misurato, il dizionario lo riporta a 1 ma non crea
+    // l'indice e un secondo insert con la stessa u_key riesce.
+    // La property precedente non viene piu' letta ne' scritta (resta orfana su un'istanza
+    // aggiornata dalla 1.7.2; reset_npu_instance.js la rimuove).
+    SYNC_STATE_TABLE:  'u_plugin_updater_state',
+    SYNC_STATE_KEY:    'store_sync',
+    SYNC_STATE_ID:     '6e70755f73796e635f73746174655f31',   // hex di npu_sync_state_1
 
     SYNC_LOCK_TTL_MS:  1800000,   // 30 min: oltre, un 'running' e' considerato morto
 
+    // Istantanea della riga di stato (null se assente): stessa forma di prima
+    // { state, startedAt, finishedAt, message, by } piu' id e token.
     _readSyncState: function() {
-        var p = new GlideRecord('sys_properties');
-        if (!p.get('name', this.SYNC_STATE_PROP)) { return null; }
-        var raw = '' + (p.getValue('value') || '');
-        if (!raw) { return null; }
-        try { return JSON.parse(raw); } catch (e) { return null; }
+        var g = new GlideRecord(this.SYNC_STATE_TABLE);
+        if (!g.get(this.SYNC_STATE_ID)) { return null; }
+        return {
+            id: '' + g.getUniqueValue(),
+            state: '' + (g.getValue('u_state') || ''),
+            startedAt: '' + (g.getValue('u_started_at') || ''),
+            finishedAt: '' + (g.getValue('u_finished_at') || ''),
+            message: '' + (g.getValue('u_message') || ''),
+            by: '' + (g.getValue('u_by') || ''),
+            token: '' + (g.getValue('u_cas_token') || '')
+        };
     },
 
-    _writeSyncState: function(st) {
+    // Scrittura condizionata dello stato. expect = istantanea letta (con id e token)
+    // oppure null se la riga non esisteva. Restituisce 'won' | 'lost' | 'error':
+    //   won    la riga porta il token appena scritto;
+    //   lost   un'altra scrittura e' arrivata prima (il lock lo ha preso un altro);
+    //   error  la tabella non e' scrivibile o la riga non esiste dopo la scrittura.
+    _casSyncState: function(st, expect) {
+        var tok = this._newCasToken();
         try {
-            var p = new GlideRecord('sys_properties');
-            var exists = p.get('name', this.SYNC_STATE_PROP);
-            if (!exists) {
-                p.initialize();
-                p.setValue('name', this.SYNC_STATE_PROP);
-                p.setValue('type', 'string');
+            var t = new GlideRecord(this.SYNC_STATE_TABLE);
+            if (!t.isValid()) { gs.error('[PluginUpdater] table ' + this.SYNC_STATE_TABLE + ' is missing'); return 'error'; }
+            if (!expect) {
+                var ins = new GlideRecord(this.SYNC_STATE_TABLE);
+                ins.initialize();
+                ins.setNewGuidValue(this.SYNC_STATE_ID);
+                ins.setValue('u_key', this.SYNC_STATE_KEY);
+                this._setSyncFields(ins, st, tok);
+                ins.setWorkflow(false);
+                ins.insert();
+            } else {
+                var g = new GlideRecord(this.SYNC_STATE_TABLE);
+                g.addQuery('sys_id', expect.id);
+                if (expect.token) { g.addQuery('u_cas_token', expect.token); } else { g.addNullQuery('u_cas_token'); }
+                this._setSyncFields(g, st, tok);
+                g.setWorkflow(false);
+                g.updateMultiple();
             }
-            // v1.7.2 (C1) — testo corretto anche sui record esistenti: non e'
-            // is_private a evitare la cattura, e' la scrittura senza workflow.
-            p.setValue('description', 'Now Plugin Updater - Store sync state (runtime data, written without workflow so it is not captured in update sets)');
-            // v1.7.2 — scope esplicito: un insert con GlideRecord prende lo scope
-            // dell'applicazione corrente dell'admin (application picker), non quello
-            // dello script. Osservato su buildagentitalia (Brazil Patch 2, 2026-11-20)
-            // con "Marketing Tender Portal" selezionata. Riportato a Global anche su
-            // un record esistente creato nello scope sbagliato.
-            p.setValue('sys_scope', 'global');
-            p.setValue('sys_package', 'global');
-            p.setValue('is_private', true);
-            p.setValue('ignore_cache', true);
-            p.setValue('value', JSON.stringify(st));
-            // is_private da solo NON basta: misurato su Brazil Patch 2 (2026-11-12),
-            // insert e update della property finiscono comunque nell'update set
-            // corrente dell'admin. Con setWorkflow(false) nessuna delle due scritture
-            // viene catturata (0 sys_update_xml, 0 sys_update_version). I business
-            // rule di sys_properties (flush della cache) non servono: lo stato si
-            // legge sempre con GlideRecord.
-            p.setWorkflow(false);
-            return !!(exists ? p.update() : p.insert());
         } catch (e) {
-            gs.error('[PluginUpdater] impossibile scrivere ' + this.SYNC_STATE_PROP + ': ' + e);
-            return false;
+            gs.error('[PluginUpdater] impossibile scrivere ' + this.SYNC_STATE_TABLE + ': ' + e);
+            return 'error';
         }
+        var after = this._readSyncState();
+        if (!after) { return 'error'; }
+        return after.token === tok ? 'won' : 'lost';
+    },
+
+    _setSyncFields: function(g, st, tok) {
+        g.setValue('u_state', '' + st.state);
+        g.setValue('u_started_at', '' + (st.startedAt || ''));
+        g.setValue('u_finished_at', '' + (st.finishedAt || ''));
+        g.setValue('u_message', ('' + (st.message || '')).substring(0, 1000));
+        g.setValue('u_by', ('' + (st.by || '')).substring(0, 80));
+        g.setValue('u_cas_token', tok);
     },
 
     // Lock attivo? Solo uno stato 'running' NON scaduto conta (S4).
-    _syncLocked: function() {
-        var st = this._readSyncState();
+    _syncLocked: function(st) {
+        st = (st === undefined) ? this._readSyncState() : st;
         if (!st || st.state !== 'running' || !st.startedAt) { return false; }
         var started = new GlideDateTime(st.startedAt).getNumericValue();
         var age = new GlideDateTime().getNumericValue() - started;
@@ -118,6 +134,26 @@ NPUStoreSync.prototype = Object.extendsObject(NPUBase, {
             return false;
         }
         return true;
+    },
+
+    // Esito della sync, scritto dal job one-shot (e dal ramo di errore di start) solo se
+    // la riga e' ancora quella della PROPRIA sync (stesso startedAt): un job scaduto non
+    // sovrascrive la sync successiva. Fino a 3 tentativi se un'altra scrittura arriva
+    // tra la lettura e la scrittura. Non lancia mai. Restituisce true se scritto.
+    finish: function(startedAt, outcome, message) {
+        for (var i = 0; i < 3; i++) {
+            var cur = this._readSyncState();
+            if (!cur || cur.startedAt !== ('' + startedAt)) {
+                gs.warn('[PluginUpdater] sync ' + startedAt + ': state belongs to another sync, not overwritten');
+                return false;
+            }
+            var r = this._casSyncState({ state: outcome, startedAt: '' + startedAt, finishedAt: '' + new GlideDateTime(),
+                                         message: message || '', by: '' + gs.getUserName() }, cur);
+            if (r === 'won') { return true; }
+            if (r === 'error') { return false; }
+        }
+        gs.warn('[PluginUpdater] sync ' + startedAt + ': outcome "' + outcome + '" not written after 3 attempts');
+        return false;
     },
 
     // -----------------------------------------------------------------------
@@ -137,9 +173,10 @@ NPUStoreSync.prototype = Object.extendsObject(NPUBase, {
 
         // S4 — lock esplicito: copre anche la finestra in cui il job e' creato
         // ma apps_sync_progress e' ancora 0.
-        var locked = this._syncLocked();
+        var snap = this._readSyncState();
+        var locked = this._syncLocked(snap);
         if (locked || this._syncRunning()) {
-            var cur = this._readSyncState() || {};
+            var cur = snap || {};
             // v1.7.1 (F13) — sync avviata fuori da questa app (Application Manager):
             // il nostro lock non e' preso, quindi il suo startedAt e' quello di una
             // sync precedente. external:true dice al client di seguire la
@@ -151,17 +188,25 @@ NPUStoreSync.prototype = Object.extendsObject(NPUBase, {
             });
         }
 
-        // Prendo il lock PRIMA di creare il job: se due click arrivano insieme,
-        // il secondo trova state='running'.
+        // Prendo il lock PRIMA di creare il job, con una scrittura condizionata
+        // (S13): se due click arrivano insieme, uno solo rilegge il proprio token.
         // v1.7.2 (S2) — senza lock niente job: fino alla 1.7.1 il job partiva lo
         // stesso, si potevano avviare sync concorrenti e il job non registrava
         // l'esito (il client mostrava "Still running after 5 minutes").
-        var lockOk = this._writeSyncState({
+        var lockRes = this._casSyncState({
             state: 'running', startedAt: '' + startedAt,
             finishedAt: '', message: '', by: gs.getUserName()
-        });
-        if (!lockOk) {
-            return this._err('error', 'Could not record the sync state. Check the permissions on the System Properties table.',
+        }, snap);
+        if (lockRes === 'lost') {
+            var now = this._readSyncState() || {};
+            return this._ok({
+                queued: false, alreadyRunning: true, external: false,
+                startedAt: now.startedAt || ('' + startedAt),
+                lastSync: prevSync
+            });
+        }
+        if (lockRes !== 'won') {
+            return this._err('error', 'Could not record the sync state. Check that the table ' + this.SYNC_STATE_TABLE + ' exists and is writable.',
                              { queued: false, startedAt: '' + startedAt, lastSync: prevSync });
         }
 
@@ -226,11 +271,7 @@ NPUStoreSync.prototype = Object.extendsObject(NPUBase, {
         if (!jobId) {
             gs.error('[PluginUpdater] syncStore: impossibile creare il job one-shot di sync');
             // Rilascio il lock: nessuna sync e' partita.
-            this._writeSyncState({
-                state: 'error', startedAt: '' + startedAt,
-                finishedAt: '' + new GlideDateTime(),
-                message: scopeError || 'Could not create the sync job', by: gs.getUserName()
-            });
+            this.finish('' + startedAt, 'error', scopeError || 'Could not create the sync job');
             return this._err('error', scopeError || 'Could not start the sync job. Check the "Scheduled Script Execution" table permissions.',
                              { queued: false, startedAt: '' + startedAt, lastSync: prevSync });
         }
@@ -244,32 +285,17 @@ NPUStoreSync.prototype = Object.extendsObject(NPUBase, {
         });
     },
 
-    // Script del job one-shot (v1.7.1). Scrive l'esito nella property privata con
-    // GlideRecord (D7) solo se lo stato e' ancora quello della propria sync, e si
-    // autocancella con il proprio sys_id incorporato (F34).
+    // Script del job one-shot (v1.7.1). Scrive l'esito nella tabella di stato (2.0, S13:
+    // NPUStoreSync.finish, scrittura condizionata, solo se lo stato e' ancora quello
+    // della propria sync) e si autocancella con il proprio sys_id incorporato (F34).
     _syncJobScript: function(startedAt, jobId) {
-        var prop = this.SYNC_STATE_PROP;
         return ''
-            + "// Now Plugin Updater - one-shot Store sync (creato da syncStore, v1.7.1)\n"
+            + "// Now Plugin Updater - one-shot Store sync (creato da syncStore, v2.0)\n"
             + "(function () {\n"
             + "    var started = '" + startedAt + "', jobId = '" + jobId + "';\n"
             + "    function state(st, msg) {\n"
-            + "        try {\n"
-            + "            var p = new GlideRecord('sys_properties');\n"
-            + "            if (!p.get('name', '" + prop + "')) { gs.warn('[PluginUpdater] sync state property missing'); return; }\n"
-            + "            var cur = {};\n"
-            + "            try { cur = JSON.parse('' + (p.getValue('value') || '{}')) || {}; } catch (eP) { cur = {}; }\n"
-            + "            if (cur.startedAt !== started) { gs.warn('[PluginUpdater] sync job ' + jobId + ': state belongs to another sync, not overwritten'); return; }\n"
-            + "            p.setValue('is_private', true);\n"
-            + "            p.setValue('ignore_cache', true);\n"
-            + "            p.setValue('value', JSON.stringify({\n"
-            + "                state: st, startedAt: started,\n"
-            + "                finishedAt: '' + new GlideDateTime(),\n"
-            + "                message: msg || '', by: '' + gs.getUserName()\n"
-            + "            }));\n"
-            + "            p.setWorkflow(false);   // D7: non catturata nell'update set\n"
-            + "            p.update();\n"
-            + "        } catch (e) { gs.error('[PluginUpdater] sync state write failed: ' + e); }\n"
+            + "        try { new global.NPUBase()._storeSync().finish(started, st, msg); }\n"
+            + "        catch (e) { gs.error('[PluginUpdater] sync state write failed: ' + e); }\n"
             + "    }\n"
             + "    try {\n"
             + "        gs.info('[PluginUpdater] Store sync starting');\n"

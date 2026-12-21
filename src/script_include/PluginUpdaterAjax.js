@@ -43,17 +43,6 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
     // ---- guard ----
     _guard: function() { return gs.hasRole('admin'); },
 
-    // Guard per i metodi eseguiti dallo Scheduled Job (contesto server, non client).
-    // A differenza di _guard() logga a gs.error(): se il job venisse riconfigurato con
-    // un "Run as" senza privilegi il monitoraggio si fermerebbe altrimenti in silenzio,
-    // lasciando i batch appesi per sempre.
-    _guardServer: function(who) {
-        if (gs.hasRole('admin')) { return true; }
-        gs.error('[PluginUpdater] ' + who + ' aborted: caller "' + gs.getUserName() +
-                 '" lacks the admin role. Check the "Run as" user on the monitor Scheduled Job.');
-        return false;
-    },
-
     // ---- parametri ----
     _p: function(name) {
         var v = this.getParameter('sysparm_' + name);
@@ -91,12 +80,8 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
     // Catalogo
     // =======================================================================
 
-    // getInstanceInfo — { versionLabel, rawBuild, installsRunning, instanceName,
-    // dataCenter, dbType, lastUpgraded, lastStoreSync }. Non usato dalla UI 1.7+
-    // (che usa getHomeData); resta per compatibilita' (spec v2 SEC2).
-    getInstanceInfo: function() {
-        return this._run('getInstanceInfo', function() { return this._okRes(this._catalog().instanceInfo()); });
-    },
+    // 2.0 (SEC2) — getInstanceInfo rimosso dal façade: la UI 1.7+ usa getHomeData e nessuno
+    // lo chiamava. NPUCatalog.instanceInfo() resta, lo usa getHomeData.
 
     // getUpdatableApps — { apps:[...], appsUpToDate, inFlight:[...], impact, impactError? }
     getUpdatableApps: function() {
@@ -212,29 +197,19 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
         });
     },
 
-    // failRow — params: log_sys_id, message.
+    // failRow — params: log_sys_id, reason (codice), http_status (opzionale).
+    // 2.0 (SEC3) — il client non invia piu' testo: il server compone il messaggio dal codice.
     failRow: function() {
-        return this._run('failRow', function() { return this._log().failRow(this._p('log_sys_id'), this._p('message')); });
+        return this._run('failRow', function() { return this._log().failRow(this._p('log_sys_id'), this._p('reason'), this._p('http_status')); });
     },
 
-    // failRows — params: log_sys_ids (CSV), message.
+    // failRows — params: log_sys_ids (CSV), reason (codice).
     failRows: function() {
-        return this._run('failRows', function() { return this._log().failRows(this._p('log_sys_ids'), this._p('message')); });
+        return this._run('failRows', function() { return this._log().failRows(this._p('log_sys_ids'), this._p('reason'), ''); });
     },
 
-    // monitorBatches — Scheduled Job "Plugin Updater - Monitor Batches" (ogni minuto,
-    // server-side, nessun parametro): new global.PluginUpdaterAjax().monitorBatches().
-    // La versione installata e' l'arbitro unico dell'esito (v1.4.0, spec v1 §10).
-    // Il job ignora il valore restituito; la forma e' comunque quella AR5.
-    monitorBatches: function() {
-        if (!this._guardServer('monitorBatches')) { return this._send(this._errRes('forbidden', 'forbidden: admin role required')); }
-        try {
-            return this._send(this._okRes(this._reconciler().run('')));
-        } catch (e) {
-            gs.error('[PluginUpdater] monitorBatches failed: ' + e);
-            return this._send(this._errRes('error', 'monitorBatches failed: ' + e));
-        }
-    },
+    // 2.0 (SEC2) — monitorBatches non e' piu' qui: il Scheduled Job "Plugin Updater - Monitor
+    // Batches" chiama new global.NPUBase()._reconciler().runJob() (modulo non client-callable).
 
     // =======================================================================
     // Coda di installazione della piattaforma

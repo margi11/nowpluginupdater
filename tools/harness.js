@@ -45,6 +45,7 @@ GlideDateTime.prototype.toString = function() { return fromMs(this.ms); };
 GlideDateTime.prototype.addSeconds = function(s) { this.ms += s * 1000; };
 
 var logLines = [];
+var HAS_ROLE = ['admin'];
 var gs = {
     hoursAgo: function(h) { return fromMs(toMs(NOW) - h * 3600000); },
     daysAgoStart: function(d) { return fromMs(toMs(NOW) - d * 86400000).substring(0, 10) + ' 00:00:00'; },
@@ -52,7 +53,8 @@ var gs = {
     error: function(m) { logLines.push('E ' + m); }, print: function(m) { logLines.push('P ' + m); },
     getUserID: function() { return '6816f79cc0a8016401c5a33be04be441'; },
     getUserName: function() { return 'admin'; },
-    getProperty: function(n, d) { return d; },
+    hasRole: function(r) { return HAS_ROLE.indexOf(r) >= 0; },
+    getProperty: function(n, d) { return n === 'instance_name' ? 'demoinstance01' : d; },
     nil: function(v) { return v === null || v === undefined || v === ''; },
     generateGUID: function() { return require('crypto').randomBytes(16).toString('hex'); },
     getCurrentApplicationId: function() { return 'global'; }
@@ -94,7 +96,9 @@ GlideRecord.prototype.addNotNullQuery = function(f) { this.conds.push({ any: [{ 
 GlideRecord.prototype.orderBy = function(f) { this.ord.push({ f: f, d: 1 }); };
 GlideRecord.prototype.orderByDesc = function(f) { this.ord.push({ f: f, d: -1 }); };
 GlideRecord.prototype.setLimit = function(n) { this.lim = n; };
-GlideRecord.prototype.isValid = function() { return true; };
+// 2.0 (step 0.7) — tabelle "non esistenti" (INVALID_TABLES) per provare l'errore di scrittura dello stato.
+var INVALID_TABLES = {};
+GlideRecord.prototype.isValid = function() { return !INVALID_TABLES[this.t]; };
 GlideRecord.prototype.isValidField = function() { return true; };
 GlideRecord.prototype.chooseWindow = function(a, b) { this.win = [a, b]; };
 // 2.0 (step 0.6) — contatore delle letture e scritture al DB per tabella (P1-P8):
@@ -131,7 +135,13 @@ GlideRecord.prototype.getDisplayValue = function(f) { return this.cur ? val(this
 GlideRecord.prototype.getUniqueValue = function() { return this.cur ? this.cur.sys_id : ''; };
 GlideRecord.prototype.setValue = function(f, v) { if (this.cur && !this.conds.length) { this.cur[f] = val(v); } this.vals[f] = val(v); };
 GlideRecord.prototype.initialize = function() { this.cur = {}; this.vals = {}; };
-GlideRecord.prototype.insert = function() { var r = put(this.t, this.vals); return r.sys_id; };
+// 2.0 (step 0.7) — un insert con un sys_id gia' presente fallisce e restituisce null (chiave primaria,
+// misurato 2026-12-21). Il flag unique di un campo NON e' emulato: sulla piattaforma non crea l'indice.
+GlideRecord.prototype.insert = function() {
+    var id = this.vals.sys_id;
+    if (id && table(this.t).some(function(r) { return r.sys_id === id; })) { return null; }
+    var r = put(this.t, this.vals); return r.sys_id;
+};
 GlideRecord.prototype.update = function() { if (this.cur) { for (var k in this.vals) { this.cur[k] = this.vals[k]; } bump(this.cur); } return this.cur ? this.cur.sys_id : null; };
 GlideRecord.prototype.updateMultiple = function() {
     var rs = this._select(), vals = this.vals;
@@ -160,7 +170,7 @@ GlideRecord.prototype.getElements = function() {
 };
 // IGNORE_NEW_GUID: simula la piattaforma che ignora setNewGuidValue (S11).
 var IGNORE_NEW_GUID = false;
-GlideRecord.prototype.setNewGuidValue = function(id) { if (!IGNORE_NEW_GUID) { this.vals.sys_id = id; } };
+GlideRecord.prototype.setNewGuidValue = function(id) { if (!(IGNORE_NEW_GUID && this.t === 'sysauto_script')) { this.vals.sys_id = id; } };
 // Query codificata minima: gruppi ^NQ, condizioni ^ con =, IN, ISEMPTY, ISNOTEMPTY.
 GlideRecord.prototype.addEncodedQuery = function(q) {
     var groups = ('' + q).split('^NQ').map(function(g) {
@@ -211,6 +221,10 @@ Object.extendsObject = function(base, ext) { var o = Object.create(base.prototyp
 // ---- caricamento dei moduli --------------------------------------------------
 var ctx = vm.createContext({ GlideRecord: GlideRecord, GlideAggregate: GlideAggregate, GlideDateTime: GlideDateTime,
     gs: gs, Class: Class, Object: Object, JSON: JSON, Math: Math, parseInt: parseInt, isNaN: isNaN, Error: Error, String: String, Number: Number, Array: Array });
+// Allegati: il backup della release (NPUQueueHealth) li scrive con GlideSysAttachment.write.
+ctx.GlideSysAttachment = function() {
+    this.write = function(gr, name, type, content) { return put('sys_attachment', { file_name: name, table_sys_id: gr.getUniqueValue(), content: content }).sys_id; };
+};
 ['NPUBase', 'NPUCatalog', 'NPUStoreSync', 'NPUInstallLog', 'NPUReconciler', 'NPUQueueHealth'].forEach(function(n) {
     vm.runInContext(fs.readFileSync(path.join(SI, n + '.js'), 'utf8') + '\nthis.' + n + ' = ' + n + ';', ctx, { filename: n + '.js' });
 });
@@ -228,6 +242,7 @@ function eq(a, b, what) { if (a !== b) { throw new Error((what || 'value') + ': 
 function ok(c, what) { if (!c) { throw new Error(what || 'assertion failed'); } }
 
 var LOG = 'u_plugin_updater_install_log';
+var SYNC_ID = '6e70755f73796e635f73746174655f31';   // sys_id fisso della riga di stato della sync (S13)
 var APP = 'aaaa0000000000000000000000000001';
 function app(version) { put('sys_store_app', { sys_id: APP, version: version, latest_version: version, active: 'true' }); }
 function row(o) {
@@ -826,14 +841,16 @@ console.log('\nP3 — Store sync progress');
 function syncProps(pct, upd) {
     put('sys_properties', { name: 'sn_appclient.apps_sync_progress', value: pct, sys_updated_on: upd || NOW });
     put('sys_properties', { name: 'sn_appclient.apps_last_sync_time', value: '2026-12-21 09:00:00' });
+    // 0.5 (moduli vecchi): property; 0.7 (src/): riga di u_plugin_updater_state (S13).
     put('sys_properties', { name: 'x_npu.sync_runtime_state', value: J({ state: 'done', startedAt: '2026-12-21 08:58:00', finishedAt: '2026-12-21 09:00:00', message: '', by: 'admin' }) });
+    put('u_plugin_updater_state', { sys_id: SYNC_ID, u_key: 'store_sync', u_state: 'done', u_started_at: '2026-12-21 08:58:00', u_finished_at: '2026-12-21 09:00:00', u_message: '', u_by: 'admin', u_cas_token: '1766307480000' + 'a'.repeat(26) });
 }
-test('idle: same answer as 0.5, sys_properties reads 4 -> 2', function() {
+test('idle: same answer as 0.5, sys_properties reads 4 -> 1 (the state moved to its table)', function() {
     syncProps('0');
     var o = measure(function() { return new (oldMod('NPUStoreSync'))().progress(); });
     var n = measure(function() { return new NPUStoreSync().progress(); });
     eq(J(n.out), J(o.out), 'result');
-    eq(o.q.by.sys_properties, 4, 'old'); eq(n.q.by.sys_properties, 2, 'new');
+    eq(o.q.by.sys_properties, 4, 'old'); eq(n.q.by.sys_properties, 1, 'new'); eq(n.q.by.u_plugin_updater_state, 1, 'state table reads');
 });
 test('external platform sync at 40%: same answer as 0.5 (running, external)', function() {
     syncProps('40');
@@ -1017,10 +1034,10 @@ function failFixture() {
 }
 test('104 rows: same outcome as 0.5; DB calls on the log 200+ -> under 10', function() {
     var ids = failFixture();
-    var o = measure(function() { return new (oldMod('NPUInstallLog'))().failRows(ids.join(','), 'Session expired'); });
+    var o = measure(function() { return new (oldMod('NPUInstallLog'))().failRows(ids.join(','), 'Not launched: the session expired during the launch.'); });
     var oldSt = J(table(LOG).map(function(r) { return r.u_status + '|' + r.u_error_message; }));
     reset(); ids = failFixture();
-    var n = measure(function() { return new NPUInstallLog().failRows(ids.join(','), 'Session expired'); });
+    var n = measure(function() { return new NPUInstallLog().failRows(ids.join(','), 'session_expired', ''); });
     eq(J(n.out), J(o.out), 'result'); eq(n.out.data.failed, 102); eq(n.out.data.skipped, 2);
     eq(J(table(LOG).map(function(r) { return r.u_status + '|' + r.u_error_message; })), oldSt, 'rows');
     ok(o.q.by[LOG] > 200 && n.q.by[LOG] < 10, 'log calls ' + o.q.by[LOG] + ' -> ' + n.q.by[LOG]);
@@ -1029,7 +1046,7 @@ test('104 rows: same outcome as 0.5; DB calls on the log 200+ -> under 10', func
 test('without u_cas_token: per-row path, same outcome', function() {
     var ids = failFixture();
     var log = new NPUInstallLog(); log._casTokenOk = function() { return false; };
-    var r = log.failRows(ids.join(','), 'Session expired');
+    var r = log.failRows(ids.join(','), 'session_expired', '');
     eq(r.data.failed, 102); eq(r.data.skipped, 2);
 });
 test('a row claimed after the read is not overwritten (bulk condition: empty message)', function() {
@@ -1037,7 +1054,7 @@ test('a row claimed after the read is not overwritten (bulk condition: empty mes
     var log = new NPUInstallLog(), snapFn = log.snap;
     // la riga viene "claimata" da un altro browser subito dopo la lettura di failRows
     log.snap = function(gr) { var s0 = snapFn.call(this, gr); get(a).u_error_message = 'Launching (claim) 2026-12-21 09:59:30 UTC'; return s0; };
-    var r = log.failRows(a.sys_id, 'Session expired');
+    var r = log.failRows(a.sys_id, 'session_expired', '');
     eq(r.data.failed, 0); eq(r.data.skipped, 1); eq(get(a).u_status, 'queued');
 });
 
@@ -1217,7 +1234,7 @@ test('every write gets a larger token than the previous one (clock moving forwar
 test('failRows bulk write moves the token', function() { withClock(function() {
     pollBatch(); var t0 = logTok(); tick(3);
     var ids = table(LOG).filter(function(x) { return x.u_status === 'queued'; }).map(function(x) { return x.sys_id; });
-    var res = casLog().failRows(ids.join(','), 'Session expired');
+    var res = casLog().failRows(ids.join(','), 'session_expired', '');
     ok(res.data.failed >= 1, 'rows failed');
     var r2 = casLog().batchStatus('b_w', false, true, { since: t0 });
     ok(r2.data.unchanged !== true, 'full answer'); ok(r2.data.token !== t0, 'token moved'); eq(r2.data.counts.queued, 0);
@@ -1257,6 +1274,219 @@ test('UI: step 1 and step 2 render the banner; poll sends since only on a timer 
     eq((uiSrc.match(/impactBanner\(\)/g) || []).length >= 3, true, 'banner used in both steps');
     ok(/if\(!full && S\.monTok && S\.monTok\.key===tkKey\)\{ params\.since=S\.monTok\.token; \}/.test(uiSrc), 'since condition');
     ok(/function startMonitorPolling\(\)\{[^\n]*S\.monTok=null; pollMonitor\(\)/.test(uiSrc), 'explicit start clears the token');
+});
+
+
+// ============================================================================
+// Step 0.7 — S13 (state table), SEC1 (audit), SEC2 (job-only), SEC3 (reason codes)
+// ============================================================================
+var STATE = 'u_plugin_updater_state', AUDIT = 'u_plugin_updater_audit';
+function stateRows() { return table(STATE); }
+function sqProps() { put('sys_properties', { name: 'sn_appclient.apps_sync_progress', value: '0' }); put('sys_properties', { name: 'sn_appclient.apps_last_sync_time', value: '2026-12-21 09:00:00' }); }
+function runningRow(startedAt, token) {
+    return put(STATE, { sys_id: SYNC_ID, u_key: 'store_sync', u_state: 'running', u_started_at: startedAt, u_finished_at: '', u_message: '', u_by: 'other', u_cas_token: token || ('1766307000000' + 'b'.repeat(26)) });
+}
+
+console.log('\nS13 — Store sync lock in the state table');
+test('start: lock row written with a 39-character token, no property touched, job queued', function() {
+    sqProps();
+    var r = new NPUStoreSync().start();
+    eq(r.ok, true); eq(r.data.queued, true);
+    eq(stateRows().length, 1); var st = stateRows()[0];
+    eq(st.u_key, 'store_sync'); eq(st.u_state, 'running'); eq(st.u_started_at, NOW);
+    eq(st.u_cas_token.length, 39, 'token length'); ok(/^\d{13}[0-9a-f]{26}$/.test(st.u_cas_token), 'token shape');
+    eq(table('sys_properties').filter(function(p) { return p.name.indexOf('x_npu') === 0; }).length, 0, 'x_npu property written');
+    ok(table('sysauto_script')[0].script.indexOf("new global.NPUBase()._storeSync().finish(") > 0, 'job calls finish');
+    ok(table('sysauto_script')[0].script.indexOf('sys_properties') < 0, 'job no longer writes the property');
+});
+test('second start while running: alreadyRunning, not external, one job only', function() {
+    sqProps();
+    var s = new NPUStoreSync();
+    s.start();
+    var r = s.start();
+    eq(r.data.alreadyRunning, true); eq(r.data.external, false); eq(table('sysauto_script').length, 1, 'jobs');
+});
+test('two starts that read the same snapshot: only one wins the CAS', function() {
+    var s = new NPUStoreSync();
+    eq(s._casSyncState({ state: 'running', startedAt: NOW, by: 'a' }, null), 'won', 'first creation');
+    var snap = s._readSyncState();
+    eq(s._casSyncState({ state: 'running', startedAt: NOW, by: 'b' }, snap), 'won', 'first writer');
+    var winner = s._readSyncState().token;
+    eq(s._casSyncState({ state: 'running', startedAt: NOW, by: 'c' }, snap), 'lost', 'second writer, same snapshot');
+    eq(s._readSyncState().token, winner, 'the winner row is untouched'); eq(s._readSyncState().by, 'b');
+});
+test('concurrent first creation: the fixed sys_id makes the loser insert fail -> lost', function() {
+    var s = new NPUStoreSync();
+    eq(s._casSyncState({ state: 'running', startedAt: NOW, by: 'a' }, null), 'won');
+    eq(s._casSyncState({ state: 'running', startedAt: NOW, by: 'b' }, null), 'lost');
+    eq(stateRows().length, 1, 'one row'); eq(stateRows()[0].u_by, 'a');
+});
+test('the CAS sees its own write although updateMultiple leaves sys_mod_count alone', function() {
+    var s = new NPUStoreSync();
+    s._casSyncState({ state: 'running', startedAt: NOW, by: 'a' }, null);
+    var before = stateRows()[0].u_cas_token, mod = stateRows()[0].sys_mod_count;
+    eq(s._casSyncState({ state: 'done', startedAt: NOW, by: 'a' }, s._readSyncState()), 'won');
+    ok(stateRows()[0].u_cas_token !== before, 'token moved'); eq(stateRows()[0].sys_mod_count, mod, 'sys_mod_count unchanged (platform behaviour)');
+    eq(stateRows()[0].u_state, 'done');
+});
+test('lock older than the TTL (40 min) does not block: a new sync starts and replaces it', function() {
+    sqProps(); runningRow('2026-12-21 09:20:00');
+    var r = new NPUStoreSync().start();
+    eq(r.data.queued, true); eq(stateRows().length, 1); eq(stateRows()[0].u_started_at, NOW); eq(stateRows()[0].u_by, 'admin');
+});
+test('fresh lock of someone else (5 min): alreadyRunning', function() {
+    sqProps(); runningRow('2026-12-21 09:55:00');
+    var r = new NPUStoreSync().start();
+    eq(r.data.alreadyRunning, true); eq(r.data.external, false); eq(r.data.startedAt, '2026-12-21 09:55:00'); eq(table('sysauto_script').length, 0);
+});
+test('finish: own sync -> outcome written; another sync -> not overwritten', function() {
+    var s = new NPUStoreSync();
+    s._casSyncState({ state: 'running', startedAt: '2026-12-21 09:00:00', by: 'a' }, null);
+    eq(s.finish('2026-12-21 08:00:00', 'done', ''), false, 'foreign startedAt');
+    eq(stateRows()[0].u_state, 'running');
+    eq(s.finish('2026-12-21 09:00:00', 'error', 'boom'), true);
+    eq(stateRows()[0].u_state, 'error'); eq(stateRows()[0].u_message, 'boom'); eq(stateRows()[0].u_finished_at, NOW);
+});
+test('finish retries after a lost CAS and stops at 3 attempts', function() {
+    var s = new NPUStoreSync(), calls = 0, real = s._casSyncState;
+    s._casSyncState({ state: 'running', startedAt: '2026-12-21 09:00:00', by: 'a' }, null);
+    s._casSyncState = function(st, exp) { calls++; return calls === 1 ? 'lost' : real.call(s, st, exp); };
+    eq(s.finish('2026-12-21 09:00:00', 'done', ''), true); eq(calls, 2);
+    s._casSyncState = function() { calls++; return 'lost'; }; calls = 0;
+    eq(s.finish('2026-12-21 09:00:00', 'done', ''), false); eq(calls, 3);
+});
+test('state table missing or not writable: start refuses, no job, no lock', function() {
+    sqProps(); INVALID_TABLES[STATE] = true;
+    try { var r = new NPUStoreSync().start(); } finally { INVALID_TABLES = {}; }
+    eq(r.ok, false); ok(r.error.indexOf('Could not record the sync state') === 0, r.error); eq(table('sysauto_script').length, 0);
+});
+test('job creation failure releases the lock with the error outcome', function() {
+    sqProps(); IGNORE_NEW_GUID = true;
+    try { var r = new NPUStoreSync().start(); } finally { IGNORE_NEW_GUID = false; }
+    eq(r.ok, false); eq(stateRows()[0].u_state, 'error'); ok(stateRows()[0].u_message.length > 0, 'message');
+});
+test('progress reads the state from the table (running lock, then dead after the TTL)', function() {
+    sqProps(); runningRow('2026-12-21 09:55:00');
+    var a = new NPUStoreSync().progress().data; eq(a.outcome, 'running'); eq(a.running, true); eq(a.external, false);
+    reset(); sqProps(); runningRow('2026-12-21 09:00:00');
+    var b = new NPUStoreSync().progress().data; eq(b.outcome, 'error'); ok(b.message.indexOf('timed out') > 0, b.message);
+});
+
+console.log('\nSEC1 — release leaves a persistent audit record');
+function auditRows() { return table(AUDIT); }
+function releaseFixture() {
+    lockOwner(3);
+    put('sys_store_app', { sys_id: APP, name: 'App One', scope: 'x_one', version: '1.0.0', latest_version: '2.0.0', active: 'true' });
+    table('sys_execution_tracker')[0].sys_updated_on = OLD;
+}
+test('successful release: one audit row with who, instance, tracker, app, locks, backup and result', function() {
+    releaseFixture();
+    var r = new NPUQueueHealth().release(TRK);
+    ok(r.released === true, 'released: ' + JSON.stringify(r));
+    eq(auditRows().length, 1); var a = auditRows()[0];
+    eq(a.u_action, 'release_operation'); eq(a.u_user, gs.getUserID()); eq(a.u_instance, 'demoinstance01'); eq(a.u_tracker, TRK);
+    eq(a.u_app, 'App One (x_one)'); eq(a.u_app_version, '2.0.0'); eq(parseInt(a.u_locks, 10), 3); eq(parseInt(a.u_locks_released, 10), 3);
+    eq(a.u_backup_id, r.backupId); ok(a.u_backup_id.length === 32, 'backup id is the attachment sys_id');
+    eq(a.u_result, r.ok ? 'released' : 'partial');
+});
+test('the attempt row exists before the first change (written first)', function() {
+    releaseFixture();
+    var q = new NPUQueueHealth(), seen = null, real = q._planChanged, calls = 0;
+    q._planChanged = function(p) { calls++; if (calls === 2) { seen = auditRows().length && auditRows()[0].u_result; } return real.call(q, p); };
+    q.release(TRK);
+    eq(seen, 'attempt', 'at the second plan check (after the backup) the row is already there');
+});
+test('audit row cannot be saved: nothing is changed, release refused', function() {
+    releaseFixture();
+    var q = new NPUQueueHealth(); q._auditWrite = function() { return false; };
+    var r = q.release(TRK);
+    eq(r.ok, false); eq(r.released, false); ok(r.error.indexOf('audit record could not be saved') >= 0, r.error);
+    eq(table('sys_padlock').length, 3, 'locks untouched'); eq(table('sys_attachment').length, 0, 'no backup'); eq(table('sys_execution_tracker')[0].state, '1', 'tracker untouched');
+});
+test('plan refused (non-root): a refused audit row, nothing changed', function() {
+    releaseFixture(); table('sys_execution_tracker')[0].parent = 'ffff0000000000000000000000000006';
+    var r = new NPUQueueHealth().release(TRK);
+    eq(r.ok, false); eq(auditRows().length, 1); eq(auditRows()[0].u_result, 'refused'); eq(auditRows()[0].u_tracker, TRK);
+    ok(auditRows()[0].u_detail.indexOf('not the root') > 0, auditRows()[0].u_detail); eq(table('sys_padlock').length, 3);
+});
+test('nothing to release: ok and no audit row', function() {
+    put('sys_execution_tracker', { sys_id: TRK, state: '2', type: 'sys.applifecycle.operation', parent: '', sys_updated_on: OLD, detail_message: 'operation=app_install, app=' + APP + ', version=2.0.0' });
+    var r = new NPUQueueHealth().release(TRK);
+    eq(r.ok, true); eq(r.released, false); eq(auditRows().length, 0);
+});
+test('an exception in the body ends the audit row as error and is rethrown', function() {
+    releaseFixture();
+    var q = new NPUQueueHealth(); q._planChanged = (function(real) { var n = 0; return function(p) { n++; if (n === 2) { throw new Error('boom'); } return real.call(q, p); }; })(q._planChanged);
+    var thrown = '';
+    try { q.release(TRK); } catch (e) { thrown = '' + e.message; }
+    eq(thrown, 'boom'); eq(auditRows().length, 1); eq(auditRows()[0].u_result, 'error'); ok(auditRows()[0].u_detail.indexOf('boom') >= 0);
+});
+test('security_admin is not required: an admin without it can release', function() {
+    releaseFixture(); HAS_ROLE = ['admin'];
+    var r = new NPUQueueHealth().release(TRK); eq(r.released, true);
+});
+
+console.log('\nSEC2 — the monitor job is not client-callable');
+var Facade = (function() {
+    var c2 = vm.createContext({ GlideRecord: GlideRecord, GlideAggregate: GlideAggregate, GlideDateTime: GlideDateTime, gs: gs, Class: Class, Object: Object, JSON: JSON,
+        Math: Math, parseInt: parseInt, isNaN: isNaN, Error: Error, String: String, Number: Number, Array: Array, AbstractAjaxProcessor: function() {} });
+    vm.runInContext(fs.readFileSync(path.join(SI, 'PluginUpdaterAjax.js'), 'utf8') + '\nthis.F = PluginUpdaterAjax;', c2);
+    return c2.F;
+})();
+test('façade has no getInstanceInfo / monitorBatches / _guardServer; the other 18 endpoints remain', function() {
+    var proto = Facade.prototype;
+    ['getInstanceInfo', 'monitorBatches', '_guardServer'].forEach(function(m) { eq(typeof proto[m], 'undefined', m); });
+    ['getUpdatableApps', 'getUpdateImpact', 'getHomeData', 'syncStore', 'getSyncProgress', 'createBatch', 'getMyLatestBatch', 'getActiveBatch', 'listBatches',
+     'getBatchStatus', 'cancelRemaining', 'claimRow', 'findLaunch', 'attachWorker', 'failRow', 'failRows', 'getQueueHealth', 'releaseStuckOperation'].forEach(function(m) { eq(typeof proto[m], 'function', m); });
+});
+test('runJob: admin runs the reconciler; a caller without admin is refused with gs.error', function() {
+    var r = new NPUReconciler().runJob(); eq(r.ok, true); ok(r.data.hasOwnProperty('checked'), 'checked');
+    HAS_ROLE = [];
+    try { var f = new NPUReconciler().runJob(); } finally { HAS_ROLE = ['admin']; }
+    eq(f.ok, false); eq(f.code, 'forbidden'); ok(logLines.some(function(l) { return l.indexOf('E [PluginUpdater] monitorBatches aborted') === 0; }), 'logged as error');
+});
+test('the job script entry point is a module call: NPUBase()._reconciler().runJob()', function() {
+    eq(typeof new ctx.NPUBase()._reconciler().runJob, 'function');
+});
+
+console.log('\nSEC3 — the client sends reason codes, the server composes the log text');
+function queuedRow() { return row({ batch: 'b_s3', status: 'queued', started: '2026-12-21 09:00:00' }); }
+test('http_rejected + 400: text composed by the server with the status', function() {
+    var r = queuedRow(); var res = new NPUInstallLog().failRow(r.sys_id, 'http_rejected', '400');
+    eq(res.ok, true); eq(get(r).u_status, 'failed'); eq(get(r).u_error_message, 'The platform rejected the install request (HTTP 400).');
+});
+test('status outside 100-599 or not an integer is dropped, never copied', function() {
+    var m = new NPUInstallLog();
+    eq(m.failMessage('http_rejected', '999'), 'The platform rejected the install request.');
+    eq(m.failMessage('http_rejected', '<script>'), 'The platform rejected the install request.');
+    eq(m.failMessage('retries_exhausted', 503), 'The platform kept rejecting the install request after 8 retries (HTTP 503).');
+    eq(m.failMessage('http_rejected', ''), 'The platform rejected the install request.');
+});
+test('unknown or malformed reason code: bad_request, row untouched', function() {
+    var r = queuedRow(), m = new NPUInstallLog();
+    ['nope', '', 'http_rejected; DROP', 'constructor', '__proto__', 'HTTP_REJECTED'].forEach(function(c) {
+        var res = m.failRow(r.sys_id, c, ''); eq(res.code, 'bad_request', c);
+    });
+    eq(get(r).u_status, 'queued'); eq(get(r).u_error_message, '');
+    eq(m.failRows(r.sys_id, 'free text from the browser', '').code, 'bad_request');
+});
+test('failRows: session_expired and batch_timeout compose the text, no client text accepted', function() {
+    var a = queuedRow(), b = queuedRow(), m = new NPUInstallLog();
+    var res = m.failRows(a.sys_id + ',' + b.sys_id, 'session_expired', '');
+    eq(res.ok, true); eq(res.data.failed, 2); eq(get(a).u_error_message, 'Not launched: the session expired during the launch.');
+    var c = queuedRow(); m.failRows(c.sys_id, 'batch_timeout', '');
+    eq(get(c).u_error_message, 'Not launched: the server took too long to create the batch. Launch the application again.');
+});
+test('every reason the UI can send is known to the server', function() {
+    var codes = {}; (uiSrc.match(/'(launch_timeout|reserve_failed|no_progress_id|http_rejected|unverified_after_error|retries_exhausted|session_expired|batch_timeout|launch_failed)'/g) || []).forEach(function(c) { codes[c.replace(/'/g, '')] = true; });
+    ok(Object.keys(codes).length >= 8, 'codes in the UI: ' + Object.keys(codes).join(','));
+    Object.keys(codes).forEach(function(c) { ok(new NPUInstallLog().failMessage(c, '') !== '', 'server knows ' + c); });
+});
+test('UI: no free text goes to failRow/failRows; the codes reach the right call sites', function() {
+    ok(!/ajax\('failRows?',\{[^}]*message:/.test(uiSrc), 'no message: parameter on failRow(s)');
+    ok(/ajax\('failRow',\{ log_sys_id:item\.logSysId, reason:reason\|\|'launch_failed', http_status:\(status\|\|''\) \}/.test(uiSrc), 'failRow params');
+    ok(/failTrigger\(L, item, 'HTTP ' \+ r\.status \+ ' — ' \+ msg, done, 'http_rejected', r\.status\)/.test(uiSrc), 'http_rejected carries the status');
+    ok(/Still rejected after '\+MAX\+' retries — ' \+ msg, done, 'retries_exhausted', status\)/.test(uiSrc), 'retries_exhausted carries the status');
 });
 
 console.log('\n' + (count - failures) + '/' + count + ' passed');

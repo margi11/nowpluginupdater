@@ -641,17 +641,10 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         return this._casTok;
     },
 
-    // 2.0 (PN1) — token di scrittura: 13 cifre di millisecondi dall'epoca (larghezza
-    // fissa, quindi l'ordine alfabetico e' quello temporale) + 26 caratteri del GUID
-    // = 39 (il campo e' string 40). updateMultiple NON aggiorna sys_mod_count ne'
-    // sys_updated_on (misurato 2026-12-21): MAX(u_cas_token) e' l'unico aggregato
-    // che vede le scritture di casRow e failRows; _pollState lo usa.
-    _newCasToken: function() {
-        var ms = '' + new GlideDateTime().getNumericValue();
-        while (ms.length < 13) { ms = '0' + ms; }
-        return ms + ('' + gs.generateGUID()).substring(0, 26);
-    },
-
+    // 2.0 (PN1) — _newCasToken e' in NPUBase (condiviso con lo stato della sync, S13).
+    // updateMultiple NON aggiorna sys_mod_count ne' sys_updated_on (misurato 2026-12-21):
+    // MAX(u_cas_token) e' l'unico aggregato che vede le scritture di casRow e failRows;
+    // _pollState lo usa.
     casRow: function(r, set) {
         var tok = this._casTokenOk() ? this._newCasToken() : '';
         var g = new GlideRecord(this.LOG_TABLE);
@@ -808,12 +801,38 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         return this._ok({ status: '' + (set.u_status || r.status) });
     },
 
+    // 2.0 (SEC3) — il client invia un codice motivo (e lo stato HTTP) e il server compone il
+    // testo che finisce nel log persistente: nessun testo del browser (ne' della risposta
+    // della piattaforma) viene salvato. Codice sconosciuto = '' (il chiamante risponde
+    // bad_request). Lo stato HTTP e' accettato solo come intero 100-599.
+    FAIL_REASONS: {
+        launch_timeout:         'The install took too long to launch (no answer within 120 seconds).',
+        reserve_failed:         'The row could not be reserved for launch.',
+        no_progress_id:         'The install was accepted but no progress ID was returned, so it cannot be tracked.',
+        http_rejected:          'The platform rejected the install request{status}.',
+        retries_exhausted:      'The platform kept rejecting the install request after 8 retries{status}.',
+        unverified_after_error: 'The install request failed and it could not be checked whether the install was accepted. If it was, its row turns Complete by itself.',
+        launch_failed:          'Failed to launch.',
+        session_expired:        'Not launched: the session expired during the launch.',
+        batch_timeout:          'Not launched: the server took too long to create the batch. Launch the application again.'
+    },
+
+    failMessage: function(reason, httpStatus) {
+        var key = ('' + (reason || '')).replace(/[^a-z_]/g, '');
+        if (key !== ('' + (reason || '')) || !this.FAIL_REASONS.hasOwnProperty(key)) { return ''; }
+        var raw = ('' + (httpStatus || '')).trim();
+        var n = /^\d{3}$/.test(raw) ? parseInt(raw, 10) : 0;
+        var st = (n >= 100 && n <= 599) ? (' (HTTP ' + n + ')') : '';
+        return this.FAIL_REASONS[key].replace('{status}', st).substring(0, 1000);
+    },
+
     // failRow — UPDATE ONLY: segna 'failed' una riga il cui lancio e' fallito.
     // v1.7.1 (F08) — scrive SOLO se la riga e' ancora 'queued' (anche con il claim
     // di lancio). Fino alla v1.7.0 sovrascriveva qualsiasi stato, anche 'complete'.
-    failRow: function(logSysIdIn, message) {
+    failRow: function(logSysIdIn, reason, httpStatus) {
         var logSysId = this._sysId(logSysIdIn);
-        var msg = ('' + (message || 'Failed to launch')).substring(0, 1000);
+        var msg = this.failMessage(reason, httpStatus);
+        if (!msg) { return this._err('bad_request', 'unknown reason code'); }
         if (!logSysId) { return this._err('bad_request', 'valid log_sys_id required'); }
         var r = this.rowSnap(logSysId);
         if (!r) { return this._err('not_found', 'log row not found'); }
@@ -829,9 +848,10 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
     // failRows — log_sys_ids (CSV), message. v1.7.1 (D6). Sessione scaduta
     // durante il lancio: il browser si ferma e segna in UNA chiamata le righe non
     // lanciate. Tocca solo righe 'queued' senza progress id.
-    failRows: function(idsCsv, message) {
+    failRows: function(idsCsv, reason, httpStatus) {
         var raw = ('' + (idsCsv || '')).split(',');
-        var msg = ('' + (message || 'Not launched')).substring(0, 1000);
+        var msg = this.failMessage(reason, httpStatus);
+        if (!msg) { return this._err('bad_request', 'unknown reason code'); }
         var ids = [];
         for (var i = 0; i < raw.length && ids.length < 1000; i++) { var v = this._sysId(raw[i]); if (v) { ids.push(v); } }
         if (!ids.length) { return this._ok({ failed: 0, skipped: 0 }); }
