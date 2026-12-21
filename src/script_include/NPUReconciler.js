@@ -51,7 +51,19 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
         // v1.7.2 (S6) — un worker 'running' con l'operazione radice Failed/Cancelled
         // non tiene la coda attiva: altrimenti le righe senza worker non andavano
         // mai in timeout.
-        var queueActive = this.liveInstallWorkers('pending,running').length > 0;
+        // 2.0 (P5) — senza righe attive la lettura dei worker non serve: fino alla 0.5
+        // girava ogni minuto anche a vuoto.
+        var queueActive = rows.length ? (this.liveInstallWorkers('pending,running').length > 0) : false;
+
+        // 2.0 (P6) — le operazioni 'running' senza progresso da ROW_STALE_HOURS si
+        // guardano con UNA visita per livelli dei loro alberi, condivisa (prima:
+        // opTree, fino a 10 query per riga a ogni giro).
+        var staleMs = this.ROW_STALE_HOURS * 3600000, stalePids = [];
+        for (var s0 = 0; s0 < rows.length; s0++) {
+            var op0 = rows[s0].pid ? this.opState(rows[s0].pid, ops) : null;
+            if (op0 && !op0.terminal && op0.state === 'running' && op0.updatedMs && (nowMs - op0.updatedMs) > staleMs) { stalePids.push(rows[s0].pid); }
+        }
+        var trees = stalePids.length ? this._queueHealth().treesLastUpdated(stalePids) : {};
 
         for (var i = 0; i < rows.length; i++) {
             var r = rows[i], set = null, isFinal = false;
@@ -112,15 +124,17 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
                 isFinal = true;
             } else {
                 // pending / running / sconosciuto
-                var staleMs = this.ROW_STALE_HOURS * 3600000;
                 // Solo 'running': un'operazione 'pending' puo' attendere a lungo in una
                 // coda lenta o bloccata (quel caso lo segnala la scheda della coda).
                 if (op.state === 'running' && op.updatedMs && (nowMs - op.updatedMs) > staleMs) {
                     // F24 — nessun progresso su worker e tracker radice: guardo l'intero
                     // albero (i figli si aggiornano anche quando la radice no).
-                    var tree = this._queueHealth().opTree(r.pid);
-                    var lastMs = (tree && tree.lastUpdated) ? new GlideDateTime(tree.lastUpdated).getNumericValue() : op.updatedMs;
-                    if ((nowMs - lastMs) > staleMs) {
+                    // 2.0 (P6, decisione 2026-12-21) — un albero troncato (oltre
+                    // QH_TREE_CAP nodi o QH_TREE_DEPTH livelli) non e' verificabile: la
+                    // riga non si chiude. Fino alla 0.5 valeva il massimo dei nodi letti.
+                    var tree = trees.hasOwnProperty(r.pid) ? trees[r.pid] : { lastMs: 0, truncated: false };
+                    var lastMs = Math.max(tree.lastMs || 0, op.updatedMs);
+                    if (!tree.truncated && (nowMs - lastMs) > staleMs) {
                         var vs = this.verify(r.appId, r.target, verifyCache);
                         set = (r.target && vs.matches)
                             ? { u_status: 'complete', u_error_message: '' }
@@ -139,8 +153,10 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
             if (set && this._log().differs(r, set) && this._log().casRow(r, set) && isFinal) { finalized++; touched[r.batch] = true; }
         }
 
-        finalized += this._reverifyPass('cancelled', batchFilter, verifyCache, touched);
-        finalized += this._reverifyPass('failed', batchFilter, verifyCache, touched);
+        // 2.0 (P5) — una sola lettura delle righe da riverificare, per entrambi i passaggi.
+        var finals = this._reverifyCandidates(batchFilter);
+        finalized += this._reverifyPass('cancelled', batchFilter, verifyCache, touched, finals);
+        finalized += this._reverifyPass('failed', batchFilter, verifyCache, touched, finals);
         this._log().refreshBatches(touched);
         gs.info('[PluginUpdater] monitorBatches checked=' + checked + ' finalized=' + finalized);
         return { checked: checked, finalized: finalized };
@@ -169,28 +185,42 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
     SUPERSEDED_PREFIX: 'Superseded: ',
     RECHECK_PREFIX: 'Installed after re-check. ',
 
-    _reverifyPass: function(status, batchFilter, verifyCache, touched) {
-        var rows = [], seen = {}, self = this;
-        function collect(withPid) {
-            var g = new GlideRecord(self.LOG_TABLE);
-            g.addQuery('u_status', status);
-            g.addNotNullQuery('u_target_version');
-            if (withPid) {
-                g.addNotNullQuery('u_progress_id');
-                g.addQuery('u_completed_at', '>=', gs.daysAgoStart(self.REVERIFY_PID_DAYS));
-            }
-            else { g.addQuery('u_completed_at', '>=', gs.hoursAgo(6)); }
-            if (batchFilter) { g.addQuery('u_session_id', batchFilter); }
-            g.orderByDesc('u_completed_at');
-            g.setLimit(200);
-            g.query();
-            while (g.next()) {
-                var s = self._log().snap(g);
-                if (!seen.hasOwnProperty(s.id)) { seen[s.id] = true; rows.push(s); }
-            }
+    // 2.0 (P5) — righe finali da riverificare, in UNA query (fino alla 0.5: tre, a
+    // ogni giro del job anche senza righe attive). Insieme letto:
+    //   (failed o cancelled) chiuse nelle ultime 6 h, piu' le cancelled con pid
+    //   chiuse negli ultimi REVERIFY_PID_DAYS giorni; sempre con un target.
+    // La forma A o (B e C) non si scrive con addOrCondition: si usa la forma
+    // equivalente (A o B) e (A o C), dentro la finestra dei 7 giorni che contiene
+    // entrambe. Ordine per u_completed_at decrescente: le righe delle ultime 6 h
+    // sono le piu' recenti e vengono sempre lette per prime; al tetto si avvisa.
+    REVERIFY_CAP: 600,
+
+    _reverifyCandidates: function(batchFilter) {
+        var g = new GlideRecord(this.LOG_TABLE);
+        g.addQuery('u_status', 'IN', 'cancelled,failed');
+        g.addNotNullQuery('u_target_version');
+        g.addQuery('u_completed_at', '>=', gs.daysAgoStart(this.REVERIFY_PID_DAYS));
+        var recent = gs.hoursAgo(6);
+        g.addQuery('u_completed_at', '>=', recent).addOrCondition('u_status', 'cancelled');
+        g.addQuery('u_completed_at', '>=', recent).addOrCondition('u_progress_id', 'ISNOTEMPTY', '');
+        if (batchFilter) { g.addQuery('u_session_id', batchFilter); }
+        g.orderByDesc('u_completed_at');
+        g.setLimit(this.REVERIFY_CAP);
+        g.query();
+        var out = [];
+        while (g.next()) { out.push(this._log().snap(g)); }
+        if (out.length >= this.REVERIFY_CAP) {
+            gs.warn('[PluginUpdater] re-verify: ' + this.REVERIFY_CAP + ' final rows read, the cap of one pass: older rows are not re-checked in this pass');
         }
-        collect(false);
-        if (status === 'cancelled') { collect(true); }
+        return out;
+    },
+
+    // finals (facoltativo): le righe di _reverifyCandidates gia' lette dal chiamante.
+    _reverifyPass: function(status, batchFilter, verifyCache, touched, finals) {
+        var rows = [];
+        // Niente test di verita' sull'array: nel Rhino del global un array vuoto e' falsy (v1 §15.17).
+        if (finals === undefined || finals === null) { finals = this._reverifyCandidates(batchFilter); }
+        for (var f = 0; f < finals.length; f++) { if (finals[f].status === status) { rows.push(finals[f]); } }
         var missing = [];
         for (var i = 0; i < rows.length; i++) {
             if (rows[i].appId && !verifyCache.hasOwnProperty(rows[i].appId)) { missing.push(rows[i].appId); }

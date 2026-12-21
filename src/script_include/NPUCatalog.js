@@ -132,44 +132,83 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
     updatableApps: function() {
         var result = {};
 
-        var utd = new GlideAggregate('sys_store_app');
-        utd.addQuery('active', true);
-        utd.addQuery('update_available', false);
-        utd.addQuery('hide_on_ui', false);
-        utd.addAggregate('COUNT');
-        utd.query();
-        result.appsUpToDate = utd.next() ? (parseInt(utd.getAggregate('COUNT'), 10) || 0) : 0;
+        // 2.0 (P1) — sys_store_app letta UNA volta (prima: COUNT, lista e indice
+        // dell'impatto, tre letture per ogni Home). Conteggio e lista sono presi
+        // riga per riga, come facevano le due query (anche righe duplicate o senza
+        // scope); l'indice per scope e' lo stesso di updateImpact.
+        var store = this._loadStore();
+        result.appsUpToDate = store.upToDate;
 
         // In-flight apps — used by the wizard to disable apps already being installed.
         // v1.7.1 (F03): ogni voce porta appId (sys_id di sys_store_app).
         result.inFlight = this.inFlightApps();
 
-        var gr = new GlideRecord('sys_store_app');
-        gr.addQuery('update_available', true);
-        gr.addQuery('active', true);
-        gr.addQuery('hide_on_ui', false);
-        gr.orderBy('name');
-        gr.query();
-
-        var apps = [];
-        while (gr.next()) {
-            apps.push({
-                sysId:    gr.getUniqueValue(),
-                name:     gr.getValue('name') || '',
-                scope:    gr.getValue('scope') || '',
-                current:  gr.getValue('version') || '',
-                latest:   gr.getValue('latest_version') || ''
-            });
-        }
-
-        result.apps = apps;
+        result.apps = store.apps;
 
         // v1.5 — fold the dependency impact (§6) into the same response: no
         // second round-trip, consistent with the getHomeData consolidation.
-        try { result.impact = this.updateImpact(null); }
+        try { result.impact = this.updateImpact(null, store); }
         catch (eImpact) { result.impact = null; result.impactError = '' + eImpact; }
 
         return result;
+    },
+
+    STORE_CAP: 20000,
+
+    _isTrue: function(v) { v = '' + v; return v === 'true' || v === '1'; },
+    // Un booleano NULL non e' ne' vero ne' falso, come nella query: su Brazil Patch
+    // 3w51 415 righe attive hanno update_available NULL e la condizione
+    // update_available=false della 1.7.2-0.5 non le contava (misurato 2026-12-21).
+    _isFalse: function(v) { v = '' + v; return v === 'false' || v === '0'; },
+
+    // 2.0 (P1) — lettura unica di sys_store_app, ordinata per nome:
+    //   index    — scope -> { active, name, current, latest, hideOnUi, updateAvailable }
+    //              (v1.7.1 F30: con piu' righe per scope vince quella attiva);
+    //   apps     — app attive, con update, visibili (la lista del Wizard);
+    //   upToDate — app attive, senza update, visibili (KPI della Home);
+    //   truncated — la tabella supera STORE_CAP righe (P4: prima il taglio era muto).
+    _loadStore: function() {
+        var out = { index: {}, apps: [], upToDate: 0, truncated: false }, n = 0;
+        var sa = new GlideRecord('sys_store_app');
+        sa.orderBy('name');
+        sa.setLimit(this.STORE_CAP);
+        sa.query();
+        while (sa.next()) {
+            n++;
+            var saActive = this._isTrue(sa.getValue('active'));
+            var hide = this._isTrue(sa.getValue('hide_on_ui'));
+            var upd = this._isTrue(sa.getValue('update_available'));
+            // Stesse condizioni delle due query della 0.5: lista = active=true,
+            // update_available=true, hide_on_ui=false; KPI = active=true,
+            // update_available=false, hide_on_ui=false (NULL escluso in entrambe).
+            if (saActive && this._isFalse(sa.getValue('hide_on_ui'))) {
+                if (upd) {
+                    out.apps.push({
+                        sysId:    sa.getUniqueValue(),
+                        name:     sa.getValue('name') || '',
+                        scope:    sa.getValue('scope') || '',
+                        current:  sa.getValue('version') || '',
+                        latest:   sa.getValue('latest_version') || ''
+                    });
+                } else if (this._isFalse(sa.getValue('update_available'))) { out.upToDate++; }
+            }
+            var scope = ('' + (sa.getValue('scope') || '')).trim();
+            if (!scope) { continue; }
+            if (out.index.hasOwnProperty(scope) && out.index[scope].active && !saActive) { continue; }
+            out.index[scope] = {
+                active:          saActive,
+                name:            sa.getValue('name') || scope,
+                current:         sa.getValue('version') || '',
+                latest:          sa.getValue('latest_version') || '',
+                hideOnUi:        hide,
+                updateAvailable: upd
+            };
+        }
+        if (n >= this.STORE_CAP) {
+            out.truncated = true;
+            gs.warn('[PluginUpdater] sys_store_app: ' + this.STORE_CAP + ' rows read, the cap: the catalog and the impact may be incomplete');
+        }
+        return out;
     },
 
     // _inFlightApps — v1.7.1 (F03). Fino alla v1.7.0 inFlight conteneva i sys_id
@@ -214,8 +253,12 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
         var tr = new GlideRecord('sys_execution_tracker');
         if (tr.isValid() && tr.isValidField('detail_message') && tr.isValidField('type')) {
             var ts = this._trackerStates();
+            // 2.0 (PN2) — il ramo delle radici pending/running e' limitato agli ultimi
+            // TRACKER_WINDOW_DAYS giorni (prima: tutta la tabella). Il ramo dei worker
+            // e' per sys_id e non ne ha bisogno.
             var q = 'sys_idIN' + (rootIds.length ? rootIds.join(',') : '-') +
-                    '^NQparentISEMPTY^type=' + this.QH_SUBJECT + '^stateIN' + ts.v.pending + ',' + ts.v.running;
+                    '^NQparentISEMPTY^type=' + this.QH_SUBJECT + '^stateIN' + ts.v.pending + ',' + ts.v.running +
+                    '^sys_created_on>=javascript:gs.daysAgoStart(' + this.TRACKER_WINDOW_DAYS + ')';
             tr.addEncodedQuery(q);
             tr.setLimit(400);
             tr.query();
@@ -303,16 +346,31 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
             else if (this._cmpVer(sVer, bestByName[sName].version) <= 0) { continue; }
             bestByName[sName] = { id: '' + sc.getUniqueValue(), name: sName, version: sVer };
         }
-        var suiteApps = [], byScope = {}, usedNames = [], usedVersion = '';
-        for (var sn = 0; sn < names.length; sn++) {
-            var cfg = bestByName[names[sn]], cfgHasApps = false;
+        // 2.0 (P2) — i membri di tutte le config scelte in UNA query (a blocchi di
+        // IN_CHUNK config), raggruppati in memoria per config. Fino alla 0.5: una
+        // query per famiglia di suite. Il tetto e' 5000 righe per config, sommato sul blocco.
+        var cfgIds = [], members = {}, truncated = false;
+        for (var ci = 0; ci < names.length; ci++) { cfgIds.push(bestByName[names[ci]].id); members[bestByName[names[ci]].id] = []; }
+        for (var cc = 0; cc < cfgIds.length; cc += this.IN_CHUNK) {
+            var chunk = cfgIds.slice(cc, cc + this.IN_CHUNK), lim = 5000 * chunk.length, got = 0;
             var m2m = new GlideRecord('sys_suite_config_app_version_m2m');
-            m2m.addQuery('suite_config', cfg.id);
-            m2m.setLimit(5000);
+            m2m.addQuery('suite_config', 'IN', chunk.join(','));
+            m2m.setLimit(lim);
             m2m.query();
             while (m2m.next()) {
-                var mScope  = ('' + (m2m.getValue('app_scope') || '')).trim();
-                var mTarget = ('' + (m2m.getValue('app_version') || '')).trim();
+                got++;
+                var owner = '' + (m2m.getValue('suite_config') || '');
+                if (!members.hasOwnProperty(owner)) { continue; }
+                members[owner].push({ scope: ('' + (m2m.getValue('app_scope') || '')).trim(), target: ('' + (m2m.getValue('app_version') || '')).trim() });
+            }
+            if (got >= lim) { truncated = true; }
+        }
+        var suiteApps = [], byScope = {}, usedNames = [], usedVersion = '';
+        for (var sn = 0; sn < names.length; sn++) {
+            var cfg = bestByName[names[sn]], cfgHasApps = false, list = members[cfg.id];
+            for (var mi = 0; mi < list.length; mi++) {
+                var mScope  = list[mi].scope;
+                var mTarget = list[mi].target;
                 if (!mScope) { continue; }
                 if (selectedScopes && !selectedScopes.hasOwnProperty(mScope)) { continue; }
                 // 2.0 (S10) — una riga sys_store_app inattiva (app disinstallata) non
@@ -342,12 +400,15 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
         }
         // §6.9 — nessuna suite compatible=true, o nessun membro con impatto:
         // non e' un errore, semplicemente non c'e' nulla da mostrare.
-        return { result: result, memberScopes: memberScopes };
+        return { result: result, memberScopes: memberScopes, truncated: truncated };
     },
 
     // updateImpact — metodo di dati (puo' lanciare). scopesCsv = null|'' -> tutti
     // gli updatable; altrimenti solo i root nella selezione.
-    updateImpact: function(scopesCsv) {
+    // store (facoltativo, P1): il risultato di _loadStore gia' letto dal chiamante.
+    // 2.0 (P4) — la risposta porta truncated: true se un tetto di lettura e' stato
+    // raggiunto (sys_store_app, sys_app_version, membri delle suite).
+    updateImpact: function(scopesCsv, store) {
         var scopesParam = ('' + (scopesCsv || '')).trim();
         var selectedScopes = null;
         if (scopesParam) {
@@ -359,28 +420,10 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
             }
         }
 
-        // ---- Load sys_store_app ONCE into a scope-keyed index (§6.7) ----
-        var index = {}; // scope -> { name, current, latest, hideOnUi, updateAvailable }
-        var sa = new GlideRecord('sys_store_app');
-        sa.setLimit(20000);
-        sa.query();
-        while (sa.next()) {
-            var scope = ('' + (sa.getValue('scope') || '')).trim();
-            if (!scope) { continue; }
-            // v1.7.1 (F30) — con piu' righe per lo stesso scope vince quella attiva:
-            // fino alla v1.7.0 vinceva l'ultima letta, anche se inattiva. Le righe
-            // inattive restano nell'indice solo se lo scope non ne ha una attiva.
-            var saActive = ('' + sa.getValue('active')) === 'true' || ('' + sa.getValue('active')) === '1';
-            if (index.hasOwnProperty(scope) && index[scope].active && !saActive) { continue; }
-            index[scope] = {
-                active:          saActive,
-                name:            sa.getValue('name') || scope,
-                current:         sa.getValue('version') || '',
-                latest:          sa.getValue('latest_version') || '',
-                hideOnUi:        sa.getValue('hide_on_ui') === 'true' || sa.getValue('hide_on_ui') === '1',
-                updateAvailable: sa.getValue('update_available') === 'true' || sa.getValue('update_available') === '1'
-            };
-        }
+        // ---- sys_store_app ONCE into a scope-keyed index (§6.7, P1: _loadStore) ----
+        if (!store) { store = this._loadStore(); }
+        var index = store.index; // scope -> { active, name, current, latest, hideOnUi, updateAvailable }
+        var truncated = !!store.truncated;
 
         // ---- Root da espandere: calcolati PRIMA di leggere sys_app_version ----
         // v1.6.3 (O1) — se non c'e' nessun root, non c'e' nulla da risolvere:
@@ -400,61 +443,92 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
         }
 
         var suiteEarly = this._suiteImpact(index, selectedScopes);
+        if (suiteEarly.truncated) { truncated = true; }
         if (!roots.length) {
             // Nessun root: solo l'eventuale impatto di suite, niente ricorsione.
-            return { suite: suiteEarly.result, dependenciesByRoot: null, dependencies: null };
+            return { suite: suiteEarly.result, dependenciesByRoot: null, dependencies: null, truncated: truncated };
         }
 
         // ---- Load sys_app_version into a "scope@version" -> deps index ----
         // Mirrors what the native DependencyProcessor reads per target version.
         // v1.6.3 (O1) — la lettura e' ristretta agli scope in gioco (i root piu'
         // le loro dipendenze, risolte per livelli) invece di scansionare tutta la
-        // tabella. Il primo livello parte dai soli root.
+        // tabella.
+        // 2.0 (P4) — fino alla 0.5 ogni livello leggeva TUTTE le versioni storiche
+        // degli scope (setLimit 20000, taglio muto) e accodava anche scope com.* e
+        // scope non installati. La BFS sotto guarda solo coppie esatte: root@latest e
+        // dep@minVersion, e accoda una dipendenza solo se non e' com.*, e' installata
+        // e attiva e la versione richiesta supera quella installata. Ora si leggono
+        // per livelli solo quelle coppie (scope IN S, version IN V, tenute in memoria
+        // solo le coppie chieste): un sovrainsieme di cio' che la BFS visita, quindi
+        // lo stesso risultato. Il tetto e' segnalato con truncated.
         var versionIndex = {}; // "scope@version" -> [{scope, minVersion}]
-        var loadedScopes = {};
+        var asked = {};        // "scope@version" gia' richiesta
         var self = this;
-        function loadVersionsFor(scopeList) {
-            var todo = [];
-            for (var i = 0; i < scopeList.length; i++) {
-                if (!loadedScopes.hasOwnProperty(scopeList[i])) { loadedScopes[scopeList[i]] = true; todo.push(scopeList[i]); }
+        function parseDeps(depsRaw) {
+            var deps = [];
+            if (!depsRaw) { return deps; }
+            var depEntries = depsRaw.split(',');
+            for (var d = 0; d < depEntries.length; d++) {
+                var entry = depEntries[d];
+                var colon = entry.indexOf(':');
+                if (colon < 0) { continue; }
+                var depS = entry.substring(0, colon).trim(), depV = entry.substring(colon + 1).trim();
+                if (!depS) { continue; }
+                deps.push({ scope: depS, minVersion: depV });
             }
-            if (!todo.length) { return []; }
-            var discovered = {};
-            var av = new GlideRecord('sys_app_version');
-            av.addQuery('scope', 'IN', todo.join(','));
-            av.setLimit(20000);
-            av.query();
-            while (av.next()) {
-                // v1.7.1 (O7) — '' + : valori Glide come stringhe JS; trim di scope,
-                // versione e di ogni voce "scope:minVersion" della glide_list.
-                var avScope = ('' + (av.getValue('scope') || '')).trim();
-                var avVersion = ('' + (av.getValue('version') || '')).trim();
-                if (!avScope || !avVersion) { continue; }
-                var depsRaw = '' + (av.getValue('dependencies') || '');
-                var deps = [];
-                if (depsRaw) {
-                    var depEntries = depsRaw.split(',');
-                    for (var d = 0; d < depEntries.length; d++) {
-                        var entry = depEntries[d];
-                        var colon = entry.indexOf(':');
-                        if (colon < 0) { continue; }
-                        var depS = entry.substring(0, colon).trim(), depV = entry.substring(colon + 1).trim();
-                        if (!depS) { continue; }
-                        deps.push({ scope: depS, minVersion: depV });
+            return deps;
+        }
+        function wanted(depScope, minVersion) {
+            if (!depScope || /^com\./.test(depScope)) { return false; }
+            if (!index.hasOwnProperty(depScope) || !index[depScope].active) { return false; }
+            return self._cmpVer(minVersion, index[depScope].current) > 0;
+        }
+        function loadPairs(pairs) {
+            var next = [];
+            for (var c = 0; c < pairs.length; c += self.IN_CHUNK) {
+                var slice = pairs.slice(c, c + self.IN_CHUNK), sSet = {}, vSet = {}, sList = [], vList = [], want = {};
+                for (var i = 0; i < slice.length; i++) {
+                    want[slice[i].scope + '@' + slice[i].version] = true;
+                    if (!sSet.hasOwnProperty(slice[i].scope)) { sSet[slice[i].scope] = true; sList.push(slice[i].scope); }
+                    if (!vSet.hasOwnProperty(slice[i].version)) { vSet[slice[i].version] = true; vList.push(slice[i].version); }
+                }
+                var av = new GlideRecord('sys_app_version');
+                av.addQuery('scope', 'IN', sList.join(','));
+                av.addQuery('version', 'IN', vList.join(','));
+                av.setLimit(self.STORE_CAP);
+                av.query();
+                var n = 0;
+                while (av.next()) {
+                    n++;
+                    // v1.7.1 (O7) — '' + : valori Glide come stringhe JS; trim di scope,
+                    // versione e di ogni voce "scope:minVersion" della glide_list.
+                    var avScope = ('' + (av.getValue('scope') || '')).trim();
+                    var avVersion = ('' + (av.getValue('version') || '')).trim();
+                    var key = avScope + '@' + avVersion;
+                    if (!avScope || !avVersion || !want.hasOwnProperty(key)) { continue; }
+                    var deps = parseDeps('' + (av.getValue('dependencies') || ''));
+                    versionIndex[key] = deps;
+                    for (var dq = 0; dq < deps.length; dq++) {
+                        var pk = deps[dq].scope + '@' + deps[dq].minVersion;
+                        if (asked.hasOwnProperty(pk) || !wanted(deps[dq].scope, deps[dq].minVersion)) { continue; }
+                        asked[pk] = true;
+                        next.push({ scope: deps[dq].scope, version: deps[dq].minVersion });
                     }
                 }
-                versionIndex[avScope + '@' + avVersion] = deps;
-                for (var dq = 0; dq < deps.length; dq++) { discovered[deps[dq].scope] = true; }
+                if (n >= self.STORE_CAP) { truncated = true; }
             }
-            var outList = [];
-            for (var dk in discovered) {
-                if (discovered.hasOwnProperty(dk) && !loadedScopes.hasOwnProperty(dk)) { outList.push(dk); }
-            }
-            return outList;
+            return next;
         }
-        // Carico per livelli finche' emergono nuovi scope (profondita' misurata 2-3).
-        var frontier = roots.slice(), depth = 0;
-        while (frontier.length && depth < 12) { frontier = loadVersionsFor(frontier); depth++; }
+        var frontier = [];
+        for (var r0 = 0; r0 < roots.length; r0++) {
+            var rv = ('' + (index[roots[r0]].latest || '')).trim(), rk = roots[r0] + '@' + rv;
+            if (rv && !asked.hasOwnProperty(rk)) { asked[rk] = true; frontier.push({ scope: roots[r0], version: rv }); }
+        }
+        // Carico per livelli finche' emergono nuove coppie (profondita' misurata 2-3).
+        var depth = 0;
+        while (frontier.length && depth < 12) { frontier = loadPairs(frontier); depth++; }
+        if (frontier.length) { truncated = true; }
 
         // ---- Dependency branch (DependencyProcessor-style, target-version recursion) ----
         // `roots`, `suiteEarly` e `versionIndex` sono gia' pronti (vedi O1 sopra).
@@ -553,7 +627,8 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
         return {
             suite: suiteResult,
             dependenciesByRoot: Object.keys(depByRoot).length ? depByRoot : null,
-            dependencies: unionList.length ? unionList : null
+            dependencies: unionList.length ? unionList : null,
+            truncated: truncated
         };
     },
 

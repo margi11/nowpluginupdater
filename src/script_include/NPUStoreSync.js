@@ -307,8 +307,9 @@ NPUStoreSync.prototype = Object.extendsObject(NPUBase, {
     // property, per esempio, a 20, e syncStore rispondeva alreadyRunning per sempre.
     // La piattaforma aggiorna il record a ogni fase (sys_updated_on verificato su
     // Brazil Patch 3w51, 2026-12-21: sys_mod_count 4480).
-    _syncRunning: function() {
-        var rec = this._platformPropRec('sn_appclient.apps_sync_progress');
+    // rec (facoltativo, P3): il record di apps_sync_progress gia' letto dal chiamante.
+    _syncRunning: function(rec) {
+        if (rec === undefined) { rec = this._platformPropRec('sn_appclient.apps_sync_progress'); }
         var raw = rec ? parseFloat(rec.value) : 0;
         if (isNaN(raw) || !(raw > 0)) { return false; }
         if (rec.updated) {
@@ -364,9 +365,15 @@ NPUStoreSync.prototype = Object.extendsObject(NPUBase, {
     // updateAppRecords, 85 refreshStoreResponseCache, 96 syncGoldenConfigs, poi
     // 0 = finita). La scala e' 0-100, verificato in corsa.
     // -----------------------------------------------------------------------
+    // 2.0 (P3) — chiamata ogni 3 s durante una sync: fino alla 0.5 leggeva
+    // sys_properties fino a quattro volte (apps_sync_progress due volte, lo stato,
+    // apps_last_sync_time). Ora le due property di piattaforma arrivano da una sola
+    // query e _syncRunning riusa il record letto; lo stato resta una lettura a parte.
     progress: function() {
 
-        var pct = parseFloat(this._platformProp('sn_appclient.apps_sync_progress', '0'));
+        var props = this._platformProps(['sn_appclient.apps_sync_progress', 'sn_appclient.apps_last_sync_time']);
+        var progRec = props.hasOwnProperty('sn_appclient.apps_sync_progress') ? props['sn_appclient.apps_sync_progress'] : null;
+        var pct = parseFloat(progRec ? progRec.value : '0');
         if (isNaN(pct)) { pct = 0; }
         pct = Math.round(pct);
         if (pct < 0)   { pct = 0; }
@@ -397,7 +404,7 @@ NPUStoreSync.prototype = Object.extendsObject(NPUBase, {
         // nostro stato non e' 'running', la sync e' esterna: outcome 'running',
         // external true, e il client chiude quando la percentuale torna a 0.
         var external = false;
-        if (outcome !== 'running' && this._syncRunning()) { outcome = 'running'; external = true; message = ''; }
+        if (outcome !== 'running' && this._syncRunning(progRec)) { outcome = 'running'; external = true; message = ''; }
         var running = (outcome === 'running');
 
         return this._ok({
@@ -408,7 +415,7 @@ NPUStoreSync.prototype = Object.extendsObject(NPUBase, {
             message:    message,
             startedAt:  startedAt,
             finishedAt: finishedAt,
-            lastSync:   this._platformProp('sn_appclient.apps_last_sync_time', '')
+            lastSync:   props.hasOwnProperty('sn_appclient.apps_last_sync_time') ? props['sn_appclient.apps_last_sync_time'].value : ''
         });
     },
 

@@ -222,11 +222,11 @@ The result is shown in the confirm dialog and stored on the batch.
 | N08 ✔ | low | SI `casRow` | A writer whose `updateMultiple` matched nothing still returned true when another writer had written the same values: double counts. | Per-write token `u_cas_token`. |
 | N09 ✔ | low | UI `isTransient` | The bare words "another" / "in progress" retried permanent errors 8 times and hid the cause. | 409/429/503, or an explicit busy-queue message. |
 
-✔ = fixed. N01–N04 are fixed in step 0.4a (§5.8), N05–N09 in step 0.4b (§5.9).
+✔ = fixed. N01–N04 are fixed in step 0.4a (§5.8), N05–N09 in step 0.4b (§5.9), P1–P8 and PN2 in step 0.6a (§5.11).
 
 ### 5.3 Deferred v1.7.2 findings (§19.15) — all re-confirmed present on 2026-12-21
 - Script Include: S8 ✔, S9 ✔, S10 ✔, S11 ✔, S12 ✔, S13, S14 ✔, S16 ✔, S17 ✔, S18 ✔, S19 ✔ (not reachable), S20 ✔, S21 ✔ — step 0.5 (§5.10). S13 moves to step 0.7 (state table, §5.5).
-- Performance: P1–P8.
+- Performance: P1 ✔, P2 ✔, P3 ✔, P4 ✔ (server; UI notice in 0.6b), P5 ✔, P6 ✔, P7 ✔, P8 ✔ — step 0.6a (§5.11).
 - UI Page: U7–U19; accessibility A1, A2.
 - Clean-up: C2 (partial), C3–C8.
 - Fix scripts: F1–F13 (not re-checked line by line).
@@ -234,10 +234,10 @@ The result is shown in the confirm dialog and stored on the batch.
 All are fixed in Phase 0 unless the Script Include split removes the code they live in.
 
 ### 5.4 Performance (new)
-- **PN1** Delta polling of the Monitor (`since` = max `sys_updated_on`, or `unchanged:true` + counts hash) instead of up to 500 rows every 15 s.
-- **PN2** Bound every `sys_execution_tracker` query by `sys_created_on` (e.g. 7 days); avoid `detail_message CONTAINS` where possible; measure.
-- **PN3** Log retention: date bound in `listBatches` (e.g. 90 days) + OOB Table Cleaner (`sys_auto_flush`) on final rows older than N months (property).
-- **PN4** Server cache of the dependency impact keyed by last sync time + max `sys_store_app.sys_updated_on`.
+- **PN1** (step 0.6b) Delta polling of the Monitor (`since` = max `sys_updated_on`, or `unchanged:true` + counts hash) instead of up to 500 rows every 15 s.
+- **PN2 ✔** (0.6a, §5.11) Bound every `sys_execution_tracker` query by `sys_created_on` (e.g. 7 days); avoid `detail_message CONTAINS` where possible; measure.
+- **PN3** Log retention: date bound in `listBatches` (e.g. 90 days) + OOB Table Cleaner (`sys_auto_flush`) on final rows older than N months. `listBatches` part ✔ in 0.6a (§5.11); Table Cleaner rules in 0.6b. **Decided 2026-12-21:** no property: the `age` of the `sys_auto_flush` record is the setting (12 months = 31,536,000 s); the `listBatches` window is a constant (90 days).
+- **PN4 ✔ (closed, not built)** Server cache of the dependency impact keyed by last sync time + max `sys_store_app.sys_updated_on`. Measured in 0.6a (§5.11): `updatableApps` ~160 ms on Brazil Patch 3w51 (1,588 `sys_store_app` rows), almost all of it the one catalog scan, which a cache key would still need (max `sys_updated_on`) and the Wizard list needs anyway. **Closed on these numbers (decided 2026-12-21):** no cache.
 
 ### 5.5 Security (new)
 - **SEC1** `releaseStuckOperation`: persistent audit record (who, when, instance, tracker, app, lock count, backup id); evaluate requiring elevated `security_admin` (~ verify `gs.hasRole` behaviour with elevation).
@@ -358,6 +358,28 @@ On `release/2.0`. New update set *Now Plugin Updater 2.0.0 - Phase 0.5* (`11ea21
 
 **Verified:** `tools/check.js`; `tools/harness.js` 66/66 (32 new, 5 for S8: cancel after 4 days, not after 2, never by the monitor, later install re-verified, `inFlightApps` skip; emulation extended with `get(field, value)`, `deleteRecord`, `setNewGuidValue`, `STARTSWITH`, MIN, a minimal `addEncodedQuery`). Read-only on the instance: queue health (`healthy`), impact (no updatable app, no `impactError`), `_syncRunning` false, 0 active rows, `not_found` on a missing batch, the step 0.3 batch still `complete`, `findLaunch` on a complete row unchanged, the monitor runs without errors, no warn/error in `syslog`. Browser with simulated responses (the `not_found` came from the real server): S21 message, no further poll after 20 s, *Cancel queued* hidden; Monitor on the real step 0.3 batch unchanged; no JS error, 0 CICD POST, no `sn_cicd` transaction. S10 could not be compared against real impact data (no updatable app on the instance).
 
+### 5.11 Step 0.6a — performance P1–P8, PN2 and the `listBatches` part of PN3 ✔ (2026-12-21)
+On `release/2.0`. New update set *Now Plugin Updater 2.0.0 - Phase 0.6* (`d7f47d61c359df109bf7310a05013162`, local, in progress) on `demobcrmeraptor172149`, shared with step 0.6b. Server only: no new table, field, property or ACL, no UI change; `apiVersion` stays `2.0.0`. Step 0.6 was split (decided 2026-12-21): 0.6b holds PN1 (server and UI), the UI notice of P4 `truncated`, and the Table Cleaner rules of PN3, which need a browser test and a live test with test data. PN4 is closed on the numbers below (decided 2026-12-21): no cache.
+
+| Id | Where | Fix | Measured (harness: queries/rows; instance: median of 10 runs) |
+|---|---|---|---|
+| P1 ✔ | `NPUCatalog.updatableApps`, new `_loadStore` | One read of `sys_store_app` (ordered by name) gives the index, the Wizard list and the up-to-date count; `updateImpact(scopes, store)` reuses it. Same conditions as the two 0.5 queries: a NULL boolean is neither true nor false. | `sys_store_app` queries 3 → 1. Instance: 937 up to date and the same list/impact hashes as before; time ~160 ms before and after (the full scan dominates). |
+| P2 ✔ | `NPUCatalog._suiteImpact` | Members of every chosen config in one `suite_config IN` query (chunks of 400), grouped in memory. | m2m queries: one per suite family → 1. |
+| P3 ✔ | `NPUStoreSync.progress`, `NPUBase._platformProps`, `_syncRunning(rec)` | Both platform properties in one `nameIN` query; `_syncRunning` reuses the record. The state read stays (S13 moves it to a table in 0.7). | `sys_properties` reads per poll 4 → 2. Instance: 6 → 3 ms. |
+| P4 ✔ | `NPUCatalog.updateImpact` | Only the exact `scope@version` pairs the walk looks up are read, level by level (`scope IN ^ version IN`, chunks of 400): `root@latest`, then `dep@minVersion` for deps that are not `com.*`, installed and active, and above the installed version. Superset of what the walk visits, so the result is the same. New `truncated` when a read cap (`sys_store_app`, `sys_app_version`, suite members, depth 12) is hit, with a warning. | Harness fixture: `sys_app_version` rows 39 → 8 (queries 2 → 4: one per level of pairs). Same result as 0.5 on the fixture and on 200 random graphs. Instance: only 4 installed apps have a `sys_app_version` row for their latest version, so no measurable difference there. |
+| P5 ✔ | `NPUReconciler.run`, new `_reverifyCandidates` | No worker read without active rows. One query for both re-verify passes: (A or B) and (A or C) inside the 7-day window, where A = closed in the last 6 h, B = cancelled, C = with pid; newest first, cap 600 with a warning. | Idle run: queries 5 → 2. Instance: 9 → 5 ms. Same rows re-checked as 0.5. |
+| P6 ✔ | `NPUReconciler.run`, new `NPUQueueHealth.treesLastUpdated` | The stalled running operations of one run are checked with one shared level walk (`NPUBase._trackerLevels`) instead of `opTree` per row. **Decided 2026-12-21:** a truncated tree (over `QH_TREE_CAP` nodes or `QH_TREE_DEPTH` levels) does not close the row (before: the newest of the nodes read). `opTree` is unchanged (release). | 3 stalled rows: tracker queries 14 → 5. |
+| P7 ✔ | `NPUInstallLog._dependencyTreeForBatch` | Level walk on `_trackerLevels`: `parent IN` in chunks of 400; the 5,000-node cap is per level, summed over chunks. | 450 roots: largest IN list 450 → 400, same tree as 0.5. |
+| P8 ✔ | `NPUInstallLog.failRows` | Queued rows with no pid and an empty message: one `updateMultiple` per chunk with that condition and one CAS token, then one read of the token for the winners. Rows with a claim keep the per-row CAS (a claim written after the read must win). Without `u_cas_token`: per row. | 104 rows: log DB calls 205 → 7, same outcome. |
+| PN2 ✔ | `NPUCatalog.inFlightApps` | The pending/running root branch is bounded to `TRACKER_WINDOW_DAYS` = 7 days (`sys_created_on>=javascript:gs.daysAgoStart(7)`). The level walks are not bounded: no measurable gain (below). `_findRootOperation` was already bounded; its `detail_message CONTAINS` stays (the tracker has no app field). | Instance (13,417 trackers, 171 roots): every tracker query 1–2 ms with or without a date bound; `sys_index` lists no index for the table. The encoded `javascript:` condition counts the same as `addQuery` (24 roots in 7 days). |
+| PN3 (part) | `NPUInstallLog.listBatches` | Batches with a record come from the batch table (last 20 of the owner, any date); the log aggregate covers only legacy batches of the last `LIST_WINDOW_DAYS` = 90 days. | Instance: the same 8 batches, order and states as the 0.5 rule; ~4 ms. |
+
+**Found during implementation.** The first deploy of P1 counted 1,352 up-to-date apps instead of 937: 415 active `sys_store_app` rows have `update_available` NULL, which the 0.5 condition `update_available=false` does not match. Fixed the same day (`_isFalse`, harness test with NULL values), NPUCatalog redeployed, hashes equal to the baseline. In `_reverifyPass` an `if (!finals)` on an array was replaced before the deploy (v1 §15.17).
+
+**Deployed:** `NPUBase`, `NPUCatalog` (twice), `NPUInstallLog`, `NPUQueueHealth`, `NPUReconciler`, `NPUStoreSync`, verified by length and SHA-256 against `src/`; bundle attachments deleted. The 6 `MetricBase Dashboard Stats` entries the platform captured into the set were moved to Default (approved 2026-12-21): the set holds exactly the 6 Script Include entries.
+
+**Verified:** `tools/check.js`; `tools/harness.js` 91/91 (25 new). Harness additions: query and row counter per table, parity tests that load the 0.5 modules from commit `9efa81d` with `git show` and compare results and query counts, comparison operators and `javascript:gs.<fn>(n)` in `addEncodedQuery`, default `sys_created_on`. Instance, read-only before and after the deploy (`.playwright-mcp/bg_measure_06.js`, `bg_verify_06.js`): results and hashes above, the 130-row batch status unchanged (14 ms, 32,981 bytes, the PN1 baseline), the install log not written (count and SUM of `sys_mod_count` unchanged), the monitor job runs without warnings or errors.
+
 ---
 
 ## 6. Data model changes (summary)
@@ -370,7 +392,7 @@ On `release/2.0`. New update set *Now Plugin Updater 2.0.0 - Phase 0.5* (`11ea21
 | `u_plugin_updater_batch` | ✔ Created in step 0.3 (§5.7). New in Phase 0 (O1, schema confirmed 2026-12-21): `u_batch_id` (String, unique, = log `u_session_id`), `u_owner` (ref `sys_user`), `u_state` (choice `scheduled`/`running`/`complete`/`partial`/`failed`/`cancelled`), `u_started_on`, `u_ended_on`, counters `u_total`/`u_complete`/`u_failed`/`u_cancelled` (updated by every reconciliation), `u_relaunch_of` (ref batch). Phases 2–5 add `u_target_instance`, `u_fleet_run`, `u_schedule`, `u_preflight`. Legacy 1.7.2 batches without a record are read by grouping the log (no back-fill script). |
 | Release audit table | New (SEC1) |
 | Viewer role + ACLs | New (RO1) |
-| Properties | `npu.remote.allowed_hosts`, `npu.fleet.snapshot_minutes`, `npu.fleet.live_refresh_seconds`, `npu.preflight.max_sync_age_hours`, `npu.log.retention_months` (names TBD) |
+| Properties | `npu.remote.allowed_hosts`, `npu.fleet.snapshot_minutes`, `npu.fleet.live_refresh_seconds`, `npu.preflight.max_sync_age_hours`, names TBD; no retention property (PN3, decided 2026-12-21) |
 | Scheduled Jobs | Fleet snapshot job (new); monitor job extended to remote rows |
 | Script Includes | ✔ Split per AR1 (step 0.3, §5.7) |
 

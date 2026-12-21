@@ -216,20 +216,44 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
     // listBatches — recent distinct batches for the current user (most recent 20),
     // each with app count and outcome so the selector is readable at a glance.
     // v1.4.0: una GlideAggregate raggruppata al posto della scansione di 3000 righe.
-    listBatches: function() {
-        var order = [];
+    // 2.0 (PN3) — i batch con un record si leggono dalla tabella dei batch (gli
+    // ultimi 20 dell'utente, a qualsiasi data). L'aggregato sul log, che fino alla
+    // 0.5 raggruppava TUTTE le righe dell'utente, serve solo ai batch legacy senza
+    // record ed e' limitato agli ultimi LIST_WINDOW_DAYS giorni.
+    LIST_WINDOW_DAYS: 90,
 
-        // Ordine e data: un aggregato sul log, come in 1.7.2 (copre anche i batch
-        // legacy senza record).
+    listBatches: function() {
+        var order = [], meta = {};
+
+        if (this._batchTableOk()) {
+            var bt = new GlideRecord(this.BATCH_TABLE);
+            bt.addQuery('u_owner', gs.getUserID());
+            bt.orderByDesc('u_started_on');
+            bt.setLimit(20);
+            bt.query();
+            while (bt.next()) {
+                var bk = '' + (bt.getValue('u_batch_id') || '');
+                if (!bk || meta.hasOwnProperty(bk)) { continue; }
+                var tot = parseInt(bt.getValue('u_total'), 10) || 0;
+                var cmp = parseInt(bt.getValue('u_complete'), 10) || 0;
+                var fl  = parseInt(bt.getValue('u_failed'), 10) || 0;
+                var cn  = parseInt(bt.getValue('u_cancelled'), 10) || 0;
+                meta[bk] = { total: tot, failed: fl, active: Math.max(0, tot - cmp - fl - cn), complete: cmp, cancelled: cn };
+                order.push({ batch: bk, when: '' + (bt.getValue('u_started_on') || bt.getValue('sys_created_on') || '') });
+            }
+        }
+
+        // Batch legacy: aggregato sul log, nella finestra.
         var ag = new GlideAggregate(this.LOG_TABLE);
         ag.addQuery('u_triggered_by', gs.getUserID());
         ag.addNotNullQuery('u_session_id');
+        ag.addQuery('sys_created_on', '>=', gs.daysAgoStart(this.LIST_WINDOW_DAYS));
         ag.groupBy('u_session_id');
         ag.addAggregate('MAX', 'sys_created_on');
         ag.query();
         while (ag.next()) {
             var b = '' + (ag.getValue('u_session_id') || '');
-            if (!b) { continue; }
+            if (!b || meta.hasOwnProperty(b)) { continue; }
             order.push({ batch: b, when: '' + ag.getAggregate('MAX', 'sys_created_on') });
         }
         // v1.6.6 — ordinamento esplicito: la direzione di orderByAggregate non e'
@@ -241,23 +265,6 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         order = order.slice(0, 20);
         var keys = [];
         for (var i = 0; i < order.length; i++) { keys.push(order[i].batch); }
-
-        // 2.0 — conteggi dal record del batch quando c'e'.
-        var meta = {};
-        if (keys.length && this._batchTableOk()) {
-            var br = new GlideRecord(this.BATCH_TABLE);
-            br.addQuery('u_batch_id', 'IN', keys.join(','));
-            br.setLimit(keys.length);
-            br.query();
-            while (br.next()) {
-                var tot = parseInt(br.getValue('u_total'), 10) || 0;
-                var cmp = parseInt(br.getValue('u_complete'), 10) || 0;
-                var fl  = parseInt(br.getValue('u_failed'), 10) || 0;
-                var cn  = parseInt(br.getValue('u_cancelled'), 10) || 0;
-                meta['' + br.getValue('u_batch_id')] = { total: tot, failed: fl, active: Math.max(0, tot - cmp - fl - cn),
-                    complete: cmp, cancelled: cn };
-            }
-        }
 
         // Batch legacy (senza record): un solo passaggio aggregato per stato.
         var legacy = [];
@@ -467,53 +474,36 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         var res = { byRoot: byRoot, truncated: false };
         if (!rootIds || !rootIds.length) { return res; }
 
-        var owner = {};    // trackerId -> progressId radice di appartenenza
-        var frontier = [];
+        var roots = [];
         for (var i = 0; i < rootIds.length; i++) {
             var rid = this._sysId(rootIds[i]);
             if (!rid) { continue; }
             byRoot[rid] = {};
-            owner[rid] = rid;
-            frontier.push(rid);
+            roots.push(rid);
         }
-        if (!frontier.length) { return res; }
+        if (!roots.length) { return res; }
 
         var re = /^Installing application ([A-Za-z0-9_.]+):(.+)$/;
         var stMap = { 0: 'queued', 1: 'installing', 2: 'complete', 3: 'failed', 4: 'cancelled' };
-        var depth = 0;
 
         // Una query per livello: parent IN (tutti i nodi del livello precedente).
-        while (frontier.length && depth < 8) {
-            var gr = new GlideRecord('sys_execution_tracker');
-            gr.addQuery('parent', 'IN', frontier.join(','));
-            gr.setLimit(5000);
-            gr.query();
-            var next = [], levelCount = 0;
-            while (gr.next()) {
-                levelCount++;
-                var childId  = gr.getUniqueValue();
-                var parentId = gr.getValue('parent');
-                var rootOf   = owner[parentId];
-                if (!rootOf) { continue; }
-                owner[childId] = rootOf;
-                next.push(childId);
-
-                var m = re.exec(gr.getValue('name') || '');
-                if (!m) { continue; }
-                var depScope = m[1];
-                if (byRoot[rootOf][depScope]) { continue; }  // primo nodo vince
-                byRoot[rootOf][depScope] = {
-                    scope:   depScope,
-                    version: m[2],
-                    status:  stMap.hasOwnProperty(parseInt(gr.getValue('state'), 10))
-                                ? stMap[parseInt(gr.getValue('state'), 10)] : 'queued',
-                    pct:     parseInt(gr.getValue('percent_complete'), 10) || 0
-                };
-            }
-            if (levelCount >= 5000) { res.truncated = true; }
-            frontier = next;
-            depth++;
-        }
+        // 2.0 (P7) — la lista e' spezzata in blocchi da IN_CHUNK (NPUBase._trackerLevels):
+        // fino alla 0.5 un livello poteva produrre un unico IN fino a 5000 id. Il
+        // tetto di 5000 nodi vale per livello, sommato sui blocchi.
+        var lv = this._trackerLevels(roots, { depth: 8, levelCap: 5000, onNode: function(gr, rootOf) {
+            var m = re.exec(gr.getValue('name') || '');
+            if (!m) { return; }
+            var depScope = m[1];
+            if (byRoot[rootOf][depScope]) { return; }  // primo nodo vince
+            byRoot[rootOf][depScope] = {
+                scope:   depScope,
+                version: m[2],
+                status:  stMap.hasOwnProperty(parseInt(gr.getValue('state'), 10))
+                            ? stMap[parseInt(gr.getValue('state'), 10)] : 'queued',
+                pct:     parseInt(gr.getValue('percent_complete'), 10) || 0
+            };
+        } });
+        res.truncated = lv.truncated;
         return res;
     },
 
@@ -818,10 +808,46 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         var rows = [];
         while (gr.next()) { rows.push(this.snap(gr)); }
         var failed = 0, skipped = ids.length - rows.length, touched = {};
+        // 2.0 (P8) — fino alla 0.5 ogni riga costava un updateMultiple e una
+        // rilettura (casRow), fino a 1000 righe. Ora le righe in attesa SENZA
+        // messaggio (il caso normale: sessione scaduta prima del claim) sono scritte
+        // in un solo updateMultiple per blocco, con la stessa condizione del CAS per
+        // riga (queued, nessun pid, messaggio vuoto) e un unico token: i vincitori
+        // sono le righe che rileggono quel token. Le righe con un messaggio (claim
+        // di lancio) restano sul CAS per riga, perche' un claim scritto dopo
+        // l'istantanea deve far perdere la scrittura. Senza u_cas_token: per riga.
+        var bulk = [], single = [];
         for (var j = 0; j < rows.length; j++) {
             var r = rows[j];
             if (r.status !== 'queued' || r.pid) { skipped++; continue; }
-            if (this.casRow(r, { u_status: 'failed', u_error_message: msg, u_percent_complete: 100, u_completed_at: new GlideDateTime() })) { failed++; touched[r.batch] = true; }
+            if (!r.msg && this._casTokenOk()) { bulk.push(r.id); } else { single.push(r); }
+        }
+        if (bulk.length) {
+            var tok = '' + gs.generateGUID(), when = new GlideDateTime();
+            for (var c = 0; c < bulk.length; c += this.IN_CHUNK) {
+                var u = new GlideRecord(this.LOG_TABLE);
+                u.addQuery('sys_id', 'IN', bulk.slice(c, c + this.IN_CHUNK).join(','));
+                u.addQuery('u_status', 'queued');
+                u.addNullQuery('u_progress_id');
+                u.addNullQuery('u_error_message');
+                u.setValue('u_status', 'failed');
+                u.setValue('u_error_message', msg);
+                u.setValue('u_percent_complete', 100);
+                u.setValue('u_completed_at', when);
+                u.setValue('u_cas_token', tok);
+                u.updateMultiple();
+            }
+            var won = 0, w = new GlideRecord(this.LOG_TABLE);
+            w.addQuery('u_cas_token', tok);
+            w.setLimit(bulk.length);
+            w.query();
+            while (w.next()) { won++; touched['' + w.getValue('u_session_id')] = true; }
+            failed += won;
+            skipped += bulk.length - won;
+        }
+        for (var s = 0; s < single.length; s++) {
+            var r1 = single[s];
+            if (this.casRow(r1, { u_status: 'failed', u_error_message: msg, u_percent_complete: 100, u_completed_at: new GlideDateTime() })) { failed++; touched[r1.batch] = true; }
             else { skipped++; }
         }
         this.refreshBatches(touched);

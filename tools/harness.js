@@ -28,6 +28,7 @@ function table(name) { if (!DB[name]) { DB[name] = []; } return DB[name]; }
 var idSeq = 0;
 function newId() { idSeq++; var h = idSeq.toString(16); return ('00000000000000000000000000000000' + h).slice(-32); }
 function put(name, rec) { rec.sys_id = rec.sys_id || newId(); rec.sys_updated_on = rec.sys_updated_on || NOW;
+    if (rec.sys_created_on === undefined) { rec.sys_created_on = NOW; }
     if (rec.sys_mod_count === undefined) { rec.sys_mod_count = '0'; } table(name).push(rec); return rec; }
 function bump(r) { r.sys_mod_count = '' + ((parseInt(r.sys_mod_count, 10) || 0) + 1); r.sys_updated_on = NOW; }
 
@@ -96,8 +97,14 @@ GlideRecord.prototype.setLimit = function(n) { this.lim = n; };
 GlideRecord.prototype.isValid = function() { return true; };
 GlideRecord.prototype.isValidField = function() { return true; };
 GlideRecord.prototype.chooseWindow = function(a, b) { this.win = [a, b]; };
+// 2.0 (step 0.6) — contatore delle letture e scritture al DB per tabella (P1-P8):
+// _select (query, updateMultiple, aggregati) e get.
+var QC = { n: 0, by: {}, rows: {} };
+function qcReset() { QC = { n: 0, by: {}, rows: {} }; }
+function qcHit(t) { QC.n++; QC.by[t] = (QC.by[t] || 0) + 1; }
 GlideRecord.prototype._select = function() {
     var self = this;
+    qcHit(this.t);
     var out = table(this.t).filter(function(r) { return self.conds.every(function(c) {
         if (c.enc) { return c.enc.some(function(g) { return g.every(function(x) { return match(r, x); }); }); }
         return c.any.some(function(x) { return match(r, x); }); }); });
@@ -112,12 +119,13 @@ GlideRecord.prototype._select = function() {
     }
     if (this.win) { out = out.slice(this.win[0], this.win[1]); }
     if (this.lim) { out = out.slice(0, this.lim); }
+    QC.rows[this.t] = (QC.rows[this.t] || 0) + out.length;
     return out;
 };
 GlideRecord.prototype.query = function() { this.rows = this._select(); this.i = -1; };
 GlideRecord.prototype.next = function() { this.i++; this.cur = this.rows[this.i] || null; return !!this.cur; };
 GlideRecord.prototype.hasNext = function() { return this.i + 1 < this.rows.length; };
-GlideRecord.prototype.get = function(id) { this.rows = table(this.t).filter(function(r) { return r.sys_id === id; }); this.i = -1; return this.next(); };
+GlideRecord.prototype.get = function(id) { qcHit(this.t); this.rows = table(this.t).filter(function(r) { return r.sys_id === id; }); this.i = -1; return this.next(); };
 GlideRecord.prototype.getValue = function(f) { var v = this.cur ? this.cur[f] : undefined; return (v === undefined || v === '') ? null : val(v); };
 GlideRecord.prototype.getDisplayValue = function(f) { return this.cur ? val(this.cur[f]) : ''; };
 GlideRecord.prototype.getUniqueValue = function() { return this.cur ? this.cur.sys_id : ''; };
@@ -136,6 +144,7 @@ GlideRecord.prototype.updateMultiple = function() {
 var getById = GlideRecord.prototype.get;
 GlideRecord.prototype.get = function(a, b) {
     if (arguments.length < 2) { return getById.call(this, a); }
+    qcHit(this.t);
     this.rows = table(this.t).filter(function(r) { return val(r[a]) === val(b); }).slice(0, 1); this.i = -1; return this.next();
 };
 GlideRecord.prototype.deleteRecord = function() {
@@ -159,6 +168,11 @@ GlideRecord.prototype.addEncodedQuery = function(q) {
             if ((m = c.match(/^([a-z_0-9.]+)ISNOTEMPTY$/))) { return { f: m[1], op: 'NOTNULL' }; }
             if ((m = c.match(/^([a-z_0-9.]+)ISEMPTY$/))) { return { f: m[1], op: 'NULL' }; }
             if ((m = c.match(/^([a-z_0-9.]+)IN(.*)$/))) { return { f: m[1], op: 'IN', v: m[2] }; }
+            // 2.0 (PN2) — confronti con un valore o con javascript:gs.<funzione>(n)
+            if ((m = c.match(/^([a-z_0-9.]+)(>=|<=|>|<)(.*)$/))) {
+                var js = m[3].match(/^javascript:gs\.([A-Za-z]+)\((\d+)\)$/);
+                return { f: m[1], op: m[2], v: js ? gs[js[1]](parseInt(js[2], 10)) : m[3] };
+            }
             if ((m = c.match(/^([a-z_0-9.]+)=(.*)$/))) { return { f: m[1], op: '=', v: m[2] }; }
             throw new Error('harness: unsupported encoded condition ' + c);
         });
@@ -368,7 +382,7 @@ test('listBatches carries the state (selector)', function() {
     row({ batch: 'b_l', status: 'complete', started: '2026-12-21 08:00:00' });
     row({ batch: 'b_l', status: 'cancelled', started: '2026-12-21 08:00:00' });
     table(LOG).forEach(function(x) { x.u_triggered_by = gs.getUserID(); x.sys_created_on = '2026-12-21 08:00:00'; });
-    put('u_plugin_updater_batch', { u_batch_id: 'b_l', u_total: '2', u_complete: '1', u_failed: '0', u_cancelled: '1' });
+    put('u_plugin_updater_batch', { u_batch_id: 'b_l', u_owner: gs.getUserID(), u_started_on: '2026-12-21 08:00:00', u_total: '2', u_complete: '1', u_failed: '0', u_cancelled: '1' });
     var log = new NPUInstallLog(); log._batchTableOk = function() { return true; }; log._fmtDateTime = function(x) { return x; };
     var b = log.listBatches().data.batches[0];
     eq(b.batch, 'b_l'); eq(b.state, 'partial'); eq(b.active, 0);
@@ -705,6 +719,347 @@ test('getBatchStatus on a batch without rows: not_found', function() {
 test('batch with rows: ok (control)', function() {
     row({ batch: 'b_here', status: 'complete', started: '2026-12-21 09:00:00' });
     eq(new NPUInstallLog().batchStatus('b_here', false, false, {}).ok, true);
+});
+
+// =============================================================================
+// Step 0.6a — performance P1-P8, PN2, PN3 (v200_spec.md §5.3, §5.4).
+// Parita': gli stessi dati passano dai moduli della 0.5 (commit 9efa81d, letti
+// con git show) e da quelli di src/; si confrontano risultato e numero di query.
+// =============================================================================
+var OLD_REV = '9efa81d', octx = null;
+try {
+    var cpx = require('child_process');
+    octx = vm.createContext({ GlideRecord: GlideRecord, GlideAggregate: GlideAggregate, GlideDateTime: GlideDateTime,
+        gs: gs, Class: Class, Object: Object, JSON: JSON, Math: Math, parseInt: parseInt, isNaN: isNaN, Error: Error, String: String, Number: Number, Array: Array });
+    ['NPUBase', 'NPUCatalog', 'NPUStoreSync', 'NPUInstallLog', 'NPUReconciler', 'NPUQueueHealth'].forEach(function(n) {
+        var src = cpx.execSync('git show ' + OLD_REV + ':src/script_include/' + n + '.js', { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+        vm.runInContext(src + '\nthis.' + n + ' = ' + n + ';', octx, { filename: 'old/' + n + '.js' });
+    });
+} catch (eOld) { octx = null; }
+function oldMod(n) { if (!octx) { throw new Error('old modules (' + OLD_REV + ') not available: git show failed'); } return octx[n]; }
+function J(o) { return JSON.stringify(o); }
+function measure(fn) { qcReset(); var out = fn(); var q = QC; qcReset(); return { out: out, q: q }; }
+function sa(o) { return put('sys_store_app', { sys_id: o.id || newId(), name: o.name || o.scope, scope: o.scope === undefined ? '' : o.scope,
+    version: o.v, latest_version: o.l || o.v, active: o.active === false ? 'false' : 'true',
+    update_available: o.upd ? 'true' : 'false', hide_on_ui: o.hide ? 'true' : 'false' }); }
+function av(scope, version, deps) { return put('sys_app_version', { scope: scope, version: version, dependencies: deps }); }
+function noImpactTrunc(r) { if (r && r.impact) { delete r.impact.truncated; } return r; }
+
+// Catalogo con radici, dipendenze, versioni storiche, cicli, com.*, scope non
+// installati, inattivi, nascosti, duplicati e senza scope; due famiglie di suite.
+function catalogFixture() {
+    sa({ scope: 'x_a', v: '1.0', l: '2.0', upd: true });
+    sa({ scope: 'x_b', v: '1.0', l: '1.1', upd: true });
+    sa({ scope: 'x_c', v: '1.0', l: '2.0', upd: true, hide: true });
+    sa({ scope: 'x_d', v: '1.0', l: '5.0', upd: true, active: false });
+    sa({ scope: 'x_e', v: '1.0' });
+    sa({ scope: 'x_e', v: '0.5', active: false });
+    sa({ scope: 'x_f', v: '1.0' });
+    sa({ scope: 'x_g', v: '1.0', active: false });
+    sa({ scope: '', name: 'No scope app', v: '1.0', l: '1.2', upd: true });
+    sa({ scope: 'x_u1', v: '3.0' }); sa({ scope: 'x_u2', v: '3.0', hide: true }); sa({ scope: 'x_u3', v: '3.0', active: false });
+    av('x_a', '2.0', 'x_e:2.0,com.glide.foo:1.0,x_g:3.0,x_notinstalled:1.0');
+    av('x_a', '1.0', 'x_f:9.0');
+    av('x_e', '2.0', 'x_f:2.0, x_a:2.0');
+    av('x_e', '1.5', 'x_f:5.0');
+    av('x_f', '2.0', 'x_e:3.0');
+    av('x_e', '3.0', 'x_f:2.0');
+    av('x_b', '1.1', 'x_f:1.5,x_e:1.0');
+    av('x_f', '1.5', '');
+    av('com.glide.foo', '1.0', 'x_f:9.0');
+    for (var h = 0; h < 30; h++) { av('x_f', '0.' + h, 'x_e:9.' + h); }
+    var s1 = put('sys_suite_config', { name: 'Suite S', version: '1.0', compatible: 'true' });
+    var s2 = put('sys_suite_config', { name: 'Suite S', version: '1.2', compatible: 'true' });
+    var t3 = put('sys_suite_config', { name: 'Suite T', version: '3', compatible: 'true' });
+    put('sys_suite_config_app_version_m2m', { suite_config: s1.sys_id, app_scope: 'x_f', app_version: '9.9' });
+    put('sys_suite_config_app_version_m2m', { suite_config: s2.sys_id, app_scope: 'x_c', app_version: '2.0' });
+    put('sys_suite_config_app_version_m2m', { suite_config: s2.sys_id, app_scope: 'x_f', app_version: '1.2' });
+    put('sys_suite_config_app_version_m2m', { suite_config: t3.sys_id, app_scope: 'x_e', app_version: '1.9' });
+    put('sys_suite_config_app_version_m2m', { suite_config: t3.sys_id, app_scope: 'x_d', app_version: '5' });
+}
+function noWorkers() { var sh = { mods: {}, states: null }; sh.mods.reconciler = { liveInstallWorkers: function() { return []; } }; return sh; }
+
+console.log('\nP1 — sys_store_app read once for the Home');
+test('updatableApps: same apps, count and impact as 0.5; sys_store_app 3 queries -> 1', function() {
+    catalogFixture();
+    var o = measure(function() { return new (oldMod('NPUCatalog'))(undefined, noWorkers()).updatableApps(); });
+    var n = measure(function() { return new NPUCatalog(undefined, noWorkers()).updatableApps(); });
+    eq(J(noImpactTrunc(n.out)), J(o.out), 'result');
+    eq(o.q.by.sys_store_app, 3, 'old sys_store_app queries'); eq(n.q.by.sys_store_app, 1, 'new sys_store_app queries');
+    eq(n.out.appsUpToDate, 3, 'up to date: x_e, x_f, x_u1 (active, visible, no update)');
+    console.log('       sys_store_app queries ' + o.q.by.sys_store_app + ' -> ' + n.q.by.sys_store_app + ', total ' + o.q.n + ' -> ' + n.q.n);
+});
+test('NULL booleans count as in the 0.5 queries (update_available NULL is neither list nor up to date)', function() {
+    catalogFixture();
+    put('sys_store_app', { scope: 'x_n1', name: 'Null update', version: '1.0', latest_version: '1.0', active: 'true', update_available: '', hide_on_ui: 'false' });
+    put('sys_store_app', { scope: 'x_n2', name: 'Null hide', version: '1.0', latest_version: '2.0', active: 'true', update_available: 'true', hide_on_ui: '' });
+    var o = new (oldMod('NPUCatalog'))(undefined, noWorkers()).updatableApps();
+    var n = new NPUCatalog(undefined, noWorkers()).updatableApps();
+    eq(n.appsUpToDate, o.appsUpToDate, 'up to date'); eq(J(n.apps), J(o.apps), 'apps');
+    // Valori '1'/'0' (come li restituisce la piattaforma): contati. L'emulazione non
+    // traduce true in '1' nelle query, quindi qui non c'e' il confronto con la 0.5.
+    put('sys_store_app', { scope: 'x_n3', name: 'Numeric', version: '1.0', latest_version: '1.0', active: '1', update_available: '0', hide_on_ui: '0' });
+    eq(new NPUCatalog(undefined, noWorkers()).updatableApps().appsUpToDate, n.appsUpToDate + 1, 'numeric booleans');
+});
+test('the impact carries truncated:false, true when the store cap is reached', function() {
+    catalogFixture();
+    var c = new NPUCatalog(undefined, noWorkers());
+    eq(c.updateImpact('').truncated, false);
+    c.STORE_CAP = 3;
+    eq(c.updateImpact('').truncated, true);
+    ok(logLines.some(function(l) { return l.indexOf('W [PluginUpdater] sys_store_app: 3 rows read') === 0; }), 'warning');
+});
+
+console.log('\nP2 — suite members in one query');
+test('suite impact equal to 0.5; m2m queries 2 -> 1', function() {
+    catalogFixture();
+    var o = measure(function() { return new (oldMod('NPUCatalog'))(undefined, noWorkers()).updateImpact(''); });
+    var n = measure(function() { return new NPUCatalog(undefined, noWorkers()).updateImpact(''); });
+    eq(J(n.out.suite), J(o.out.suite), 'suite');
+    ok(n.out.suite && n.out.suite.apps.length === 3, 'three members with impact: x_c (hidden), x_f 1.2, x_e 1.9 (x_d inactive, x_f 9.9 of the older config ignored)');
+    eq(o.q.by.sys_suite_config_app_version_m2m, 2, 'old'); eq(n.q.by.sys_suite_config_app_version_m2m, 1, 'new');
+});
+
+console.log('\nP3 — Store sync progress');
+function syncProps(pct, upd) {
+    put('sys_properties', { name: 'sn_appclient.apps_sync_progress', value: pct, sys_updated_on: upd || NOW });
+    put('sys_properties', { name: 'sn_appclient.apps_last_sync_time', value: '2026-12-21 09:00:00' });
+    put('sys_properties', { name: 'x_npu.sync_runtime_state', value: J({ state: 'done', startedAt: '2026-12-21 08:58:00', finishedAt: '2026-12-21 09:00:00', message: '', by: 'admin' }) });
+}
+test('idle: same answer as 0.5, sys_properties reads 4 -> 2', function() {
+    syncProps('0');
+    var o = measure(function() { return new (oldMod('NPUStoreSync'))().progress(); });
+    var n = measure(function() { return new NPUStoreSync().progress(); });
+    eq(J(n.out), J(o.out), 'result');
+    eq(o.q.by.sys_properties, 4, 'old'); eq(n.q.by.sys_properties, 2, 'new');
+});
+test('external platform sync at 40%: same answer as 0.5 (running, external)', function() {
+    syncProps('40');
+    var o = new (oldMod('NPUStoreSync'))().progress(), n = new NPUStoreSync().progress();
+    eq(J(n), J(o)); eq(n.data.running, true); eq(n.data.external, true); eq(n.data.pct, 40);
+});
+test('dead platform progress (2 h old) is not running, as 0.5', function() {
+    syncProps('20', '2026-12-21 08:00:00');
+    var o = new (oldMod('NPUStoreSync'))().progress(), n = new NPUStoreSync().progress();
+    eq(J(n), J(o)); eq(n.data.running, false);
+});
+
+console.log('\nP4 — dependency impact reads only the pairs the walk needs');
+test('impact equal to 0.5 for all roots and for selections', function() {
+    catalogFixture();
+    ['', 'x_a', 'x_b', 'x_a,x_b', 'x_e', 'x_c,x_a'].forEach(function(sel) {
+        var o = new (oldMod('NPUCatalog'))(undefined, noWorkers()).updateImpact(sel);
+        var n = new NPUCatalog(undefined, noWorkers()).updateImpact(sel);
+        delete n.truncated;
+        eq(J(n), J(o), 'selection "' + sel + '"');
+    });
+});
+test('x_a pulls x_e 3.0 and x_f 2.0 (highest requirement, cycle back to the root)', function() {
+    catalogFixture();
+    var d = new NPUCatalog(undefined, noWorkers()).updateImpact('x_a').dependenciesByRoot.x_a;
+    eq(J(d.map(function(x) { return x.scope + ':' + x.target; }).sort()), J(['x_e:3.0', 'x_f:2.0']));
+});
+test('sys_app_version rows read: fewer than 0.5 (no history, no com.*, no uninstalled scopes)', function() {
+    catalogFixture();
+    var o = measure(function() { return new (oldMod('NPUCatalog'))(undefined, noWorkers()).updateImpact(''); });
+    var n = measure(function() { return new NPUCatalog(undefined, noWorkers()).updateImpact(''); });
+    ok(n.q.rows.sys_app_version < o.q.rows.sys_app_version, 'rows ' + n.q.rows.sys_app_version + ' < ' + o.q.rows.sys_app_version);
+    console.log('       sys_app_version rows ' + o.q.rows.sys_app_version + ' -> ' + n.q.rows.sys_app_version + ', queries ' + o.q.by.sys_app_version + ' -> ' + n.q.by.sys_app_version);
+});
+test('random graphs: impact equal to 0.5 (200 cases)', function() {
+    var seed = 7;
+    function rnd(n) { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; }
+    for (var c = 0; c < 200; c++) {
+        reset();
+        var N = 3 + rnd(8), scopes = [];
+        for (var i = 0; i < N; i++) { scopes.push('x_s' + i); }
+        scopes.forEach(function(sc) {
+            var cur = 1 + rnd(3), lat = cur + rnd(2), act = rnd(6) > 0;
+            sa({ scope: sc, v: cur + '.0', l: lat + '.0', upd: lat > cur, active: act, hide: rnd(8) === 0 });
+            for (var v = 1; v <= 4; v++) {
+                var deps = [], nd = rnd(3);
+                for (var k = 0; k < nd; k++) { deps.push((rnd(7) === 0 ? 'com.x' : scopes[rnd(N)]) + ':' + (1 + rnd(4)) + '.0'); }
+                if (rnd(5) > 0) { av(sc, v + '.0', deps.join(',')); }
+            }
+        });
+        var sel = rnd(2) ? '' : scopes.filter(function() { return rnd(2) === 0; }).join(',');
+        var o = new (oldMod('NPUCatalog'))(undefined, noWorkers()).updateImpact(sel);
+        var n = new NPUCatalog(undefined, noWorkers()).updateImpact(sel);
+        delete n.truncated;
+        if (J(n) !== J(o)) { throw new Error('case ' + c + ' (sel "' + sel + '"): ' + J(n) + ' != ' + J(o)); }
+    }
+});
+
+console.log('\nP5 — monitor run with no active rows');
+test('idle run: queries 5 -> 2, no worker read', function() {
+    var o = measure(function() { return new (oldMod('NPUReconciler'))().run(''); });
+    var n = measure(function() { return new NPUReconciler().run(''); });
+    eq(J(n.out), J(o.out), 'result');
+    eq(o.q.n, 5, 'old queries'); eq(n.q.n, 2, 'new queries'); eq(n.q.by.sys_progress_worker || 0, 0, 'worker reads');
+});
+function reverifyFixture() {
+    var spec = [
+        ['failed',    true,  '2026-12-21 08:00:00'],   // 2 h, pid -> re-checked
+        ['failed',    true,  '2026-12-19 10:00:00'],   // 2 days -> no
+        ['cancelled', true,  '2026-12-18 10:00:00'],   // 3 days, pid -> re-checked
+        ['cancelled', true,  '2026-12-11 10:00:00'],   // 10 days -> no
+        ['cancelled', false, '2026-12-21 08:00:00'],   // 2 h, no pid -> read, S5 keeps it
+        ['failed',    false, '2026-12-21 09:00:00'],   // 1 h, no pid -> read, S5 keeps it
+        ['cancelled', true,  '2026-12-21 09:00:00'],   // 1 h, pid -> re-checked
+        ['failed',    true,  '2026-12-21 09:30:00', ''] // no target -> never
+    ];
+    return spec.map(function(x, i) {
+        var id = ('bbbb' + ('0000000000000000000000000000' + i).slice(-28));
+        put('sys_store_app', { sys_id: id, version: '2.0.0', latest_version: '2.0.0', active: 'true' });
+        return put(LOG, { u_session_id: 'b_rv', u_store_app_id: id, u_app_name: 'App ' + i, u_status: x[0],
+            u_target_version: x.length > 3 ? x[3] : '2.0.0', u_progress_id: x[1] ? 'f' + ('000000000000000000000000000000' + i).slice(-31) : '',
+            u_error_message: 'reason ' + i, u_started_at: x[2], u_completed_at: x[2] }).sys_id;
+    });
+}
+test('re-verify: same rows re-checked as 0.5, in 1 query instead of 3', function() {
+    var ids = reverifyFixture();
+    var o = measure(function() { return new (oldMod('NPUReconciler'))().run(''); });
+    var oldSt = ids.map(function(id) { return table(LOG).filter(function(r) { return r.sys_id === id; })[0].u_status; });
+    reset(); ids = reverifyFixture();
+    var n = measure(function() { return new NPUReconciler().run(''); });
+    var newSt = ids.map(function(id) { return table(LOG).filter(function(r) { return r.sys_id === id; })[0].u_status; });
+    eq(J(newSt), J(oldSt), 'statuses');
+    eq(J(newSt), J(['complete', 'failed', 'complete', 'cancelled', 'cancelled', 'failed', 'complete', 'failed']), 'expected statuses');
+    eq(n.out.finalized, o.out.finalized, 'finalized');
+    console.log('       log reads in the re-verify ' + o.q.by[LOG] + ' -> ' + n.q.by[LOG] + ' (whole run, incl. writes and _newerRow)');
+});
+test('re-verify cap: warning when 600 final rows are read', function() {
+    for (var i = 0; i < 610; i++) { put(LOG, { u_session_id: 'b_cap', u_store_app_id: APP, u_status: 'failed', u_target_version: '9.0.0', u_completed_at: '2026-12-21 09:00:00' }); }
+    eq(new NPUReconciler()._reverifyCandidates('').length, 600);
+    ok(logLines.some(function(l) { return l.indexOf('W [PluginUpdater] re-verify: 600 final rows read') === 0; }), 'warning');
+});
+
+console.log('\nP6 — stalled running operations: one tree walk for all rows');
+var CICD = 'CICDAppRepoService$CICDInstallWorker';
+function staleOp(i, childUpd, kids) {
+    var pid = 'c' + ('0000000000000000000000000000000' + i).slice(-31), app = 'dddd' + ('0000000000000000000000000000' + i).slice(-28);
+    put('sys_store_app', { sys_id: app, version: '1.0.0', latest_version: '2.0.0', active: 'true' });
+    put('sys_progress_worker', { sys_id: pid, name: CICD, state: 'running', sys_updated_on: '2026-12-19 10:00:00' });
+    put('sys_execution_tracker', { sys_id: pid, state: '1', parent: '', sys_updated_on: '2026-12-19 10:00:00' });
+    var c1 = put('sys_execution_tracker', { state: '1', parent: pid, sys_updated_on: '2026-12-19 10:00:00' });
+    put('sys_execution_tracker', { state: '1', parent: c1.sys_id, sys_updated_on: childUpd });
+    for (var k = 0; k < (kids || 0); k++) { put('sys_execution_tracker', { state: '1', parent: pid, sys_updated_on: '2026-12-19 10:00:00' }); }
+    return put(LOG, { u_session_id: 'b_st', u_store_app_id: app, u_app_name: 'Stale ' + i, u_status: 'installing', u_target_version: '2.0.0',
+        u_progress_id: pid, u_started_at: '2026-12-19 09:00:00' }).sys_id;
+}
+function statusOf(id) { return table(LOG).filter(function(r) { return r.sys_id === id; })[0].u_status; }
+test('grandchild updated 1 h ago: row kept, as 0.5', function() {
+    var id = staleOp(1, '2026-12-21 09:00:00');
+    new (oldMod('NPUReconciler'))().run(''); var o = statusOf(id);
+    reset(); id = staleOp(1, '2026-12-21 09:00:00');
+    new NPUReconciler().run(''); eq(statusOf(id), o); eq(o, 'installing');
+});
+test('whole tree stalled: row finalized by the version rule, as 0.5', function() {
+    var id = staleOp(1, '2026-12-19 10:00:00');
+    new (oldMod('NPUReconciler'))().run(''); var o = statusOf(id);
+    reset(); id = staleOp(1, '2026-12-19 10:00:00');
+    new NPUReconciler().run(''); eq(statusOf(id), o); eq(o, 'failed');
+});
+test('3 stalled rows: tracker queries in the walk shared (old opTree per row)', function() {
+    for (var i = 1; i <= 3; i++) { staleOp(i, '2026-12-21 09:00:00'); }
+    var o = measure(function() { return new (oldMod('NPUReconciler'))().run(''); });
+    reset(); for (var j = 1; j <= 3; j++) { staleOp(j, '2026-12-21 09:00:00'); }
+    var n = measure(function() { return new NPUReconciler().run(''); });
+    ok(n.q.by.sys_execution_tracker < o.q.by.sys_execution_tracker, 'tracker queries ' + n.q.by.sys_execution_tracker + ' < ' + o.q.by.sys_execution_tracker);
+    console.log('       sys_execution_tracker queries ' + o.q.by.sys_execution_tracker + ' -> ' + n.q.by.sys_execution_tracker);
+});
+test('truncated tree (over 500 nodes): row not closed (decision 2026-12-21)', function() {
+    var id = staleOp(1, '2026-12-19 10:00:00', 520);
+    new NPUReconciler().run('');
+    eq(statusOf(id), 'installing');
+});
+
+console.log('\nP7 — dependency tree in IN chunks of 400');
+function treeFixture(nRoots) {
+    var roots = [];
+    for (var i = 0; i < nRoots; i++) {
+        var r = put('sys_execution_tracker', { state: '2', parent: '', name: 'root' });
+        var c = put('sys_execution_tracker', { state: '2', parent: r.sys_id, name: 'Installing application x_dep' + (i % 7) + ':1.' + i, percent_complete: '100' });
+        put('sys_execution_tracker', { state: '1', parent: c.sys_id, name: 'Installing application x_sub' + (i % 3) + ':2.0', percent_complete: '40' });
+        roots.push(r.sys_id);
+    }
+    return roots;
+}
+test('450 roots: same tree as 0.5, no IN list above 400', function() {
+    var roots = treeFixture(450);
+    var o = new (oldMod('NPUInstallLog'))()._dependencyTreeForBatch(roots);
+    var maxIn = 0, orig = GlideRecord.prototype.addQuery;
+    GlideRecord.prototype.addQuery = function(f, op, v) { if (('' + op).toUpperCase() === 'IN' && this.t === 'sys_execution_tracker') { maxIn = Math.max(maxIn, ('' + v).split(',').length); } return orig.apply(this, arguments); };
+    var n;
+    try { n = measure(function() { return new NPUInstallLog()._dependencyTreeForBatch(roots); }); }
+    finally { GlideRecord.prototype.addQuery = orig; }
+    eq(J(n.out), J(o), 'tree');
+    ok(maxIn <= 400, 'largest IN ' + maxIn);
+    console.log('       largest IN list 450 -> ' + maxIn + ', tracker queries ' + n.q.by.sys_execution_tracker);
+});
+test('level cap 5000 summed over chunks: truncated', function() {
+    var r = put('sys_execution_tracker', { state: '2', parent: '', name: 'root' });
+    for (var i = 0; i < 5001; i++) { put('sys_execution_tracker', { state: '2', parent: r.sys_id, name: 'n' + i }); }
+    eq(new NPUInstallLog()._dependencyTreeForBatch([r.sys_id]).truncated, true);
+});
+
+console.log('\nP8 — failRows in one conditional write');
+function failFixture() {
+    var ids = [];
+    for (var i = 0; i < 100; i++) { ids.push(row({ batch: 'b_f', status: 'queued', started: '2026-12-21 09:00:00' }).sys_id); }
+    ids.push(row({ batch: 'b_f', status: 'queued', msg: 'Launching (claim) 2026-12-21 09:59:00 UTC', started: '2026-12-21 09:00:00' }).sys_id);
+    ids.push(row({ batch: 'b_g', status: 'queued', msg: 'Launching (claim) 2026-12-21 09:58:00 UTC', started: '2026-12-21 09:00:00' }).sys_id);
+    ids.push(row({ batch: 'b_f', status: 'queued', pid: 'e0000000000000000000000000000001', started: '2026-12-21 09:00:00' }).sys_id);
+    ids.push(row({ batch: 'b_f', status: 'complete', started: '2026-12-21 09:00:00' }).sys_id);
+    return ids;
+}
+test('104 rows: same outcome as 0.5; DB calls on the log 200+ -> under 10', function() {
+    var ids = failFixture();
+    var o = measure(function() { return new (oldMod('NPUInstallLog'))().failRows(ids.join(','), 'Session expired'); });
+    var oldSt = J(table(LOG).map(function(r) { return r.u_status + '|' + r.u_error_message; }));
+    reset(); ids = failFixture();
+    var n = measure(function() { return new NPUInstallLog().failRows(ids.join(','), 'Session expired'); });
+    eq(J(n.out), J(o.out), 'result'); eq(n.out.data.failed, 102); eq(n.out.data.skipped, 2);
+    eq(J(table(LOG).map(function(r) { return r.u_status + '|' + r.u_error_message; })), oldSt, 'rows');
+    ok(o.q.by[LOG] > 200 && n.q.by[LOG] < 10, 'log calls ' + o.q.by[LOG] + ' -> ' + n.q.by[LOG]);
+    console.log('       log DB calls ' + o.q.by[LOG] + ' -> ' + n.q.by[LOG]);
+});
+test('without u_cas_token: per-row path, same outcome', function() {
+    var ids = failFixture();
+    var log = new NPUInstallLog(); log._casTokenOk = function() { return false; };
+    var r = log.failRows(ids.join(','), 'Session expired');
+    eq(r.data.failed, 102); eq(r.data.skipped, 2);
+});
+test('a row claimed after the read is not overwritten (bulk condition: empty message)', function() {
+    var a = row({ batch: 'b_f', status: 'queued', started: '2026-12-21 09:00:00' });
+    var log = new NPUInstallLog(), snapFn = log.snap;
+    // la riga viene "claimata" da un altro browser subito dopo la lettura di failRows
+    log.snap = function(gr) { var s0 = snapFn.call(this, gr); get(a).u_error_message = 'Launching (claim) 2026-12-21 09:59:30 UTC'; return s0; };
+    var r = log.failRows(a.sys_id, 'Session expired');
+    eq(r.data.failed, 0); eq(r.data.skipped, 1); eq(get(a).u_status, 'queued');
+});
+
+console.log('\nPN2 — in-flight roots bounded to 7 days');
+test('running root created 8 days ago ignored, 2 days ago kept', function() {
+    var APP2 = 'aaaa0000000000000000000000000002';
+    put('sys_execution_tracker', { state: '1', type: 'sys.applifecycle.operation', parent: '', sys_created_on: '2026-12-13 10:00:00',
+        detail_message: 'operation=app_install, app=' + APP + ', version=2.0.0' });
+    put('sys_execution_tracker', { state: '1', type: 'sys.applifecycle.operation', parent: '', sys_created_on: '2026-12-19 10:00:00',
+        detail_message: 'operation=app_install, app=' + APP2 + ', version=2.0.0' });
+    var l = new NPUCatalog(undefined, noWorkers()).inFlightApps();
+    eq(l.length, 1); eq(l[0].appId, APP2);
+});
+
+console.log('\nPN3 — batch selector');
+test('record batch older than 90 days listed; legacy batch older than 90 days not; recent legacy listed', function() {
+    put('u_plugin_updater_batch', { u_batch_id: 'b_rec', u_owner: gs.getUserID(), u_started_on: '2026-08-01 10:00:00', u_total: '1', u_complete: '1', u_failed: '0', u_cancelled: '0' });
+    put(LOG, { u_session_id: 'b_rec', u_triggered_by: gs.getUserID(), u_status: 'complete', sys_created_on: '2026-08-01 10:00:00' });
+    put(LOG, { u_session_id: 'b_oldleg', u_triggered_by: gs.getUserID(), u_status: 'complete', sys_created_on: '2026-08-01 10:00:00' });
+    put(LOG, { u_session_id: 'b_newleg', u_triggered_by: gs.getUserID(), u_status: 'complete', sys_created_on: '2026-12-11 10:00:00' });
+    put('u_plugin_updater_batch', { u_batch_id: 'b_other', u_owner: 'someoneelse0000000000000000000000', u_started_on: '2026-12-20 10:00:00', u_total: '1', u_complete: '1', u_failed: '0', u_cancelled: '0' });
+    var log = new NPUInstallLog(); log._batchTableOk = function() { return true; }; log._fmtDateTime = function(x) { return x; };
+    var keys = log.listBatches().data.batches.map(function(b) { return b.batch; });
+    eq(J(keys), J(['b_newleg', 'b_rec']));
 });
 
 console.log('\n' + (count - failures) + '/' + count + ' passed');

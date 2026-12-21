@@ -68,6 +68,12 @@ NPUBase.prototype = {
     // §4.6). Non la chiude nessun automatismo: Cancel queued puo' annullarne la
     // riga e inFlightApps non la conta piu' come installazione in corso.
     PENDING_STALE_HOURS: 72,
+    // 2.0 (PN2) — finestra delle operazioni radice pending/running lette da
+    // inFlightApps: un'operazione 'running' creata da piu' di 7 giorni e' ferma,
+    // e la mostra la scheda della coda (blocked), non il Wizard.
+    TRACKER_WINDOW_DAYS: 7,
+    // Blocchi delle liste "IN" (come loadOps).
+    IN_CHUNK: 400,
 
     // ---- helper comuni ----
     // sys_id presi dal client: solo 32 caratteri esadecimali (niente encoded query injection).
@@ -122,6 +128,59 @@ NPUBase.prototype = {
         p.query();
         if (!p.next()) { return null; }
         return { value: '' + (p.getValue('value') || ''), updated: '' + (p.getValue('sys_updated_on') || '') };
+    },
+
+    // 2.0 (P3) — piu' property di piattaforma in UNA query: { nome: { value, updated } },
+    // senza la chiave se la property non esiste.
+    _platformProps: function(names) {
+        var out = {};
+        var p = new GlideRecord('sys_properties');
+        p.addQuery('name', 'IN', names.join(','));
+        p.setLimit(names.length * 2);
+        p.query();
+        while (p.next()) {
+            var n = '' + p.getValue('name');
+            if (out.hasOwnProperty(n)) { continue; }
+            out[n] = { value: '' + (p.getValue('value') || ''), updated: '' + (p.getValue('sys_updated_on') || '') };
+        }
+        return out;
+    },
+
+    // 2.0 (P6, P7) — visita per livelli dei tracker sotto un insieme di radici:
+    // una query per livello ("parent IN" a blocchi di IN_CHUNK), condivisa da
+    // tutte le radici. opts:
+    //   depth    — livelli da leggere;
+    //   levelCap — nodi massimi per livello (somma dei blocchi); raggiunto il
+    //              tetto il livello si ferma e truncated = true;
+    //   onNode(gr, rootId, level) — chiamata per ogni nodo (level da 0).
+    // Restituisce { truncated, frontier } (frontier = nodi dell'ultimo livello letto).
+    _trackerLevels: function(rootIds, opts) {
+        var owner = {}, frontier = [], truncated = false;
+        for (var i = 0; i < rootIds.length; i++) {
+            var rid = this._sysId(rootIds[i]);
+            if (rid && !owner.hasOwnProperty(rid)) { owner[rid] = rid; frontier.push(rid); }
+        }
+        for (var level = 0; level < opts.depth && frontier.length; level++) {
+            var next = [], levelCount = 0, full = false;
+            for (var c = 0; c < frontier.length && !full; c += this.IN_CHUNK) {
+                var gr = new GlideRecord('sys_execution_tracker');
+                gr.addQuery('parent', 'IN', frontier.slice(c, c + this.IN_CHUNK).join(','));
+                gr.setLimit(opts.levelCap - levelCount);
+                gr.query();
+                while (gr.next()) {
+                    levelCount++;
+                    var childId = '' + gr.getUniqueValue();
+                    var rootOf = owner['' + gr.getValue('parent')];
+                    if (!rootOf || owner.hasOwnProperty(childId)) { continue; }
+                    owner[childId] = rootOf;
+                    next.push(childId);
+                    opts.onNode(gr, rootOf, level);
+                }
+                if (levelCount >= opts.levelCap) { full = true; truncated = true; }
+            }
+            frontier = next;
+        }
+        return { truncated: truncated, frontier: frontier };
     },
 
     // Valori di sys_execution_tracker.state letti da sys_choice (lingua en),

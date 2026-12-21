@@ -173,6 +173,36 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
         return { root: root, nodes: nodes, lastUpdated: last, truncated: truncated };
     },
 
+    // 2.0 (P6) — ultimo aggiornamento dei NODI FIGLI di piu' alberi in una sola
+    // visita per livelli (NPUBase._trackerLevels), per il monitor. Restituisce
+    // { rootId: { lastMs, truncated } }. truncated: l'albero supera QH_TREE_CAP
+    // nodi o ha un livello oltre QH_TREE_DEPTH, quindi non e' verificabile (stessi
+    // limiti di opTree, che resta per lo sblocco). L'aggiornamento della radice lo
+    // conosce gia' il chiamante (worker e tracker radice).
+    treesLastUpdated: function(rootIds) {
+        var out = {}, count = {}, self = this;
+        for (var i = 0; i < rootIds.length; i++) {
+            var id = this._sysId(rootIds[i]);
+            if (id) { out[id] = { lastMs: 0, truncated: false, _last: '' }; count[id] = 1; }
+        }
+        var lv = this._trackerLevels(rootIds, { depth: this.QH_TREE_DEPTH + 1, levelCap: (this.QH_TREE_CAP + 1) * rootIds.length,
+            onNode: function(gr, rootOf, level) {
+                var o = out[rootOf];
+                if (level >= self.QH_TREE_DEPTH) { o.truncated = true; return; }   // un livello in piu' esiste
+                count[rootOf]++;
+                if (count[rootOf] > self.QH_TREE_CAP) { o.truncated = true; }
+                var u = '' + (gr.getValue('sys_updated_on') || '');
+                if (u > o._last) { o._last = u; }
+            } });
+        for (var k in out) {
+            if (!out.hasOwnProperty(k)) { continue; }
+            if (lv.truncated) { out[k].truncated = true; }
+            out[k].lastMs = out[k]._last ? new GlideDateTime(out[k]._last).getNumericValue() : 0;
+            delete out[k]._last;
+        }
+        return out;
+    },
+
     // Messaggi della coda NowMQ delle operazioni. waiting = non DELIVERED.
     _qhMessages: function(detail) {
         var out = { waiting: 0 };
