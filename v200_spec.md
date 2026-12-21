@@ -227,8 +227,8 @@ The result is shown in the confirm dialog and stored on the batch.
 ### 5.3 Deferred v1.7.2 findings (§19.15) — all re-confirmed present on 2026-12-21
 - Script Include: S8 ✔, S9 ✔, S10 ✔, S11 ✔, S12 ✔, S13, S14 ✔, S16 ✔, S17 ✔, S18 ✔, S19 ✔ (not reachable), S20 ✔, S21 ✔ — step 0.5 (§5.10). S13 moves to step 0.7 (state table, §5.5).
 - Performance: P1 ✔, P2 ✔, P3 ✔, P4 ✔ (server in 0.6a; UI notice in 0.6b, §5.12), P5 ✔, P6 ✔, P7 ✔, P8 ✔ — step 0.6a (§5.11).
-- UI Page: U7–U19; accessibility A1, A2.
-- Clean-up: C2 (partial), C3–C8.
+- UI Page: U7 ✔, U8 ✔, U9 ✔, U10 ✔, U11 ✔, U12 ✔ (closed: AR5), U13 ✔ (closed: AR5), U14 ✔, U15 ✔, U16 ✔, U17 ✔, U18 ✔, U19 ✔ (closed: not reproducible); accessibility A1 ✔, A2 ✔ — step 0.8b (§5.15).
+- Clean-up: C2 (partial), C3–C5; C6 ✔, C7 ✔, C8 ✔ — step 0.8b (§5.15).
 - Fix scripts: F1–F13 (not re-checked line by line).
 
 All are fixed in Phase 0 unless the Script Include split removes the code they live in.
@@ -463,6 +463,46 @@ On `release/2.0`. New update set *Now Plugin Updater 2.0.0 - Phase 0.8* (`dacc9a
 **Verified.** `tools/check.js` green; `tools/harness.js` **149/149** (143 + 6 for `h()`: `<`, `&`, `"`, `'`, `null`, `undefined`, `0`, `false`, `raw`, nested `raw(h())`, order, a value containing `{}`, `$&` in values, a mismatch throws, no `${` or backtick in the script). Static check: no undeclared identifier; no declared function uses `this` directly (calls became `Module.f()`). In the browser: 0 JS errors, 0 CICD POST, 0 blocked writes; no warn/error from the app in `syslog` (the platform noise there comes from Flow Designer, the demo-hub app, the ITOM metrics job and the CMDB data manager).
 
 **Open.** The set holds 2 `MetricBase Dashboard Stats` entries captured by the platform (to move to Default with approval, as in 0.6 and 0.7, before closing). The `harness` regex for `impactBanner` now expects the 4-space closing of a module function.
+
+### 5.15 Step 0.8b — UI Page U7–U19, A1–A2, C6–C8 ✔ (2026-12-21)
+On `release/2.0`, not pushed, **no commit yet**. Same update set as 0.8a (*Now Plugin Updater 2.0.0 - Phase 0.8*, `dacc9a6dc31d9f1043a2bbaf0501313d`). Only the UI Page changed (`pgi_plugin_updater`, 170,543 characters, SHA-256 `533cb4a2b0e35b58023e128b94c2434ce8df4970fa8d07891ca5ae1339037edc`, verified by length and hash after the write; the bundle attachment was deleted). `apiVersion` stays `2.0.0`. No table, field, property or server code was touched. Out of scope and untouched: C2–C5, AR2, F1–F13 (0.9), ATF and the exit criterion (0.10).
+
+Method: each finding was re-read against the current code (line numbers of the 1.7.2 backlog no longer apply), then **fixed** or **closed with a reason**. Fixes were done in seven groups, with `tools/check.js` and `tools/harness.js` green after each one and a new test per fix that fails on the 0.8a code.
+
+| Id | Decision | What changed |
+|---|---|---|
+| U7 | fixed | `ctl.settled`: `failTrigger` and `sessionExpired` take `ctl` and return if the app is already settled; the watchdog returns if `ctl.settled`; `linked`, `unlinkedLaunch` and the "found by `findLaunch`" path set it. The double count (`6 / 5`) happened when the watchdog fired while `failRow`/`failRows` was still in flight. |
+| U8 | fixed | `offeringId` travels `fire` → `handleTrigger` / `afterLostResponse` → `retryOrFail` → `fire`: a retry after the offering was discovered no longer costs two POSTs (10 POSTs instead of 18 for 8 retries). |
+| U9 | fixed | `selectMonBatch` puts "Loading batch…" in `#mon-body` and hides `#mon-cancel` when the batch changes (only for a real batch). Side effect: while a batch loads for the first time, a failed poll leaves the placeholder, because "Last refresh failed" lives in the rendered body. |
+| U10 | fixed | `hadNeedFull` is read before the flag is reset; a failed poll restores it and retries even when the batch is no longer active. |
+| U11 | fixed | `#app{overflow:hidden;overflow:clip}`: measured A/B in the same page, nav at `top:0` after a 400 px scroll with `clip`, `-394` with `hidden`. |
+| U12, U13 | **closed** | AR5 (§5.6): a server error is `ok:false`, so the callback gets `e`; Home, Wizard, `claimRow` and `findLaunch` already treat it as unknown/failed. Only `code==='conflict'` reads as "changed". |
+| U14 | fixed | The `getUpdateImpact` callback returns if the active view is not `wizard2` or `#modal-back` exists. |
+| U15 | fixed (client only) | "Updating the application catalog…" only with `pct>0` (or an external sync); with `running` and `pct==0` the wait message is shown; `done()` clears `S.syncView` before the Home refresh. See the real-sync measurement below. |
+| U16 | fixed | `renderWizard1` ignores a shared sort by `status`. |
+| U17 | fixed | A queue-health exception shows `q.error` when `reason==='error'`. The server contract is unchanged. |
+| U18 | fixed | The confirmation dialog passes the lists as `extraHtml` (inside `.npu-modal-extra`, 13 px), not inside the `<p>`; the empty `<p></p>` is gone. |
+| U19 | **closed** | Not reproducible: `window.onbeforeunload` is `null` in the frame and in the top page at load, so nobody else's handler can be overwritten. The fix (`addEventListener`) would also break the test teardown (`window.onbeforeunload = null` in six scripts no longer removes it; a `beforeunload` dialog already let one real CICD POST escape in 0.4b). Decided 2026-12-21. |
+| A1 | fixed | `#mon-live` (same id) is the first child of `#app`, outside every `.view`; `announce` is also called when the sync ends ("Store sync finished."), when it does not complete, and when a launch ends ("Launch finished: N of M installs launched[, K failed to launch]."). |
+| A2 | fixed | `aria-current="page"` on the active nav tab (initial HTML and `showView`); `role="progressbar"` with `aria-valuemin/max/now` and an `aria-label` on the four bars (sync, launch, Monitor row, dependency row); `aria-checked` removed from the native "select all" checkbox; `aria-hidden="true"` on the Refresh svg. |
+| C6 | fixed | Removed `.pill-success`, `.pill-in_progress`, `.cap-note-inline`, `.impact-panel`, `.impact-panel-head`, `.impact-panel-title`, `.impact-panel-title .accent-num`. `.impact-list`, `.impact-row`, `.cap-note` stay. |
+| C7 | fixed | `S.loadedHome` removed with its dead check (`init()` calls `refresh()` before any click). |
+| C8 | fixed | `wv` moved out of the `else` block to the Monitor module. |
+
+**Tests.** `tools/harness.js` **169/169** (149 + 20): C6–C8, A1, A2 (source checks and an `h()` check for the escaped label), U9, U10, U11, U14, U16, U17, U18 (source checks), and U7, U8, U15 **by behaviour**: the `Launch` and `Sync` modules run in a `vm` sandbox with `fetch`, timers and `ajax` simulated and a synchronous promise. On the 0.8a code all the new tests fail, with the expected symptom (watchdog count 2 instead of 1, retry body `undefined`, "Updating…" at 0 %). The existing SEC3 regex was updated for the new `failTrigger(L, item, ctl, …)` signature.
+
+**Golden master (§5.14 method).** Base regenerated from the deployed 0.8a (identical to the old "after", 44/44), then the deployed 0.8b: raw comparison 0/44 identical because every scenario captures the whole `#app` (nav, live region, svg). `.playwright-mcp/golden_norm.py` strips only the intended A1/A2 changes: **40/44 identical**, the other 4 are intended: `confirm_dialog` and `confirm_dialog_lists_open` (U18: the `.npu-modal-extra` wrapper, the empty `<p>` gone), `launch_errors` and `launch_errors_why_open` (U9: "Loading batch…" in the hidden Monitor body, and the new live-region text). 163 progress bars, none without a role, `aria-valuenow` equal to the bar width in all of them. The golden was not edited.
+
+**Browser verification.** `test_sec3_08.js`: same reason codes and HTTP statuses as 0.8a (`retries_exhausted` 503 with 9 POSTs, `no_progress_id`, `unverified_after_error`, `launch_timeout`, `reserve_failed`, `http_rejected` 400, `failRows` `session_expired`, `batch_timeout`), 15 simulated POSTs. `test_fixes_08b.js` (server simulated, 11 simulated POSTs, 0 JS errors): A1, U7, U8, U9, U10, U11, U14, U16, U17 as in the table; screenshot for U18 (clean dialog).
+
+**U15 on a real sync** (`test_sync_u15.js`, Sync with Store on `demobcrmeraptor172149`, approved 2026-12-21, 66 s): `getSyncProgress` answers `running` with `pct` 3 (first poll, ~3 s), 85 (from 14 s to 66 s), then `done` with 100; "Finished · 100%" at 66 s, the box empty at 68 s. 22 answers, never `running` with `pct 0`: no counter-example to "running means `pct>0`", but the scheduler picked the job up before the first poll, so the wait branch has not been seen on a real instance (covered by the sandbox tests only).
+
+**Final checks.** 0 new `/api/sn_cicd` rows in `syslog_transaction` (the only one in 6 h is the 0.4b incident, 11:45:49); no app warn/error in `syslog` after the deploy (the only one in 3 h is the 0.7 duplicate-key probe on `u_plugin_updater_state`, 14:44). Careful with the queries: `messageLIKENPU` matches "inputs" and `urlLIKEsn_cicd` matches our own checks; use `STARTSWITH`.
+
+**Open.**
+- The set holds 5 entries: the UI Page, 2 `Task Filter` (cannot be moved; deleting them needs approval) and 2 `MetricBase Dashboard Stats` that the platform **re-captured** after the 8 were moved to Default (approved 2026-12-21); move them again before closing or exporting.
+- Sets 0.3 and 0.4 still carry platform noise; clean only with approval.
+- No commit yet.
 
 ---
 

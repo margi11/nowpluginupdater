@@ -1485,8 +1485,8 @@ test('every reason the UI can send is known to the server', function() {
 test('UI: no free text goes to failRow/failRows; the codes reach the right call sites', function() {
     ok(!/ajax\('failRows?',\{[^}]*message:/.test(uiSrc), 'no message: parameter on failRow(s)');
     ok(/ajax\('failRow',\{ log_sys_id:item\.logSysId, reason:reason\|\|'launch_failed', http_status:\(status\|\|''\) \}/.test(uiSrc), 'failRow params');
-    ok(/failTrigger\(L, item, 'HTTP ' \+ r\.status \+ ' — ' \+ msg, done, 'http_rejected', r\.status\)/.test(uiSrc), 'http_rejected carries the status');
-    ok(/Still rejected after '\+MAX\+' retries — ' \+ msg, done, 'retries_exhausted', status\)/.test(uiSrc), 'retries_exhausted carries the status');
+    ok(/failTrigger\(L, item, ctl, 'HTTP ' \+ r\.status \+ ' — ' \+ msg, done, 'http_rejected', r\.status\)/.test(uiSrc), 'http_rejected carries the status');
+    ok(/failTrigger\(L, item, ctl, 'Still rejected after '\+MAX\+' retries — ' \+ msg, done, 'retries_exhausted', status\)/.test(uiSrc), 'retries_exhausted carries the status');
 });
 
 // ---- 0.8a (c): helper h() con escaping di default (UI) ----
@@ -1531,6 +1531,278 @@ test('UI source: no ${ and no backtick outside comments; esc() only inside h() (
     ok(code.indexOf('${') < 0, 'no ${ in the script');
     ok(code.indexOf('`') < 0, 'no backtick in the script');
     eq((code.match(/\besc\(/g) || []).length, 2, 'esc( appears twice: the definition and the call inside h()');
+});
+
+// ---- Step 0.8b — pulizia (C6-C8) ----
+test('UI 0.8b (C6): unused CSS is gone; the classes still used stay', function() {
+    var css = uiSrc.slice(0, uiSrc.indexOf('</style>'));
+    ['.cap-note-inline', '.pill-success', '.pill-in_progress', '.impact-panel', '.accent-num'].forEach(function(c) {
+        ok(css.indexOf(c) < 0, c + ' removed');
+    });
+    ['.pill-complete', '.pill-queued', '.impact-list', '.cap-note{'].forEach(function(c) {
+        ok(css.indexOf(c) >= 0, c + ' still present');
+    });
+});
+test('UI 0.8b (C7): no S.loadedHome (it was always true when the Home tab could be clicked)', function() {
+    ok(uiSrc.indexOf('loadedHome') < 0);
+});
+test('UI 0.8b (C8): no function declaration inside a block (strict mode)', function() {
+    var code = uiSrc.slice(uiSrc.indexOf('<script>'), uiSrc.lastIndexOf('</script>')).replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
+    var lines = code.split('\n'), depthStack = [], bad = [];
+    // pila delle graffe: 'f' = corpo di funzione/modulo, 'b' = blocco if/else/for/while/try
+    var re = /\{|\}|\bfunction\s+([A-Za-z_$][\w$]*)\s*\(/g, m, i, prev;
+    var flat = code, pos = 0;
+    while ((m = re.exec(flat))) {
+        if (m[0] === '{') {
+            var before = flat.slice(Math.max(0, m.index - 80), m.index);
+            var isFn = /\)\s*$/.test(before) && /\bfunction\b[^(]*\([^()]*\)\s*$/.test(before);
+            var isBlk = /(\bif\s*\([^{}]*\)|\belse|\bfor\s*\([^{}]*\)|\bwhile\s*\([^{}]*\)|\btry|\bcatch\s*\([^)]*\)|\bfinally|\bdo)\s*$/.test(before);
+            depthStack.push(isBlk && !isFn ? 'b' : 'f');
+        } else if (m[0] === '}') { depthStack.pop(); }
+        else if (depthStack.length && depthStack[depthStack.length - 1] === 'b') { bad.push(m[1]); }
+    }
+    eq(bad.join(','), '', 'function declarations directly inside a block');
+});
+
+// ---- Step 0.8b — accessibilità (A1, A2) ----
+test('UI 0.8b (A1): the live region is page-level (outside every .view) and announce() is called for sync and launch outcomes', function() {
+    var html = uiSrc.slice(uiSrc.indexOf('<div id="app">'), uiSrc.indexOf('<script>'));
+    eq((html.match(/id="mon-live"/g) || []).length, 1, 'one live region');
+    var firstView = html.indexOf('<div class="view');
+    ok(html.indexOf('id="mon-live"') < firstView, 'before the first view, so never inside a hidden one');
+    ok(/id="mon-live" class="sr-only" role="status" aria-live="polite"/.test(html));
+    var code = uiSrc.slice(uiSrc.indexOf('<script>'));
+    ok(/function done\(\)\{\s*renderSync\(100,'Finished'\);\s*Render\.announce\(/.test(code), 'sync finished is announced');
+    ok(/function finishSync\(msgHtml\)\{[^}]*Render\.announce\(/.test(code), 'sync failure is announced');
+    ok(/function finishLaunch\(L, msg\)\{[\s\S]*?Render\.announce\(/.test(code), 'launch end is announced');
+});
+test('UI 0.8b (A2): aria-current on the nav tabs, progressbar semantics, no aria-checked on the native checkbox, decorative svg hidden', function() {
+    var html = uiSrc.slice(0, uiSrc.indexOf('<script>')), code = uiSrc.slice(uiSrc.indexOf('<script>'));
+    ok(/id="tab-home" aria-current="page"/.test(html), 'initial tab');
+    ok(/setAttribute\('aria-current','page'\)/.test(code) && /removeAttribute\('aria-current'\)/.test(code), 'showView moves it');
+    var bars = code.match(/<div class="prog-wrap"[^>]*>/g) || [];
+    eq(bars.length, 4, 'four progress bars in the script');
+    bars.forEach(function(b) {
+        ok(/role="progressbar"/.test(b) && /aria-valuemin="0"/.test(b) && /aria-valuemax="100"/.test(b) && /aria-valuenow="\{\}"/.test(b) && /aria-label="/.test(b), b);
+    });
+    ok(code.indexOf('aria-checked') < 0 && html.indexOf('aria-checked') < 0, 'no aria-checked');
+    ok(/<svg [^>]*aria-hidden="true"/.test(html), 'refresh svg');
+});
+test('UI 0.8b (A2): a progress bar built with h() carries the escaped application name and a numeric valuenow', function() {
+    var H = uiHelpers();
+    var out = H.h('<div class="prog-wrap" role="progressbar" aria-label="Progress of {}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{}"></div>', 'Tom & "Jerry" <b>', H.raw(parseInt('42%', 10) || 0));
+    ok(out.indexOf('aria-label="Progress of Tom &amp; &quot;Jerry&quot; &lt;b&gt;"') >= 0, out);
+    ok(out.indexOf('aria-valuenow="42"') >= 0);
+});
+
+// ---- Step 0.8b — UI Page U11, U16, U17, U18 ----
+test('UI 0.8b (U11): #app uses overflow:clip so the sticky nav can stick (hidden kept as fallback)', function() {
+    var m = /\n#app\{[^}]*\}/.exec(uiSrc);
+    ok(m && /overflow:hidden;overflow:clip;/.test(m[0]), 'the #app rule has hidden then clip');
+});
+test('UI 0.8b (U16): Step 1 ignores a shared sort by status (the column exists only in Step 2)', function() {
+    var code = uiSrc.slice(uiSrc.indexOf('<script>'));
+    ok(/var sorted=\(S\.wizSort && S\.wizSort\.k==='status'\) \? base : appSortRows\(base\);/.test(code));
+    // lo Step 2 continua a ordinare per stato
+    ok(/var all=appSortRows\(filteredApps\(\)\)/.test(code));
+    ok(/if\(k==='status'\)\{ if\(!iff\) iff=inFlightSet\(\);/.test(code));
+});
+test('UI 0.8b (U17): a queue-health exception shows its text, not the word "error"', function() {
+    var code = uiSrc.slice(uiSrc.indexOf('<script>'));
+    ok(/if\(q\.reason==='error' && q\.error\)\{ meta\.push\(h\('\{\}', q\.error\)\); \}\s*else if\(q\.reason\)\{ meta\.push\(h\('\{\}', q\.reason\)\); \}/.test(code));
+    // il contratto del server non cambia: reason 'error' + error
+    ok(/reason: 'error', error: '' \+ e/.test(require('fs').readFileSync(__dirname + '/../src/script_include/PluginUpdaterAjax.js', 'utf8')));
+});
+test('UI 0.8b (U18): the confirmation dialog passes the lists as extraHtml, never inside the <p> body', function() {
+    var code = uiSrc.slice(uiSrc.indexOf('<script>'));
+    ok(/bodyHtml: baseHtml,\s*extraHtml: selectedHtml \+ unionHtml,/.test(code));
+    ok(code.indexOf('baseHtml + selectedHtml') < 0);
+});
+
+// ---- Step 0.8b — Monitor U9, U10 ----
+test('UI 0.8b (U9): changing batch replaces the previous table with a placeholder and hides Cancel queued', function() {
+    var code = uiSrc.slice(uiSrc.indexOf('<script>'));
+    var m = /function selectMonBatch\(batch\)\{([\s\S]*?)\n    \}\n/.exec(code);
+    ok(m, 'selectMonBatch found');
+    var body = m[1];
+    ok(/if\(batch!==S\.currentBatch\)\{[\s\S]*S\.monData=null;/.test(body), 'state reset kept');
+    ok(/if\(batch\)\{\s*var mb=\$\('mon-body'\);[^}]*Loading batch/.test(body), 'placeholder only for a real batch');
+    ok(/\$\('mon-cancel'\);[^}]*style\.display='none'/.test(body), 'Cancel queued hidden');
+    ok(body.indexOf('S.currentBatch=batch') > body.indexOf('Loading batch'), 'placeholder is set while the old batch is still known');
+});
+test('UI 0.8b (U10): a failed poll gives the final-tree flag back and retries even when the batch is no longer active', function() {
+    var code = uiSrc.slice(uiSrc.indexOf('<script>'));
+    ok(/var hadNeedFull=!!S\.monNeedFull;\s*var full=force \|\| S\.monDepsBatch!==batch \|\| hadNeedFull;\s*S\.monNeedFull=false;/.test(code), 'flag read before the reset');
+    ok(/if\(hadNeedFull\)\{ S\.monNeedFull=true; \}\s*var wasActive=/.test(code.replace(/var wasActive =/, 'var wasActive=')), 'flag restored on failure');
+    ok(/if\(wasActive \|\| hadNeedFull\)\{ S\.monTimer=setTimeout\(pollMonitor, wait\); \}/.test(code), 'retry also when needed');
+});
+
+// ---- Step 0.8b — Wizard U14 ----
+test('UI 0.8b (U14): the impact callback opens the confirmation only on Step 2 and with no other dialog open', function() {
+    var code = uiSrc.slice(uiSrc.indexOf('<script>'));
+    ok(/S\.confirmLoading=false; updateSelCount\(\);\s*if\(S\.launching\) return;\s*(?:\/\/[^\n]*\s*)*if\(Router\.activeView\(\)!=='wizard2' \|\| \$\('modal-back'\)\) return;/.test(code));
+    ok(/activeView:activeView/.test(code), 'Router exports activeView');
+    ok(/data-view="wizard2"/.test(uiSrc), 'the view is called wizard2');
+});
+
+// ---- Step 0.8b — Launch U7, U8: il modulo Launch eseguito in un sandbox (server, fetch e timer simulati) ----
+function launchSandbox(fetchImpl) {
+    var start = uiSrc.indexOf('  Launch = (function(){');
+    var end = uiSrc.indexOf('\n  })();', start) + '\n  })();'.length;
+    var src = uiSrc.slice(start, end).replace('return { startInstalls:startInstalls };', 'return { startInstalls:startInstalls, launchOne:launchOne };');
+    ok(src.indexOf('launchOne:launchOne') > 0, 'module found');
+    // promessa sincrona: la catena di fetch si esegue senza microtask
+    function SP(state, val) { this.st = state; this.v = val; }
+    SP.resolve = function(v) { return new SP('ok', v); };
+    SP.reject = function(v) { return new SP('err', v); };
+    SP.prototype.then = function(f, r) {
+        var h = this.st === 'ok' ? f : r;
+        if (!h) { return this; }
+        try { var o = h(this.v); return (o instanceof SP) ? o : SP.resolve(o); } catch (e) { return SP.reject(e); }
+    };
+    SP.prototype['catch'] = function(r) { return this.then(null, r); };
+    var timers = [], nextId = 1, ajaxCalls = [], pending = [], fetchCalls = [];
+    var H = uiHelpers();
+    var any = function() { return { style: {}, innerHTML: '', classList: { toggle: function() {}, add: function() {}, remove: function() {} }, setAttribute: function() {}, querySelector: function() { return null; } }; };
+    var ctx = {
+        S: { launch: null, launching: true, page: {}, pageSize: {}, appData: { apps: [] } },
+        window: { g_ck: '' },
+        Render: { $: any, once: function(fn) { var c = false; return function() { if (c) { return; } c = true; return fn.apply(this, arguments); }; },
+                  plural: function(n, a, b) { return n + ' ' + (n === 1 ? a : b); }, statusPill: function() { return ''; }, h: H.h, raw: H.raw,
+                  announce: function() {}, restoreFocus: function() {} },
+        Api: { ajax: function(method, params, cb) {
+            ajaxCalls.push({ method: method, params: params });
+            if (method === 'claimRow') { cb(null, {}, { ok: true }); } else { pending.push({ method: method, cb: cb }); }
+        } },
+        Wizard: {}, Monitor: {}, Router: {},
+        setTimeout: function(fn, ms) { var t = { id: nextId++, fn: fn, ms: ms }; timers.push(t); return t.id; },
+        clearTimeout: function(id) { for (var i = 0; i < timers.length; i++) { if (timers[i].id === id) { timers.splice(i, 1); return; } } },
+        AbortController: function() { this.signal = {}; this.abort = function() {}; },
+        fetch: function(url, opts) {
+            fetchCalls.push({ url: url, body: opts && opts.body });
+            var r = fetchImpl(fetchCalls.length, url, opts);
+            return SP.resolve({ type: 'basic', status: r.status, headers: { get: function() { return 'application/json'; } },
+                                json: function() { return SP.resolve(r.body); }, text: function() { return SP.resolve(''); } });
+        },
+        Launch: null
+    };
+    vm.runInNewContext('var Launch;\n' + src + '\n', ctx);
+    var item = { logSysId: 'e0000000000000000000000000000000', app: { sysId: 'a0000000000000000000000000000001', name: 'App 01', scope: 'x_app_01', latest: '1.1.0' } };
+    var L = { total: 1, triggered: 0, failed: 0, skipped: 0, notQueued: 0, errors: [], whyOpen: {}, queue: [], stopped: '', batch: 'b', running: true };
+    ctx.S.launch = L;
+    var done = 0;
+    return {
+        L: L, item: item, ajaxCalls: ajaxCalls, pending: pending, fetchCalls: fetchCalls, timers: timers,
+        run: function() { ctx.Launch.launchOne(L, item, function() { done++; }); },
+        done: function() { return done; },
+        timer: function(ms) { for (var i = 0; i < timers.length; i++) { if (timers[i].ms === ms) { return timers[i]; } } return null; },
+        calls: function(m) { return ajaxCalls.filter(function(c) { return c.method === m; }).length; },
+        answer: function(m, e, d, env) { for (var i = 0; i < pending.length; i++) { if (pending[i].method === m) { var p = pending.splice(i, 1)[0]; p.cb(e, d, env || null); return; } } throw new Error('no pending ' + m); }
+    };
+}
+test('UI 0.8b (U7): the watchdog firing while failRow is in flight does not count the app twice', function() {
+    var sb = launchSandbox(function() { return { status: 400, body: { error: { message: 'Not allowed' } } }; });
+    sb.run();
+    eq(sb.L.failed, 1, 'counted once by the rejection');
+    eq(sb.calls('failRow'), 1);
+    var g = sb.timer(120000); ok(g, 'the 120 s watchdog is still armed (failRow has not answered)');
+    g.fn();
+    eq(sb.L.failed, 1, 'the watchdog does not count it again');
+    eq(sb.calls('failRow'), 1, 'and does not send a second failRow');
+    eq(sb.L.errors.length, 1);
+    sb.answer('failRow', null, {}, { ok: true });
+    eq(sb.done(), 1, 'the item advances exactly once');
+});
+test('UI 0.8b (U7): the watchdog firing while failRows (session expired) is in flight does not add a failure', function() {
+    var sb = launchSandbox(function() { return { status: 401, body: {} }; });
+    sb.run();
+    eq(sb.calls('failRows'), 1);
+    eq(sb.L.failed, 0, 'failRows has not answered yet');
+    sb.timer(120000).fn();
+    eq(sb.L.failed, 0); eq(sb.calls('failRow'), 0, 'no failRow from the watchdog'); eq(sb.L.errors.length, 0);
+    sb.answer('failRows', null, {}, { ok: true });
+    eq(sb.L.failed, 1, 'counted once, by the session path'); eq(sb.L.errors.length, 1); eq(sb.done(), 1);
+});
+test('UI 0.8b (U7): a 200 without progress id (no_progress_id) followed by the watchdog is still one failure', function() {
+    var sb = launchSandbox(function() { return { status: 200, body: { result: { links: {} } } }; });
+    // la POST e' accettata ma senza progress id -> failTrigger no_progress_id; il watchdog non raddoppia
+    sb.run();
+    eq(sb.L.failed, 1); sb.timer(120000).fn(); eq(sb.L.failed, 1);
+});
+test('UI 0.8b (U8): a transient retry keeps the offering id, so it costs one POST, not two', function() {
+    var sb = launchSandbox(function(n) {
+        if (n === 1) { return { status: 400, body: { error: { message: 'Offering required [off123]' } } }; }
+        return { status: 409, body: { error: { message: 'conflict' } } };
+    });
+    sb.run();
+    eq(sb.fetchCalls.length, 2, 'first POST (no offering), then the POST with the offering');
+    eq(sb.fetchCalls[0].body, undefined);
+    eq(sb.fetchCalls[1].body, '{"offering":"off123"}');
+    var t = sb.timer(2000); ok(t, 'a retry is scheduled after the 409');
+    t.fn();
+    eq(sb.fetchCalls.length, 3);
+    eq(sb.fetchCalls[2].body, '{"offering":"off123"}', 'the retry carries the offering');
+});
+
+// ---- Step 0.8b — Sync U15: il modulo Sync in un sandbox ----
+function syncSandbox(progressSeq) {
+    var start = uiSrc.indexOf('  Sync = (function(){');
+    var end = uiSrc.indexOf('\n  })();', start) + '\n  })();'.length;
+    var src = uiSrc.slice(start, end);
+    ok(src.indexOf('return { syncStore:syncStore };') > 0, 'module found');
+    var H = uiHelpers(), timers = [], refreshed = 0, announced = [], polls = 0;
+    var btn = { disabled: false, textContent: '' };
+    var ctx = {
+        S: { syncing: false, syncView: null },
+        Render: { $: function(id) { return id === 'home-sync' ? btn : { innerHTML: '' }; }, h: H.h, raw: H.raw, announce: function(m) { announced.push(m); } },
+        Api: { ajax: function(method, params, cb) {
+            if (method === 'syncStore') { cb(null, { startedAt: 't1' }, { ok: true }); }
+            else if (method === 'getSyncProgress') { var p = progressSeq[Math.min(polls++, progressSeq.length - 1)]; cb(null, p, { ok: true }); }
+            else { throw new Error('unexpected ' + method); }
+        } },
+        Router: { refresh: function() { refreshed++; } },
+        setTimeout: function(fn, ms) { timers.push({ fn: fn, ms: ms }); return timers.length; }
+    };
+    vm.runInNewContext('var Sync;\n' + src.replace('return { syncStore:syncStore };', 'return { syncStore:syncStore };') + '\nthis.__sync = Sync;', ctx);
+    return {
+        S: ctx.S, announced: announced, refreshed: function() { return refreshed; },
+        start: function() { ctx.__sync.syncStore(); },
+        next: function() { var t = timers.shift(); ok(t, 'a timer is pending'); t.fn(); return t.ms; },
+        pending: function() { return timers.map(function(t) { return t.ms; }); },
+        html: function() { return (ctx.S.syncView && ctx.S.syncView.html) || ''; }
+    };
+}
+test('UI 0.8b (U15): while the server says running but the platform progress is 0 the wait message is shown, then the real phases', function() {
+    var sb = syncSandbox([
+        { running: true, pct: 0, outcome: 'running', startedAt: 't1' },
+        { running: true, pct: 40, outcome: 'running', startedAt: 't1' },
+        { running: true, pct: 0, outcome: 'running', startedAt: 't1' },
+        { running: false, pct: 100, outcome: 'done', startedAt: 't1' }
+    ]);
+    sb.start();
+    sb.next();   // primo poll: job non ancora partito
+    ok(sb.html().indexOf('Waiting for the sync job to start') >= 0, sb.html());
+    ok(sb.html().indexOf('Updating the application catalog') < 0, 'not "Updating" yet');
+    sb.next();   // 40%
+    ok(sb.html().indexOf('Updating the application catalog') >= 0 && sb.html().indexOf('40%') >= 0);
+    sb.next();   // tornata a 0, il job non ha ancora scritto l'esito
+    ok(sb.html().indexOf('Finishing') >= 0, sb.html());
+});
+test('UI 0.8b (U15): after "Finished" the progress bar is cleared before the Home refresh, so it does not come back at 100%', function() {
+    var sb = syncSandbox([{ running: false, pct: 100, outcome: 'done', startedAt: 't1' }]);
+    sb.start(); sb.next();
+    ok(sb.html().indexOf('Finished') >= 0 && sb.html().indexOf('aria-valuenow="100"') >= 0, 'Finished shown at 100%');
+    eq(sb.announced.pop(), 'Store sync finished.');
+    eq(sb.refreshed(), 0, 'refresh is delayed by 700 ms');
+    eq(sb.pending()[0], 700);
+    sb.next();
+    eq(sb.S.syncView, null, 'syncView cleared before the refresh');
+    eq(sb.refreshed(), 1);
+});
+test('UI 0.8b (U15): a sync started from the Application Manager (external) is still followed from the first running answer', function() {
+    var sb = syncSandbox([{ running: true, external: true, pct: 0, outcome: 'running' }]);
+    sb.start(); sb.next();
+    ok(sb.html().indexOf('Updating the application catalog') >= 0, sb.html());
 });
 
 console.log('\n' + (count - failures) + '/' + count + ' passed');
