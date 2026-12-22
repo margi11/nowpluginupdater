@@ -1805,5 +1805,624 @@ test('UI 0.8b (U15): a sync started from the Application Manager (external) is s
     ok(sb.html().indexOf('Updating the application catalog') >= 0, sb.html());
 });
 
+// ============================================================================
+// Step 0.9 — fix script di src/fix_scripts in un fake DB dedicato (FX).
+// Separato dal DB dei moduli (che resta com'e'). Supporta ^, ^OR, ^NQ, =, !=,
+// IN, NOT IN, LIKE, NOT LIKE, STARTSWITH, ENDSWITH, ISEMPTY, ISNOTEMPTY, <, <=,
+// >, >=, ORDERBY, deleteMultiple, deleteRecord, sys_metadata come padre delle
+// tabelle di metadati, e il drop di una tabella quando si cancella il suo
+// sys_db_object. Come la piattaforma con il default (glide.invalid_query.
+// returns_no_rows assente su empgmarongiu1, verificato 2026-12-21) una
+// condizione su un campo non valido viene IGNORATA, non rifiutata. I confronti
+// di stringa non distinguono maiuscole e minuscole; un IN vuoto non trova nulla.
+// Gli script girano dal sorgente, con le costanti di configurazione sostituite.
+// ============================================================================
+var FIXDIR = path.join(ROOT, 'src', 'fix_scripts');
+var FX_SYSF = ['sys_id', 'sys_created_on', 'sys_updated_on', 'sys_mod_count', 'sys_class_name', 'sys_update_name',
+               'sys_created_by', 'sys_updated_by', 'sys_name'];
+var FX_META = ['sys_security_acl', 'sys_security_acl_role', 'sys_app_module', 'sys_app_application', 'sys_ui_page',
+               'sys_script_include', 'sysauto_script', 'sys_auto_flush', 'sys_dm_policy', 'sys_documentation', 'sys_choice',
+               'sys_choice_set', 'sys_db_object', 'sys_dictionary', 'sys_properties', 'mb_dashboard_stats', 'dynamic_schedule_task_filter'];
+var FX_BASE = {
+    sys_metadata: [],
+    sys_update_set: ['name', 'state'], sys_remote_update_set: ['name'],
+    sys_update_xml: ['name', 'update_set', 'remote_update_set', 'action', 'target_name', 'type'],
+    sys_update_version: ['name', 'state'],
+    sys_metadata_delete: ['sys_db_object'],
+    sys_security_acl: ['name', 'operation'], sys_security_acl_role: ['sys_security_acl', 'sys_user_role'],
+    sys_app_module: ['title'], sys_app_application: ['title'], sys_ui_page: ['name'], sys_script_include: ['name'],
+    sysauto_script: ['name'], sys_trigger: ['name'], sys_auto_flush: ['tablename', 'name'], sys_dm_policy: ['tablename', 'name'],
+    sys_documentation: ['name', 'element', 'language'],
+    sys_choice: ['name', 'element', 'value', 'label', 'language', 'inactive', 'sequence'],
+    sys_choice_set: ['name', 'element'], sys_db_object: ['name', 'label'], sys_dictionary: ['name', 'element'],
+    sys_properties: ['name', 'value'], sys_attachment: ['table_name', 'table_sys_id', 'file_name', 'content_type'],
+    mb_dashboard_stats: ['name'], dynamic_schedule_task_filter: ['name'],
+    sys_store_app: ['name', 'scope', 'version'], sys_progress_worker: ['state', 'state_code', 'error_message', 'message'],
+    u_plugin_updater_install_log: ['u_status', 'u_store_app_id', 'u_target_version', 'u_app_name', 'u_progress_id', 'u_session_id', 'u_error_message'],
+    u_plugin_updater_batch: ['u_batch_id'], u_plugin_updater_state: ['u_key'],
+    u_plugin_updater_audit: ['u_action', 'u_user', 'u_instance', 'u_tracker', 'u_app', 'u_app_version', 'u_locks', 'u_locks_released',
+                             'u_backup_id', 'u_result', 'u_detail'],
+    sys_padlock: ['resource_type', 'resource_id', 'lock_key'],
+    sys_execution_tracker: ['state', 'parent', 'node', 'type', 'message', 'detail_message', 'percent_complete'],
+    sys_nowmq_message: ['subject', 'state', 'attempt_count']
+};
+var FX = null;
+function fxReset() {
+    var sc = {};
+    Object.keys(FX_BASE).forEach(function(t) { sc[t] = FX_SYSF.concat(FX_BASE[t]); });
+    FX = { db: {}, schema: sc, instance: 'empgmarongiu1', logs: [], trace: [], refuse: {} };
+}
+function fxT(t) { if (!FX.db[t]) { FX.db[t] = []; } return FX.db[t]; }
+function fxPut(t, rec) {
+    rec.sys_id = rec.sys_id || newId();
+    rec.sys_class_name = t;
+    if (rec.sys_created_on === undefined) { rec.sys_created_on = NOW; }
+    if (rec.sys_updated_on === undefined) { rec.sys_updated_on = rec.sys_created_on; }
+    if (rec.sys_mod_count === undefined) { rec.sys_mod_count = '0'; }
+    fxT(t).push(rec);
+    return rec;
+}
+function fxAll(t) { return (FX.db[t] || []).slice(); }
+function fxHas(t, rec) { return (FX.db[t] || []).indexOf(rec) >= 0; }
+function fxRemove(rec) {
+    var a = fxT(rec.sys_class_name), i = a.indexOf(rec);
+    if (i >= 0) { a.splice(i, 1); }
+    if (rec.sys_class_name === 'sys_db_object' && rec.name) {      // drop della tabella
+        delete FX.schema[rec.name]; delete FX.db[rec.name];
+        FX.db.sys_dictionary = fxAll('sys_dictionary').filter(function(d) { return d.name !== rec.name; });
+    }
+}
+function fxValid(t) { return FX.schema.hasOwnProperty(t); }
+function fxField(t, f) { return fxValid(t) && FX.schema[t].indexOf(f) >= 0; }
+function fxRows(t) {
+    if (t !== 'sys_metadata') { return fxAll(t); }
+    var out = fxAll('sys_metadata');
+    FX_META.forEach(function(c) { out = out.concat(fxAll(c)); });
+    return out;
+}
+function fxLow(v) { return (v === undefined || v === null) ? '' : ('' + v).toLowerCase(); }
+function fxMatch(rec, c) {
+    var v = fxLow(rec[c.f]), x = fxLow(c.v);
+    switch (c.op) {
+        case '=': return v === x;
+        case '!=': return v !== x;
+        case 'IN': return x !== '' && x.split(',').indexOf(v) >= 0;
+        case 'NOT IN': return x === '' || x.split(',').indexOf(v) < 0;
+        case 'LIKE': return v.indexOf(x) >= 0;
+        case 'NOT LIKE': return v.indexOf(x) < 0;
+        case 'STARTSWITH': return v.indexOf(x) === 0;
+        case 'ENDSWITH': return v.length >= x.length && v.substring(v.length - x.length) === x;
+        case 'ISEMPTY': return v === '';
+        case 'ISNOTEMPTY': return v !== '';
+        case '<': return v < x;
+        case '<=': return v <= x;
+        case '>': return v > x;
+        case '>=': return v >= x;
+    }
+    throw new Error('FX: unsupported operator ' + c.op);
+}
+var FX_OPS = /^([a-z_0-9]+)(ISNOTEMPTY|ISEMPTY|NOT LIKE|NOT IN|STARTSWITH|ENDSWITH|LIKE|IN|!=|>=|<=|=|>|<)(.*)$/;
+function fxParse(gr, q) {
+    return ('' + q).split('^NQ').map(function(g) {
+        var ands = [];
+        g.split('^').forEach(function(tok) {
+            var m;
+            if (!tok || tok === 'EQ') { return; }
+            if ((m = tok.match(/^ORDERBYDESC(.+)$/))) { gr.ord.push({ f: m[1], d: -1 }); return; }
+            if ((m = tok.match(/^ORDERBY(.+)$/))) { gr.ord.push({ f: m[1], d: 1 }); return; }
+            var isOr = /^OR[a-z]/.test(tok), body = isOr ? tok.substring(2) : tok;
+            m = body.match(FX_OPS);
+            if (!m) { throw new Error('FX: unsupported encoded condition ' + tok); }
+            var c = { f: m[1], op: m[2], v: m[3] };
+            if (isOr) {
+                if (!ands.length) { throw new Error('FX: ^OR without a previous condition'); }
+                ands[ands.length - 1].push(c);
+            } else { ands.push([c]); }
+        });
+        return ands;
+    });
+}
+function FxGR(t) { this.t = t; this.encs = []; this.ands = []; this.ord = []; this.lim = 0; this.rows = []; this.i = -1; this.cur = null; this.vals = {}; this.isNew = false; }
+FxGR.prototype.isValid = function() { return fxValid(this.t); };
+FxGR.prototype.isValidField = function(f) { return fxField(this.t, f); };
+FxGR.prototype.addQuery = function(f, op, v) {
+    if (arguments.length === 2) { v = op; op = '='; }
+    var list = [{ f: f, op: ('' + op).toUpperCase(), v: Array.isArray(v) ? v.join(',') : v }];
+    this.ands.push(list);
+    return { addOrCondition: function(f2, op2, v2) {
+        if (arguments.length === 2) { v2 = op2; op2 = '='; }
+        list.push({ f: f2, op: ('' + op2).toUpperCase(), v: v2 });
+    } };
+};
+FxGR.prototype.addEncodedQuery = function(q) { this.encs.push(fxParse(this, q)); };
+FxGR.prototype.addNullQuery = function(f) { this.ands.push([{ f: f, op: 'ISEMPTY' }]); };
+FxGR.prototype.addNotNullQuery = function(f) { this.ands.push([{ f: f, op: 'ISNOTEMPTY' }]); };
+FxGR.prototype.orderBy = function(f) { this.ord.push({ f: f, d: 1 }); };
+FxGR.prototype.orderByDesc = function(f) { this.ord.push({ f: f, d: -1 }); };
+FxGR.prototype.setLimit = function(n) { this.lim = n; };
+FxGR.prototype.setWorkflow = function() { };
+FxGR.prototype._ok = function(r) {
+    var t = this.t;
+    // condizione su un campo non valido: ignorata (default della piattaforma)
+    function orl(list) {
+        var vl = list.filter(function(c) { return fxField(t, c.f); });
+        return !vl.length || vl.some(function(c) { return fxMatch(r, c); });
+    }
+    if (!this.ands.every(orl)) { return false; }
+    return this.encs.every(function(groups) { return groups.some(function(ands) { return ands.every(orl); }); });
+};
+FxGR.prototype._select = function() {
+    if (!fxValid(this.t)) { return []; }
+    var self = this, rs = fxRows(this.t).filter(function(r) { return self._ok(r); }), o = this.ord;
+    if (o.length) {
+        rs.sort(function(a, b) {
+            for (var i = 0; i < o.length; i++) {
+                var x = fxLow(a[o[i].f]), y = fxLow(b[o[i].f]);
+                if (x !== y) { return x < y ? -o[i].d : o[i].d; }
+            }
+            return 0;
+        });
+    }
+    return this.lim ? rs.slice(0, this.lim) : rs;
+};
+FxGR.prototype.query = function() { this.rows = this._select(); this.i = -1; this.cur = null; };
+FxGR.prototype.next = function() { this.i++; this.cur = this.rows[this.i] || null; this.vals = {}; this.isNew = false; return !!this.cur; };
+FxGR.prototype.hasNext = function() { return this.i + 1 < this.rows.length; };
+FxGR.prototype.getRowCount = function() { return this.rows.length; };
+FxGR.prototype.get = function(a, b) {
+    var two = arguments.length === 2, f = two ? a : 'sys_id', v = two ? b : a;
+    this.cur = fxValid(this.t) ? (fxRows(this.t).filter(function(r) { return fxLow(r[f]) === fxLow(v); })[0] || null) : null;
+    this.vals = {}; this.isNew = false;
+    return !!this.cur;
+};
+FxGR.prototype.getValue = function(f) {
+    if (!this.cur) { return null; }
+    var v = this.vals.hasOwnProperty(f) ? this.vals[f] : this.cur[f];
+    return (v === undefined || v === null || v === '') ? null : '' + v;
+};
+FxGR.prototype.getUniqueValue = function() { return this.cur ? this.cur.sys_id : null; };
+FxGR.prototype.getTableName = function() { return this.t; };
+FxGR.prototype.getElements = function() { return (FX.schema[this.t] || []).map(function(n) { return { getName: function() { return n; } }; }); };
+FxGR.prototype.initialize = function() { this.cur = {}; this.vals = {}; this.isNew = true; };
+FxGR.prototype.setValue = function(f, v) { this.vals[f] = (v === null || v === undefined) ? '' : '' + v; };
+FxGR.prototype.insert = function() {
+    var rec = {}, k;
+    for (k in this.cur) { rec[k] = this.cur[k]; }
+    for (k in this.vals) { rec[k] = this.vals[k]; }
+    if (!fxValid(this.t) || (FX.refuse.insert && FX.refuse.insert(this.t, rec))) { return null; }
+    fxPut(this.t, rec); FX.trace.push('insert:' + this.t);
+    this.cur = rec; this.vals = {}; this.isNew = false;
+    return rec.sys_id;
+};
+FxGR.prototype.update = function() {
+    if (this.isNew) { return this.insert(); }
+    if (!this.cur || (FX.refuse.update && FX.refuse.update(this.t, this.cur, this.vals))) { return null; }
+    for (var k in this.vals) { this.cur[k] = this.vals[k]; }
+    this.vals = {};
+    this.cur.sys_mod_count = '' + ((parseInt(this.cur.sys_mod_count, 10) || 0) + 1);
+    this.cur.sys_updated_on = NOW;
+    FX.trace.push('update:' + this.t);
+    return this.cur.sys_id;
+};
+FxGR.prototype.deleteRecord = function() {
+    if (!this.cur || (FX.refuse.del && FX.refuse.del(this.cur.sys_class_name, this.cur))) { return false; }
+    fxRemove(this.cur); FX.trace.push('delete:' + this.cur.sys_class_name);
+    return true;
+};
+FxGR.prototype.deleteMultiple = function() {
+    if (this.t === 'sys_properties') { return; }   // "Not allowing multiple record update to sys_property"
+    var lim = this.lim; this.lim = 0;
+    var rs = this._select(), n = 0;
+    this.lim = lim;
+    rs.forEach(function(r) { if (!(FX.refuse.del && FX.refuse.del(r.sys_class_name, r))) { fxRemove(r); n++; } });
+    FX.trace.push('deleteMultiple:' + this.t + ':' + n);
+};
+function FxGA(t) { FxGR.call(this, t); this.aggs = []; this.grp = null; }
+FxGA.prototype = Object.create(FxGR.prototype);
+FxGA.prototype.addAggregate = function(a, f) { this.aggs.push({ a: a, f: f }); };
+FxGA.prototype.groupBy = function(f) { this.grp = f; };
+FxGA.prototype.query = function() {
+    var rs = this._select(), g = this.grp, groups = {}, keys = [], aggs = this.aggs;
+    rs.forEach(function(r) { var k = g ? fxLow(r[g]) : '*'; if (!groups[k]) { groups[k] = []; keys.push(k); } groups[k].push(r); });
+    if (!g && !keys.length) { keys.push('*'); groups['*'] = []; }   // COUNT senza groupBy: una riga con 0
+    this.rows = keys.map(function(k) {
+        var o = {};
+        aggs.forEach(function(a) {
+            if (a.a === 'COUNT') { o.COUNT = '' + groups[k].length; }
+            if (a.a === 'MAX') { o['MAX.' + a.f] = groups[k].length ? groups[k].map(function(r) { return '' + (r[a.f] || ''); }).sort().pop() : null; }
+        });
+        return o;
+    });
+    this.i = -1;
+};
+FxGA.prototype.getAggregate = function(a, f) { return this.cur ? (a === 'COUNT' ? this.cur.COUNT : this.cur[a + '.' + f]) : null; };
+var fxGs = {
+    info: function(m) { FX.logs.push('I ' + m); }, warn: function(m) { FX.logs.push('W ' + m); },
+    error: function(m) { FX.logs.push('E ' + m); }, print: function(m) { FX.logs.push('P ' + m); },
+    getProperty: function(n, d) {
+        if (n === 'instance_name') { return FX.instance; }
+        var p = fxAll('sys_properties').filter(function(r) { return r.name === n; })[0];
+        return p ? p.value : d;
+    },
+    getUserName: function() { return 'admin'; },
+    getUserID: function() { return '6816f79cc0a8016401c5a33be04be441'; }
+};
+function FxAtt() { }
+FxAtt.prototype.write = function(gr, name, type, content) {
+    if (FX.refuse.attach) { return null; }
+    var r = fxPut('sys_attachment', { table_name: gr.getTableName(), table_sys_id: gr.getUniqueValue(), file_name: name, content_type: type, content: content });
+    FX.trace.push('attach');
+    return r.sys_id;
+};
+FxAtt.prototype.deleteAttachment = function(id) {
+    var r = fxAll('sys_attachment').filter(function(a) { return a.sys_id === id; })[0];
+    if (r && !(FX.refuse.del && FX.refuse.del('sys_attachment', r))) { fxRemove(r); FX.trace.push('delete:sys_attachment'); }
+};
+// Esegue un fix script dal sorgente con le costanti indicate. Fallisce se una
+// costante non c'e' (cosi' un test non gira mai con la configurazione di default).
+function fxRun(file, cfg) {
+    var src = fs.readFileSync(path.join(FIXDIR, file), 'utf8');
+    Object.keys(cfg || {}).forEach(function(k) {
+        var re = new RegExp('var ' + k + '(\\s*)=\\s*[^;]+;');
+        if (!re.test(src)) { throw new Error('fxRun: no "var ' + k + ' = ...;" in ' + file); }
+        src = src.replace(re, function(all, sp) { return 'var ' + k + sp + '= ' + JSON.stringify(cfg[k]) + ';'; });
+    });
+    FX.logs = []; FX.trace = [];
+    vm.runInNewContext(src, { GlideRecord: FxGR, GlideAggregate: FxGA, GlideDateTime: GlideDateTime, GlideSysAttachment: FxAtt, gs: fxGs,
+        JSON: JSON, Math: Math, parseInt: parseInt, parseFloat: parseFloat, isNaN: isNaN, Object: Object, Array: Array,
+        String: String, RegExp: RegExp, Error: Error, Number: Number }, { filename: file });
+    var info = FX.logs.filter(function(l) { return l.indexOf('I ') === 0; }).map(function(l) { return l.substring(2); }).join('\n');
+    return { info: info, all: FX.logs.join('\n') };
+}
+function fxSnap() { return JSON.stringify(FX.db); }
+
+// ---- repair_install_log_140.js ---------------------------------------------
+var REPAIR = 'repair_install_log_140.js';
+function fxLogRow(o) {
+    var appId = newId();
+    fxPut('sys_store_app', { sys_id: appId, name: 'App ' + o.n, scope: 'x_app_' + o.n, version: o.cur });
+    return fxPut(LOG, { u_status: o.status || 'complete', u_store_app_id: appId, u_target_version: o.target, u_app_name: 'App ' + o.n,
+        u_session_id: 'b1', u_progress_id: o.pid || '', sys_created_on: o.created });
+}
+function fxStatus(r) { return fxAll(LOG).filter(function(x) { return x.sys_id === r.sys_id; })[0].u_status; }
+
+test('FIX 0.9 repair (F4, regression): with the cap reached the OLDEST rows are examined', function() {
+    fxReset();
+    for (var d = 1; d <= 5; d++) { fxLogRow({ n: d, cur: d <= 2 ? '1.0.0' : '2.0.0', target: '2.0.0', created: '2026-03-0' + d + ' 10:00:00' }); }
+    var r = fxRun(REPAIR, { DRY_RUN: true, LIMIT: 3 });
+    ok(/da_correggere=2\b/.test(r.info), r.info);
+});
+test('FIX 0.9 repair (F6, regression): the worker message is appended to the reason', function() {
+    fxReset();
+    var pid = newId();
+    fxPut('sys_progress_worker', { sys_id: pid, state: 'complete', state_code: 'error', message: 'Boom from the worker' });
+    fxLogRow({ n: 1, cur: '1.0.0', target: '2.0.0', created: '2026-03-01 10:00:00', pid: pid });
+    var r = fxRun(REPAIR, { DRY_RUN: true });
+    ok(r.info.indexOf('\u2014 Boom from the worker') >= 0, r.info);
+});
+test('FIX 0.9 repair (F5): only rows created BEFORE the cutoff (2026-08-11 00:00:00 UTC) are repaired', function() {
+    fxReset();
+    var a = fxLogRow({ n: 1, cur: '1.0.0', target: '2.0.0', created: '2026-08-10 23:59:59' });
+    var b = fxLogRow({ n: 2, cur: '1.0.0', target: '2.0.0', created: '2026-08-11 00:00:00' });
+    var c = fxLogRow({ n: 3, cur: '1.0.0', target: '2.0.0', created: '2026-12-01 10:00:00' });
+    var r = fxRun(REPAIR, { DRY_RUN: false });
+    eq(fxStatus(a), 'failed', 'before the cutoff');
+    eq(fxStatus(b), 'complete', 'at the cutoff');
+    eq(fxStatus(c), 'complete', 'after the cutoff');
+    ok(r.info.indexOf('CUTOFF=2026-08-11 00:00:00') >= 0, 'the cutoff is printed: ' + r.info);
+});
+test('FIX 0.9 repair (F7): a refused update is counted as failed, not as repaired', function() {
+    fxReset();
+    var a = fxLogRow({ n: 1, cur: '1.0.0', target: '2.0.0', created: '2026-03-01 10:00:00' });
+    var b = fxLogRow({ n: 2, cur: '1.0.0', target: '2.0.0', created: '2026-03-02 10:00:00' });
+    FX.refuse.update = function(t, rec) { return t === LOG && rec.sys_id === b.sys_id; };
+    var r = fxRun(REPAIR, { DRY_RUN: false });
+    eq(fxStatus(a), 'failed');
+    eq(fxStatus(b), 'complete');
+    ok(/aggiornate=1\b/.test(r.info) && /aggiornamenti_falliti=1\b/.test(r.info), r.info);
+    ok(r.info.indexOf('APPLICATO CON ERRORI') >= 0, r.info);
+});
+test('FIX 0.9 repair (regression): DRY_RUN writes nothing', function() {
+    fxReset();
+    fxLogRow({ n: 1, cur: '1.0.0', target: '2.0.0', created: '2026-03-01 10:00:00' });
+    var before = fxSnap();
+    fxRun(REPAIR, { DRY_RUN: true });
+    eq(fxSnap(), before);
+    eq(FX.trace.length, 0);
+});
+test('FIX 0.9 repair (G1): the cap warning is visible in Scripts - Background (gs.info)', function() {
+    fxReset();
+    fxLogRow({ n: 1, cur: '2.0.0', target: '2.0.0', created: '2026-03-01 10:00:00' });
+    fxLogRow({ n: 2, cur: '2.0.0', target: '2.0.0', created: '2026-03-02 10:00:00' });
+    var r = fxRun(REPAIR, { DRY_RUN: true, LIMIT: 1 });
+    ok(r.info.indexOf('raggiunto il tetto') >= 0, r.info);
+});
+
+// ---- release_orphan_install_lock.js ----------------------------------------
+var RELEASE = 'release_orphan_install_lock.js';
+var FX_OLD = '2026-12-20 22:00:00';   // 12 h prima di NOW: oltre STALE_HOURS (6)
+var REL_APPLY = { MODE: 'APPLY', CONFIRM_NO_ACTIVE_TX: true };
+function fxStaleOp() {
+    var appId = 'dddd0000000000000000000000000002';
+    fxPut('sys_store_app', { sys_id: appId, name: 'Demo App', scope: 'x_demo', version: '1.0.0' });
+    var root = fxPut('sys_execution_tracker', { state: '1', type: 'sys.applifecycle.operation', node: 'node1', percent_complete: '40',
+        detail_message: 'operation=app_install, app=' + appId + ', version=1.2.3, baseVersion=null', sys_created_on: FX_OLD, sys_updated_on: FX_OLD });
+    var kid = fxPut('sys_execution_tracker', { state: '1', parent: root.sys_id, type: 'step', sys_created_on: FX_OLD, sys_updated_on: FX_OLD });
+    var lock = fxPut('sys_padlock', { lock_key: 'r*' + root.sys_id, resource_type: 'app', resource_id: appId, sys_created_on: FX_OLD, sys_updated_on: FX_OLD });
+    return { root: root, kid: kid, lock: lock };
+}
+test('FIX 0.9 release (F13): "lc" is declared once (the padlock-age variable is lc2)', function() {
+    var src = fs.readFileSync(path.join(FIXDIR, RELEASE), 'utf8');
+    eq((src.match(/(?:\bvar|,)\s*lc\s*=/g) || []).length, 1, 'declarations of lc');
+    ok(/(?:\bvar|,)\s*lc2\s*=/.test(src), 'lc2 declared');
+});
+test('FIX 0.9 release (F13): the log says the attachment is the authoritative copy of the backup', function() {
+    fxReset(); fxStaleOp();
+    var d = fxRun(RELEASE, { MODE: 'DRY_RUN' });
+    ok(d.info.indexOf('copia autorevole') >= 0, 'dry run: ' + d.info);
+    fxReset(); fxStaleOp();
+    var a = fxRun(RELEASE, REL_APPLY);
+    ok(/backup salvato: npu_release_backup_\d+\.json .*copia autorevole/.test(a.info), 'apply: ' + a.info);
+});
+test('FIX 0.9 release (F13): the final line names the app and the version', function() {
+    fxReset(); fxStaleOp();
+    var a = fxRun(RELEASE, REL_APPLY);
+    var line = a.info.split('\n').filter(function(l) { return l.indexOf('[PluginUpdater] release_orphan_install_lock tracker=') === 0; })[0] || '';
+    ok(line.indexOf(' app=Demo App (x_demo) version=1.2.3 ') >= 0, line || a.info);
+});
+test('FIX 0.9 release (F13): an audit row is written before the first change and closed as released', function() {
+    fxReset();
+    var op = fxStaleOp();
+    fxRun(RELEASE, REL_APPLY);
+    var rows = fxAll('u_plugin_updater_audit');
+    eq(rows.length, 1, 'audit rows');
+    var au = rows[0], att = fxAll('sys_attachment')[0];
+    eq(au.u_action, 'release_operation'); eq(au.u_result, 'released'); eq(au.u_tracker, op.root.sys_id);
+    eq(au.u_app, 'Demo App (x_demo)'); eq(au.u_app_version, '1.2.3'); eq(au.u_locks, '1'); eq(au.u_locks_released, '1');
+    eq(au.u_backup_id, att.sys_id); eq(au.u_instance, 'empgmarongiu1'); eq(au.u_user, '6816f79cc0a8016401c5a33be04be441');
+    ok(('' + au.u_detail).indexOf('release_orphan_install_lock.js') >= 0, au.u_detail);
+    var t = FX.trace, ia = t.indexOf('insert:u_plugin_updater_audit'), ib = t.indexOf('attach'), it = t.indexOf('update:sys_execution_tracker');
+    ok(ia >= 0 && ia < ib && ib < it, t.join(' '));
+    eq(fxAll('sys_padlock').length, 0, 'lock released');
+    eq(op.root.state, '3', 'root failed');
+});
+test('FIX 0.9 release (F13): without the audit table the release still runs and says so', function() {
+    fxReset();
+    delete FX.schema.u_plugin_updater_audit;
+    var op = fxStaleOp();
+    var a = fxRun(RELEASE, REL_APPLY);
+    eq(fxAll('sys_padlock').length, 0);
+    eq(op.root.state, '3');
+    ok(a.info.indexOf('u_plugin_updater_audit non presente') >= 0, a.info);
+});
+test('FIX 0.9 release (F13): if the audit row cannot be saved, nothing is changed', function() {
+    fxReset();
+    var op = fxStaleOp();
+    FX.refuse.insert = function(t) { return t === 'u_plugin_updater_audit'; };
+    var a = fxRun(RELEASE, REL_APPLY);
+    eq(op.root.state, '1'); eq(op.kid.state, '1');
+    eq(fxAll('sys_padlock').length, 1);
+    eq(fxAll('sys_attachment').length, 0);
+    ok(a.info.indexOf('STOP: ') >= 0 && a.info.indexOf('audit') >= 0, a.info);
+});
+test('FIX 0.9 release (F13): a backup that cannot be saved closes the audit row as refused', function() {
+    fxReset();
+    var op = fxStaleOp();
+    FX.refuse.attach = true;
+    fxRun(RELEASE, REL_APPLY);
+    var rows = fxAll('u_plugin_updater_audit');
+    eq(rows.length, 1, 'audit rows');
+    eq(rows[0].u_result, 'refused');
+    ok(('' + rows[0].u_detail).indexOf('backup') >= 0, rows[0].u_detail);
+    eq(op.root.state, '1');
+});
+test('FIX 0.9 release (regression): DRY_RUN writes nothing, not even an audit row', function() {
+    fxReset(); fxStaleOp();
+    var before = fxSnap();
+    fxRun(RELEASE, { MODE: 'DRY_RUN' });
+    eq(fxSnap(), before);
+    eq(FX.trace.length, 0);
+});
+
+// ---- reset_npu_instance.js -------------------------------------------------
+var RESET = 'reset_npu_instance.js';
+var FX_TABLES = [LOG, 'u_plugin_updater_batch', 'u_plugin_updater_state', 'u_plugin_updater_audit'];
+function fxMeta(us, t, fields, updName) {
+    var rec = fxPut(t, fields);
+    rec.sys_update_name = updName || (t + '_' + rec.sys_id);
+    if (us) {
+        fxPut('sys_update_xml', { name: rec.sys_update_name, update_set: us.sys_id, action: 'INSERT_OR_UPDATE', target_name: rec.name || rec.title || '' });
+        fxPut('sys_update_version', { name: rec.sys_update_name });
+    }
+    return rec;
+}
+// Istanza con l'app 2.0 installata: oggetti nel set NPU, dati runtime, storia
+// dei job e delle property fuori dal set, rumore di piattaforma nel set, estranei.
+function fxInstalled() {
+    var us = fxPut('sys_update_set', { name: 'Now Plugin Updater 2.0.0 - Phase 0.9', state: 'complete' });
+    var f = { us: us };
+    FX_TABLES.forEach(function(T) { fxMeta(us, 'sys_db_object', { name: T, label: T }); });
+    fxMeta(us, 'sys_dictionary', { name: LOG, element: 'u_status' }, 'sys_dictionary_' + LOG + '_u_status');
+    fxMeta(us, 'sys_documentation', { name: LOG, element: 'u_status', language: 'en' }, 'sys_documentation_' + LOG + '_u_status_en');
+    fxMeta(us, 'sys_choice_set', { name: LOG, element: 'u_status' }, 'sys_choice_' + LOG + '_u_status');
+    fxPut('sys_choice', { name: LOG, element: 'u_status', value: 'complete', label: 'Complete', language: 'en' });
+    var acl = fxMeta(us, 'sys_security_acl', { name: LOG, operation: 'read' });
+    fxMeta(us, 'sys_security_acl_role', { sys_security_acl: acl.sys_id, sys_user_role: 'admin' });
+    fxMeta(us, 'sys_ui_page', { name: 'pgi_plugin_updater' });
+    fxMeta(us, 'sys_script_include', { name: 'PluginUpdaterAjax' });
+    fxMeta(us, 'sys_app_application', { title: 'Now Plugin Updater' });
+    fxMeta(us, 'sys_app_module', { title: 'Plugin Updater' });
+    fxMeta(us, 'sysauto_script', { name: 'Plugin Updater - Monitor' });
+    fxMeta(us, 'sys_auto_flush', { tablename: LOG, name: 'Now Plugin Updater: install log retention' });
+    fxMeta(us, 'sys_dm_policy', { tablename: LOG, name: LOG + ' policy' });
+    fxPut(LOG, { u_status: 'complete' }); fxPut(LOG, { u_status: 'failed' });
+    // rumore di piattaforma catturato nel set NPU (la sua storia e' fuori dal set)
+    f.noise = fxMeta(us, 'mb_dashboard_stats', { name: 'stats' });
+    f.noise2 = fxMeta(us, 'dynamic_schedule_task_filter', { name: 'Planned Maintenance Tasks' });
+    // dati runtime e la loro storia
+    fxPut('sys_trigger', { name: 'Plugin Updater - Store Sync (once)' });
+    f.other = fxPut('sys_update_set', { name: 'Default', state: 'in progress' });
+    var prop = fxMeta(null, 'sys_properties', { name: 'x_npu.sync_runtime_state', value: '{}' });
+    fxPut('sys_update_xml', { name: prop.sys_update_name, update_set: f.other.sys_id, target_name: 'x_npu.sync_runtime_state' });
+    f.stuck = fxMeta(null, 'sys_properties', { name: 'x_npu.stuck_op_hours', value: '6' });
+    // storia dei job one-shot (F1): i job si sono gia' cancellati da soli
+    f.jobDel = fxPut('sys_metadata_delete', { sys_update_name: 'sysauto_script_' + newId(), sys_db_object: 'sysauto_script', sys_name: 'Plugin Updater - Store Sync (once)' });
+    f.jobXml = fxPut('sys_update_xml', { name: 'sysauto_script_' + newId(), update_set: f.other.sys_id, target_name: 'Plugin Updater - Store Sync (once)' });
+    // allegati di backup della release (F11) e allegati estranei
+    var tr = fxPut('sys_execution_tracker', { state: '3' });
+    f.bk = fxPut('sys_attachment', { table_name: 'sys_execution_tracker', table_sys_id: tr.sys_id, file_name: 'npu_release_backup_20261220220000.json' });
+    f.keepAtt1 = fxPut('sys_attachment', { table_name: 'sys_execution_tracker', table_sys_id: tr.sys_id, file_name: 'other.json' });
+    f.keepAtt2 = fxPut('sys_attachment', { table_name: 'incident', table_sys_id: newId(), file_name: 'npu_release_backup_x.json' });
+    // estranei che devono restare
+    f.keepJob = fxPut('sysauto_script', { name: 'Other job' });
+    f.keepVer = fxPut('sys_update_version', { name: 'sys_ui_page_' + newId() });
+    f.keepDel = fxPut('sys_metadata_delete', { sys_update_name: 'sysauto_script_' + newId(), sys_db_object: 'sysauto_script', sys_name: 'Other job' });
+    return f;
+}
+test('FIX 0.9 reset (F1): the history of the one-shot jobs is removed in execute', function() {
+    fxReset();
+    var f = fxInstalled();
+    var r = fxRun(RESET, { MODE: 'execute' });
+    ok(!fxHas('sys_metadata_delete', f.jobDel), 'sys_metadata_delete of a deleted job\n' + r.info);
+    ok(!fxHas('sys_update_xml', f.jobXml), 'sys_update_xml of the job in another set');
+    ok(fxHas('sys_metadata_delete', f.keepDel), 'history of another job kept');
+    ok(fxHas('sysauto_script', f.keepJob), 'another job kept');
+});
+test('FIX 0.9 reset (F1/F3): verify counts the history of the one-shot jobs', function() {
+    fxReset();
+    delete FX.schema[LOG]; delete FX.schema.u_plugin_updater_batch; delete FX.schema.u_plugin_updater_state; delete FX.schema.u_plugin_updater_audit;
+    fxPut('sys_metadata_delete', { sys_update_name: 'sysauto_script_' + newId(), sys_db_object: 'sysauto_script', sys_name: 'Plugin Updater - Store Sync (once)' });
+    var r = fxRun(RESET, { MODE: 'verify' });
+    ok(/sys_metadata_delete jobs Plugin Updater - \*: 1\b/.test(r.info), r.info);
+    ok(/RESULT: NOT CLEAN/.test(r.info), r.info);
+});
+test('FIX 0.9 reset (F2): a rerun after the properties were deleted still removes their history', function() {
+    fxReset();
+    var f = fxInstalled(), pid = newId();
+    var x = fxPut('sys_update_xml', { name: 'sys_properties_' + pid, update_set: f.other.sys_id, target_name: 'x_npu.sync_state' });
+    var d = fxPut('sys_metadata_delete', { sys_update_name: 'sys_properties_' + pid, sys_db_object: 'sys_properties', sys_name: 'x_npu.sync_state' });
+    var r = fxRun(RESET, { MODE: 'execute' });
+    ok(!fxHas('sys_update_xml', x), 'sys_update_xml of a deleted property\n' + r.info);
+    ok(!fxHas('sys_metadata_delete', d), 'sys_metadata_delete of a deleted property');
+});
+test('FIX 0.9 reset (F3): verify reports the history left for a shipped 1.7.2 name and the 2.0 classes', function() {
+    fxReset();
+    fxPut('sys_update_version', { name: 'sys_app_module_5bebe5d4877503103ad5851d8bbb355e' });
+    fxPut('sys_auto_flush', { tablename: 'u_plugin_updater_batch', name: 'x' });
+    var r = fxRun(RESET, { MODE: 'verify' });
+    ok(/sys_update_version \(1\.7\.2 names\): 1\b/.test(r.info), r.info);
+    ok(/sys_auto_flush app tables: 1\b/.test(r.info), r.info);
+    ok(/RESULT: NOT CLEAN/.test(r.info), r.info);
+});
+test('FIX 0.9 reset (F3): after execute, a separate verify reports CLEAN', function() {
+    fxReset();
+    fxInstalled();
+    var e = fxRun(RESET, { MODE: 'execute' });
+    var v = fxRun(RESET, { MODE: 'verify' });
+    ok(/RESULT: CLEAN\b/.test(v.info), v.info + '\n--- execute:\n' + e.info);
+});
+test('FIX 0.9 reset (F8): without NPU update sets but with app residues it does not say "already reset" and deletes nothing', function() {
+    fxReset();
+    fxPut(LOG, { u_status: 'complete' });
+    fxPut('sys_trigger', { name: 'Plugin Updater - Store Sync (once)' });
+    var before = fxSnap();
+    var r = fxRun(RESET, { MODE: 'execute' });
+    ok(r.info.indexOf('already reset') < 0, r.info);
+    ok(r.info.indexOf('NOT RESET') >= 0, r.info);
+    eq(fxSnap(), before, 'nothing deleted');
+});
+test('FIX 0.9 reset (F8, regression): an instance with nothing left is reported as already reset', function() {
+    fxReset();
+    FX_TABLES.forEach(function(T) { delete FX.schema[T]; });
+    var r = fxRun(RESET, { MODE: 'execute' });
+    ok(r.info.indexOf('already reset') >= 0, r.info);
+    eq(FX.trace.length, 0);
+});
+test('FIX 0.9 reset (F9): records of other tables captured in an NPU set are listed as unexpected and kept, with their history', function() {
+    fxReset();
+    var f = fxInstalled();
+    var r = fxRun(RESET, { MODE: 'execute' });
+    ok(fxHas('mb_dashboard_stats', f.noise) && fxHas('dynamic_schedule_task_filter', f.noise2), 'noise records kept\n' + r.info);
+    var vers = fxAll('sys_update_version').map(function(v) { return v.name; });
+    ok(vers.indexOf(f.noise.sys_update_name) >= 0 && vers.indexOf(f.noise2.sys_update_name) >= 0, 'their history kept');
+    ok(r.info.indexOf('unexpected, not deleted: 2') >= 0 && r.info.indexOf(f.noise.sys_update_name) >= 0, r.info);
+});
+test('FIX 0.9 reset (F10): a purge over the cap is refused and nothing at all is deleted', function() {
+    fxReset();
+    var f = fxInstalled(), page = fxAll('sys_ui_page')[0];
+    for (var i = 0; i < 5001; i++) { fxPut('sys_update_version', { name: page.sys_update_name }); }
+    var before = fxSnap();
+    var r = fxRun(RESET, { MODE: 'execute' });
+    ok(/REFUSED .*over the cap of 5000/.test(r.info), r.info);
+    ok(/STOPPED/.test(r.info), r.info);
+    eq(fxSnap(), before, 'nothing deleted');
+    ok(fxHas('sys_update_set', f.us), 'NPU update set kept for the rerun');
+});
+test('FIX 0.9 reset (F10): a query on a field the table does not have is refused, not run on the whole table', function() {
+    fxReset();
+    fxInstalled();
+    FX.schema.sys_metadata_delete = FX.schema.sys_metadata_delete.filter(function(x) { return x !== 'sys_update_name'; });
+    var before = fxSnap();
+    var r = fxRun(RESET, { MODE: 'execute' });
+    ok(/REFUSED .*invalid field sys_update_name/.test(r.info), r.info);
+    eq(fxSnap(), before, 'nothing deleted');
+});
+test('FIX 0.9 reset (F10): empty or "null" names never reach a history purge', function() {
+    fxReset();
+    var f = fxInstalled();
+    fxPut('sys_update_xml', { name: 'null', update_set: f.us.sys_id });
+    fxPut('sys_update_xml', { name: '', update_set: f.us.sys_id });
+    var keep = fxPut('sys_update_version', { name: 'null' }), keep2 = fxPut('sys_update_version', { name: '' });
+    var r = fxRun(RESET, { MODE: 'execute' });
+    ok(fxHas('sys_update_version', keep) && fxHas('sys_update_version', keep2), r.info);
+});
+test('FIX 0.9 reset (F10, regression): an app table is emptied in full even over the cap', function() {
+    fxReset();
+    fxInstalled();
+    for (var i = 0; i < 5001; i++) { fxPut(LOG, { u_status: 'complete' }); }
+    var r = fxRun(RESET, { MODE: 'execute' });
+    ok(FX.trace.indexOf('deleteMultiple:' + LOG + ':5003') >= 0, FX.trace.join(' ') + '\n' + r.info);
+});
+test('FIX 0.9 reset (F11): x_npu.stuck_op_hours and the release backups on sys_execution_tracker are removed', function() {
+    fxReset();
+    var f = fxInstalled();
+    var r = fxRun(RESET, { MODE: 'execute' });
+    ok(!fxHas('sys_properties', f.stuck), 'stuck_op_hours\n' + r.info);
+    ok(!fxHas('sys_attachment', f.bk), 'release backup');
+    ok(fxHas('sys_attachment', f.keepAtt1) && fxHas('sys_attachment', f.keepAtt2), 'other attachments kept');
+});
+test('FIX 0.9 reset (F12): the header describes the current runtime state and the scoped-app case', function() {
+    var src = fs.readFileSync(path.join(FIXDIR, RESET), 'utf8'), head = src.substring(0, src.indexOf('(function'));
+    ['x_npu.sync_runtime_state', 'x_npu.stuck_op_hours', 'npu_release_backup_', 'sys_metadata_delete', 'unexpected, not deleted', 'scoped']
+        .forEach(function(w) { ok(head.indexOf(w) >= 0, 'header mentions ' + w); });
+});
+test('FIX 0.9 reset (G1): on another instance nothing is deleted and the block is visible (gs.info)', function() {
+    fxReset();
+    fxInstalled();
+    FX.instance = 'demobcrmeraptor172149';
+    var before = fxSnap();
+    var r = fxRun(RESET, { MODE: 'execute' });
+    eq(fxSnap(), before);
+    ok(r.info.indexOf('blocked') >= 0, r.info);
+});
+test('FIX 0.9 reset (G1): a refused app-record delete is visible (gs.info) and the update sets are kept', function() {
+    fxReset();
+    var f = fxInstalled();
+    FX.refuse.del = function(t) { return t === 'sys_security_acl'; };
+    var r = fxRun(RESET, { MODE: 'execute' });
+    ok(r.info.indexOf('FAILED') >= 0, r.info);
+    ok(fxHas('sys_update_set', f.us), 'NPU update set kept');
+});
+test('FIX 0.9 reset (regression): dryrun and verify write nothing', function() {
+    fxReset();
+    fxInstalled();
+    var before = fxSnap();
+    fxRun(RESET, { MODE: 'dryrun' });
+    eq(fxSnap(), before, 'dryrun');
+    fxRun(RESET, { MODE: 'verify' });
+    eq(fxSnap(), before, 'verify');
+    eq(FX.trace.length, 0);
+});
+
 console.log('\n' + (count - failures) + '/' + count + ' passed');
 process.exit(failures ? 1 : 0);
