@@ -5,7 +5,7 @@
  *
  * Cosa contiene:
  *  - initialize(adapter, shared): punto di innesto dell'adapter di accesso ai dati
- *    (AR1). In 2.0 Fase 0 l'unico adapter e' quello locale e i moduli usano ancora
+ *    (AR1). Per ora l'unico adapter e' quello locale e i moduli usano ancora
  *    GlideRecord direttamente: l'interfaccia vera dell'adapter si disegna in Fase 2,
  *    sui contratti REST verificati in Fase 1 (spec §9 V5). Un modulo creato con un
  *    adapter non locale oggi lancia un errore gia' nel costruttore (_requireLocal),
@@ -63,12 +63,12 @@ NPUBase.prototype = {
     BATCH_TABLE:     'u_plugin_updater_batch',
     CICD_WORKER:     'CICDAppRepoService$CICDInstallWorker',
     QH_SUBJECT:      'sys.applifecycle.operation',
-    // 2.0 (S8) — un'operazione ancora Pending senza aggiornamenti da piu' di queste
+    // Un'operazione ancora Pending senza aggiornamenti da piu' di queste
     // ore e' considerata morta: la coda NowMQ scade dopo circa 3 giorni (spec v1
     // §4.6). Non la chiude nessun automatismo: Cancel queued puo' annullarne la
     // riga e inFlightApps non la conta piu' come installazione in corso.
     PENDING_STALE_HOURS: 72,
-    // 2.0 (PN2) — finestra delle operazioni radice pending/running lette da
+    // Finestra delle operazioni radice pending/running lette da
     // inFlightApps: un'operazione 'running' creata da piu' di 7 giorni e' ferma,
     // e la mostra la scheda della coda (blocked), non il Wizard.
     TRACKER_WINDOW_DAYS: 7,
@@ -77,7 +77,7 @@ NPUBase.prototype = {
 
     // ---- helper comuni ----
     // sys_id presi dal client: solo 32 caratteri esadecimali (niente encoded query injection).
-    // 2.0 — token di scrittura condizionata (casRow, failRows, stato della sync): 13 cifre
+    // Token di scrittura condizionata (casRow, failRows, stato della sync): 13 cifre
     // di millisecondi dall'epoca (larghezza fissa, quindi l'ordine alfabetico e' quello
     // temporale) + 26 caratteri del GUID = 39 (i campi u_cas_token sono string 40).
     // updateMultiple NON aggiorna sys_mod_count ne' sys_updated_on (misurato 2026-12-21):
@@ -116,7 +116,7 @@ NPUBase.prototype = {
         } catch (e) { return '' + raw; }
     },
 
-    // v1.7.1 — property di piattaforma della sync lette dal record, non da
+    // Property di piattaforma della sync lette dal record, non da
     // gs.getProperty: la piattaforma le riscrive senza invalidare la cache delle
     // property, e gs.getProperty restituiva il valore vecchio (misurato su Brazil
     // Patch 2, 2026-11-12, spec v1 §15.23).
@@ -130,7 +130,7 @@ NPUBase.prototype = {
         return (v === null || v === undefined) ? dflt : ('' + v);
     },
 
-    // 2.0 (S12) — come _platformProp, con l'ora dell'ultima scrittura (UTC).
+    // Come _platformProp, con l'ora dell'ultima scrittura (UTC).
     // { value, updated } o null se la property non esiste.
     _platformPropRec: function(name) {
         var p = new GlideRecord('sys_properties');
@@ -141,7 +141,7 @@ NPUBase.prototype = {
         return { value: '' + (p.getValue('value') || ''), updated: '' + (p.getValue('sys_updated_on') || '') };
     },
 
-    // 2.0 (P3) — piu' property di piattaforma in UNA query: { nome: { value, updated } },
+    // Piu' property di piattaforma in UNA query: { nome: { value, updated } },
     // senza la chiave se la property non esiste.
     _platformProps: function(names) {
         var out = {};
@@ -157,7 +157,7 @@ NPUBase.prototype = {
         return out;
     },
 
-    // 2.0 (P6, P7) — visita per livelli dei tracker sotto un insieme di radici:
+    // Visita per livelli dei tracker sotto un insieme di radici:
     // una query per livello ("parent IN" a blocchi di IN_CHUNK), condivisa da
     // tutte le radici. opts:
     //   depth    — livelli da leggere;
@@ -196,7 +196,7 @@ NPUBase.prototype = {
 
     // Valori di sys_execution_tracker.state letti da sys_choice (lingua en),
     // come lo sblocco manuale; i default sono quelli osservati su Brazil.
-    // v1.7.1 (F29) — solo scelte attive, in ordine di sequence; se i cinque valori
+    // Solo scelte attive, in ordine di sequence; se i cinque valori
     // letti non sono distinti (o failed coincide con running/pending) si usano i
     // default: un valore sbagliato qui farebbe portare a Failed il tracker giusto
     // con lo stato sbagliato, o considerare "running" un'operazione finita.
@@ -249,11 +249,11 @@ NPUBase.prototype = {
         return { operation: pick('operation'), appId: /^[0-9a-f]{32}$/i.test(app) ? app : '', version: pick('version') };
     },
 
-    // AR7 — operazione di install radice per un'app, creata da fromMs in poi
+    // Operazione di install radice per un'app, creata da fromMs in poi
     // (sys_execution_tracker senza parent, type sys.applifecycle.operation, creata
     // alla POST CICD — verificato su Brazil Patch 2, detail_message "app=<sys_id>").
-    // Unica ricerca condivisa da NPUInstallLog.findLaunch (F07) e da
-    // NPUReconciler._ownsInstall (S5); fino alla 1.7.2 erano due copie.
+    // Unica ricerca condivisa da NPUInstallLog.findLaunch e da
+    // NPUReconciler._ownsInstall.
     // 120 s di margine per gli orologi di nodi diversi. Restituisce
     // { available: false } se la tabella o i campi non esistono su questa release,
     // altrimenti { available: true, id: '<sys_id della piu' recente>' | '' }.

@@ -6,18 +6,17 @@
 var NPUReconciler = Class.create();
 NPUReconciler.prototype = Object.extendsObject(NPUBase, {
 
-    // F24 — oltre questa inattivita' di worker, tracker radice e albero, una riga
+    // Oltre questa inattivita' di worker, tracker radice e albero, una riga
     // non finale viene chiusa con la regola della versione.
     ROW_STALE_HOURS: 24,
 
-    // runJob — 2.0 (SEC2) — punto d'ingresso del Scheduled Job "Plugin Updater - Monitor Batches"
+    // runJob — punto d'ingresso del Scheduled Job "Plugin Updater - Monitor Batches"
     // (ogni minuto, server-side, nessun parametro):
     //   new global.NPUBase()._reconciler().runJob()
-    // Prima era PluginUpdaterAjax.monitorBatches, quindi chiamabile dal browser via GlideAjax.
-    // Questo modulo non e' client-callable. Il guard e' lo stesso di prima, ma logga a
+    // Questo modulo non e' client-callable. Il guard di ruolo admin logga a
     // gs.error: se il job venisse riconfigurato con un "Run as" senza privilegi il
     // monitoraggio si fermerebbe altrimenti in silenzio, lasciando i batch appesi per sempre.
-    // La versione installata e' l'arbitro unico dell'esito (v1.4.0, spec v1 §10).
+    // La versione installata e' l'arbitro unico dell'esito (spec v1 §10).
     runJob: function() {
         if (!gs.hasRole('admin')) {
             gs.error('[PluginUpdater] monitorBatches aborted: caller "' + gs.getUserName() +
@@ -32,37 +31,33 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
         }
     },
 
-    // run (era _reconcile) — corpo di monitorBatches. Restituisce { checked, finalized }.
-    // 2.0 — dopo il giro ricalcola il record di ogni batch con una riga finalizzata
+    // run — corpo di monitorBatches. Restituisce { checked, finalized }.
+    // Dopo il giro ricalcola il record di ogni batch con una riga finalizzata
     // (NPUInstallLog.refreshBatches).
-    // Storia: v1.6.6: `batchFilter` (opzionale) limita
+    // `batchFilter` (opzionale) limita
     // la riconciliazione a un solo batch, cosi' "Refresh now" del Monitor puo'
     // allineare subito il log a tracker e versione installata senza aspettare il
-    // ciclo di un minuto del job. Senza filtro e' identico al vecchio monitorBatches.
+    // ciclo di un minuto del job. Senza filtro riconcilia tutte le righe attive.
     // Non fa alcun controllo di ruolo: lo fanno i chiamanti (_guard / _guardServer).
     //
-    // v1.7.1:
-    //   O1  worker, tracker e versioni sono letti con query "sys_id IN" per tutto
-    //       il giro (prima: due get() per riga), e una riga viene scritta solo se
-    //       qualcosa cambia (prima: update() di ogni riga ogni minuto);
-    //   F25 ogni scrittura e' condizionata allo stato letto (_casRow): job e
-    //       Refresh now non si annullano piu' a vicenda per un ciclo;
-    //   F26 righe ordinate per sys_updated_on;
-    //   F27 senza worker, 'complete' richiede una versione target;
-    //   F24 worker non finale ma tracker radice Failed/Cancelled, o nessun
-    //       progresso per ROW_STALE_HOURS: esito con la regola della versione;
-    //   N2  percentuale dal tracker radice quando quella del worker e' vuota;
-    //   F08 nuovo passaggio di riverifica delle righe 'failed' recenti;
-    //   F09 il passaggio sulle 'cancelled' copre senza limite di eta' le righe
-    //       con progress id, ordinate per u_completed_at.
+    // Invarianti:
+    //   - worker, tracker e versioni sono letti con query "sys_id IN" per tutto
+    //     il giro (non due get() per riga), e una riga viene scritta solo se
+    //     qualcosa cambia (non un update() di ogni riga ogni minuto);
+    //   - ogni scrittura e' condizionata allo stato letto (_casRow): job e
+    //     Refresh now non si annullano a vicenda per un ciclo;
+    //   - senza worker, 'complete' richiede una versione target;
+    //   - worker non finale ma tracker radice Failed/Cancelled, o nessun
+    //     progresso per ROW_STALE_HOURS: esito con la regola della versione;
+    //   - percentuale dal tracker radice quando quella del worker e' vuota.
     run: function(batchFilter) {
-        // v1.6.3 (B2) — NON si filtra piu' su u_progress_id NOT NULL. Una riga
+        // NON si filtra su u_progress_id NOT NULL. Una riga
         // senza worker (tab chiuso durante il lancio, POST riuscita ma risposta
-        // persa, failRow mai eseguita) non veniva guardata da nessun ciclo del
-        // job: restava 'queued' per sempre, il batch restava 'running' a vita e
-        // getActiveBatch continuava a restituirlo. Ora entra nel ciclo e viene
+        // persa, failRow mai eseguita) non sarebbe guardata da nessun ciclo del
+        // job: resterebbe 'queued' per sempre, il batch resterebbe 'running' a vita e
+        // getActiveBatch continuerebbe a restituirlo. Entra nel ciclo e viene
         // valutata come le altre: verifica di versione, poi timeout.
-        // 2.0 (S16) — tutte le righe attive, a pagine (NPUInstallLog.activeRows).
+        // Tutte le righe attive, a pagine (NPUInstallLog.activeRows).
         var rows = this._log().activeRows(batchFilter, this.ACTIVE_STATUSES);
         var ops = this.loadOps(this._log().pidsOf(rows));
         var verifyCache = this.loadVersions(this._log().appIdsOf(rows));
@@ -70,16 +65,16 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
         // Is the platform install queue still active? While any CICD install worker
         // is pending/running, the single-flight queue is draining — never time out
         // waiting rows (avoids false "did not start" on large/slow batches).
-        // v1.7.2 (S6) — un worker 'running' con l'operazione radice Failed/Cancelled
-        // non tiene la coda attiva: altrimenti le righe senza worker non andavano
+        // Un worker 'running' con l'operazione radice Failed/Cancelled
+        // non tiene la coda attiva: altrimenti le righe senza worker non andrebbero
         // mai in timeout.
-        // 2.0 (P5) — senza righe attive la lettura dei worker non serve: fino alla 0.5
-        // girava ogni minuto anche a vuoto.
+        // Senza righe attive la lettura dei worker non serve (non gira a vuoto
+        // ogni minuto).
         var queueActive = rows.length ? (this.liveInstallWorkers('pending,running').length > 0) : false;
 
-        // 2.0 (P6) — le operazioni 'running' senza progresso da ROW_STALE_HOURS si
-        // guardano con UNA visita per livelli dei loro alberi, condivisa (prima:
-        // opTree, fino a 10 query per riga a ogni giro).
+        // Le operazioni 'running' senza progresso da ROW_STALE_HOURS si
+        // guardano con UNA visita per livelli dei loro alberi, condivisa (non
+        // opTree per riga: fino a 10 query a ogni giro).
         var staleMs = this.ROW_STALE_HOURS * 3600000, stalePids = [];
         for (var s0 = 0; s0 < rows.length; s0++) {
             var op0 = rows[s0].pid ? this.opState(rows[s0].pid, ops) : null;
@@ -97,7 +92,7 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
                 // worker usually means "not started yet", not a failure.
                 // 1) Source of truth: if the app already reached the target version,
                 //    the install succeeded and the worker simply rotated away.
-                //    F27: serve un target dichiarato.
+                //    Serve un target dichiarato.
                 var ver = this.verify(r.appId, r.target, verifyCache);
                 if (r.target && ver.matches) {
                     set = { u_status: 'complete', u_error_message: '', u_percent_complete: 100, u_completed_at: new GlideDateTime() };
@@ -107,7 +102,7 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
                     //    (any CICD worker pending/running), keep waiting — never fail.
                     set = null;
                 } else if (!r.pid && this._log().claimFresh(r.msg, nowMs)) {
-                    // Il browser sta lanciando questa riga adesso (F05).
+                    // Il browser sta lanciando questa riga adesso.
                     set = null;
                 } else {
                     // 3) Queue is idle: fail only if the batch has made no progress for
@@ -136,7 +131,7 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
                 //
                 // Il mismatch di versione, invece, è inequivocabile: se l'app non ha
                 // raggiunto il target, l'update non è stato applicato. Vale anche per
-                // worker/tracker failed, error o cancelled (v1.6.6).
+                // worker/tracker failed, error o cancelled.
                 var v = this.verify(r.appId, r.target, verifyCache);
                 set = v.matches
                     ? { u_status: 'complete', u_error_message: '' }
@@ -149,11 +144,10 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
                 // Solo 'running': un'operazione 'pending' puo' attendere a lungo in una
                 // coda lenta o bloccata (quel caso lo segnala la scheda della coda).
                 if (op.state === 'running' && op.updatedMs && (nowMs - op.updatedMs) > staleMs) {
-                    // F24 — nessun progresso su worker e tracker radice: guardo l'intero
+                    // Nessun progresso su worker e tracker radice: guardo l'intero
                     // albero (i figli si aggiornano anche quando la radice no).
-                    // 2.0 (P6, decisione 2026-12-21) — un albero troncato (oltre
-                    // QH_TREE_CAP nodi o QH_TREE_DEPTH livelli) non e' verificabile: la
-                    // riga non si chiude. Fino alla 0.5 valeva il massimo dei nodi letti.
+                    // Un albero troncato (oltre QH_TREE_CAP nodi o QH_TREE_DEPTH livelli)
+                    // non e' verificabile: la riga non si chiude (decisione 2026-12-21).
                     var tree = trees.hasOwnProperty(r.pid) ? trees[r.pid] : { lastMs: 0, truncated: false };
                     var lastMs = Math.max(tree.lastMs || 0, op.updatedMs);
                     if (!tree.truncated && (nowMs - lastMs) > staleMs) {
@@ -175,7 +169,7 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
             if (set && this._log().differs(r, set) && this._log().casRow(r, set) && isFinal) { finalized++; touched[r.batch] = true; }
         }
 
-        // 2.0 (P5) — una sola lettura delle righe da riverificare, per entrambi i passaggi.
+        // Una sola lettura delle righe da riverificare, per entrambi i passaggi.
         var finals = this._reverifyCandidates(batchFilter);
         finalized += this._reverifyPass('cancelled', batchFilter, verifyCache, touched, finals);
         finalized += this._reverifyPass('failed', batchFilter, verifyCache, touched, finals);
@@ -185,30 +179,28 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
     },
 
     // Riverifica delle righe finali che la versione installata puo' smentire (§10.1).
-    //   cancelled (v1.6.6, F09) — l'annullamento tocca solo il log: un'operazione
+    //   cancelled — l'annullamento tocca solo il log: un'operazione
     //       gia' accodata puo' installarsi comunque. Righe chiuse nelle ultime 6 h,
     //       piu' TUTTE quelle con progress id (nessun limite di eta').
-    //   failed (v1.7.1, F08) — una riga segnata 'failed' dal browser (lancio
+    //   failed — una riga segnata 'failed' dal browser (lancio
     //       dato per fallito, risposta persa) la cui app poi si installa. Righe
     //       chiuse nelle ultime 6 h, con una versione target.
     // Se la versione target risulta installata la riga diventa 'complete'.
     //
-    // 2.0 (N01) — la versione installata dice che l'app e' installata, non CHI
-    // l'ha installata. Fino alla 1.7.2 una riga failed/cancelled con pid diventava
-    // 'complete' anche quando l'install era di un batch successivo, e il motivo
-    // originale veniva cancellato. Ora:
+    // La versione installata dice che l'app e' installata, non CHI l'ha installata:
+    // una riga failed/cancelled con pid non deve diventare 'complete' quando
+    // l'install e' di un batch successivo, ne' perdere il motivo originale. Regole:
     //  - riga con pid: 'complete' solo se non c'e' una riga piu' recente della
     //    stessa app (_newerRow); se c'e', lo stato resta e il messaggio diventa
     //    "Superseded: ..." (una volta sola), con il motivo originale;
-    //  - riga senza pid: regola S5 invariata (_ownsInstall);
+    //  - riga senza pid: regola di _ownsInstall;
     //  - il messaggio non si azzera mai: "Installed after re-check. Earlier: ...";
     //  - le cancelled con pid hanno un limite di eta' (REVERIFY_PID_DAYS).
     REVERIFY_PID_DAYS: 7,
     SUPERSEDED_PREFIX: 'Superseded: ',
     RECHECK_PREFIX: 'Installed after re-check. ',
 
-    // 2.0 (P5) — righe finali da riverificare, in UNA query (fino alla 0.5: tre, a
-    // ogni giro del job anche senza righe attive). Insieme letto:
+    // Righe finali da riverificare, in UNA query. Insieme letto:
     //   (failed o cancelled) chiuse nelle ultime 6 h, piu' le cancelled con pid
     //   chiuse negli ultimi REVERIFY_PID_DAYS giorni; sempre con un target.
     // La forma A o (B e C) non si scrive con addOrCondition: si usa la forma
@@ -255,7 +247,7 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
             var v = this.verify(r.appId, r.target, verifyCache);
             if (!r.target || !v.matches) { continue; }
             if (r.pid) {
-                // N01 — l'install e' di una riga piu' recente: questa resta com'e'.
+                // L'install e' di una riga piu' recente: questa resta com'e'.
                 var newer = this._newerRow(r);
                 if (newer) {
                     if (r.msg.indexOf(this.SUPERSEDED_PREFIX) !== 0) {
@@ -264,7 +256,7 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
                     continue;
                 }
             } else if (!this._ownsInstall(r)) {
-                // v1.7.2 (S5) — una riga senza pid diventa 'complete' solo se
+                // Una riga senza pid diventa 'complete' solo se
                 // l'installazione e' sua (vedi _ownsInstall).
                 continue;
             }
@@ -273,7 +265,7 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
         return n;
     },
 
-    // N01 — riga piu' recente della stessa app, in qualsiasi batch. Non conta una
+    // Riga piu' recente della stessa app, in qualsiasi batch. Non conta una
     // riga annullata senza pid: non ha mai lanciato nulla, quindi non puo' essere
     // sua l'install. Restituisce { batch, started } o null.
     _newerRow: function(r) {
@@ -291,7 +283,7 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
         return { batch: '' + (g.getValue('u_session_id') || ''), started: '' + (g.getDisplayValue('u_started_at') || '') };
     },
 
-    // Messaggi N01: il motivo originale resta sempre leggibile (campo da 1000 char).
+    // Messaggi: il motivo originale resta sempre leggibile (campo da 1000 char).
     supersededMessage: function(newer, msg) {
         var head = this.SUPERSEDED_PREFIX + 'the application was installed by a later batch (' + newer.batch +
                    (newer.started ? ', ' + newer.started : '') + ').';
@@ -304,14 +296,14 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
         return (this.RECHECK_PREFIX + 'Earlier: ' + msg).substring(0, 1000);
     },
 
-    // v1.7.2 (S5) — una riga senza progress id ha davvero lanciato l'install?
-    // Fino alla 1.7.1 bastava che la versione target risultasse installata: se la
-    // sessione scadeva durante il lancio (o dopo Cancel queued) e l'utente
-    // rilanciava l'app in un batch B, la riga del batch A, che non aveva mai fatto
-    // la POST, diventava 'complete' e il batch A dichiarava un successo non suo.
-    // Ora servono entrambe le condizioni:
+    // Una riga senza progress id ha davvero lanciato l'install? Non basta che la
+    // versione target risulti installata: se la sessione scade durante il lancio
+    // (o dopo Cancel queued) e l'utente rilancia l'app in un batch B, la riga del
+    // batch A, che non ha mai fatto la POST, diventerebbe 'complete' e il batch A
+    // dichiarerebbe un successo non suo.
+    // Servono entrambe le condizioni:
     //  (a) esiste un'operazione di install radice per l'app creata dopo l'avvio
-    //      della riga (stessa ricerca di findLaunch: il caso legittimo F08, con la
+    //      della riga (stessa ricerca di findLaunch: il caso legittimo, con la
     //      risposta della POST persa, la soddisfa);
     //  (b) nessuna riga piu' recente della stessa app: se c'e', il rilancio
     //      appartiene a quella riga.
@@ -324,13 +316,13 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
         newer.setLimit(1);
         newer.query();
         if (newer.hasNext()) { return false; }
-        // AR7 — stessa ricerca di findLaunch (NPUBase._findRootOperation).
+        // Stessa ricerca di findLaunch (NPUBase._findRootOperation).
         var op = this._findRootOperation(r.appId, new GlideDateTime(r.started).getNumericValue());
         return op.available && !!op.id;
     },
 
     // Worker CICD e tracker radice per un insieme di progress id, in query
-    // "sys_id IN" a blocchi (O1). sys_progress_worker e sys_execution_tracker
+    // "sys_id IN" a blocchi. sys_progress_worker e sys_execution_tracker
     // condividono il sys_id del nodo radice (misurato).
     loadOps: function(pids) {
         var res = { w: {}, t: {} };
@@ -368,9 +360,9 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
         return res;
     },
 
-    // v1.7.2 (S6) — sys_id dei worker CICD di install negli stati indicati, tolti
+    // sys_id dei worker CICD di install negli stati indicati, tolti
     // quelli il cui tracker radice (stesso sys_id) e' Failed o Cancelled. Stessa
-    // regola di _opState (F24): con il tracker radice chiuso vale il tracker.
+    // regola di _opState: con il tracker radice chiuso vale il tracker.
     // Un worker senza tracker resta attivo.
     liveInstallWorkers: function(states) {
         var ids = [];
@@ -398,12 +390,12 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
     // Stato combinato worker + tracker radice di un'operazione, o null se
     // nessuno dei due esiste. state: pending|running|complete|success|failed|
     // error|cancelled. active/final ne derivano.
-    //   v1.6.6 — senza worker vale il tracker (install fallita prima di partire).
-    //   v1.7.1 (F24) — worker ancora pending/running ma tracker radice Failed o
-    //   Cancelled (es. dopo uno sblocco della coda): vale il tracker.
-    //   v1.7.1 — worker gia' finale ma tracker radice ancora pending/running:
-    //   l'installazione sta ancora lavorando, quindi 'running'.
-    //   v1.7.1 (N2) — percentuale del tracker quando quella del worker manca.
+    //   - senza worker vale il tracker (install fallita prima di partire);
+    //   - worker ancora pending/running ma tracker radice Failed o
+    //     Cancelled (es. dopo uno sblocco della coda): vale il tracker;
+    //   - worker gia' finale ma tracker radice ancora pending/running:
+    //     l'installazione sta ancora lavorando, quindi 'running';
+    //   - percentuale del tracker quando quella del worker manca.
     opState: function(pid, ops) {
         var w = ops.w.hasOwnProperty(pid) ? ops.w[pid] : null;
         var t = ops.t.hasOwnProperty(pid) ? ops.t[pid] : null;
@@ -420,10 +412,10 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
             if (wActive && (tName === 'failed' || tName === 'cancelled')) { state = tName; }
             else if (!wActive && tActive) { state = 'running'; }
         } else {
-            // 2.0 (S18) — solo tracker, con uno stato fuori dai cinque noti: fino
-            // alla 1.7.2 state='' non era ne' terminale ne' running, e la riga restava
-            // 'queued' per sempre. Ora vale come "nessuna operazione": regola della
-            // versione, poi il timeout di 60 minuti.
+            // Solo tracker, con uno stato fuori dai cinque noti: state='' non e' ne'
+            // terminale ne' running, e la riga resterebbe 'queued' per sempre. Vale
+            // come "nessuna operazione": regola della versione, poi il timeout di
+            // 60 minuti.
             if (!tFinal && !tActive) { return null; }
             state = tName;
         }
@@ -446,7 +438,7 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
         };
     },
 
-    // Versione installata per un insieme di sys_store_app (O1): appId -> versione,
+    // Versione installata per un insieme di sys_store_app: appId -> versione,
     // o null se il record non esiste. E' la cache usata da _verify.
     loadVersions: function(appIds) {
         var cache = {}, uniq = [];
@@ -461,23 +453,6 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
             while (g.next()) { cache['' + g.getUniqueValue()] = '' + (g.getValue('version') || ''); }
         }
         return cache;
-    },
-
-    // _trackerFailure — v1.6.6. Il worker CICD chiude 'complete' con il solo
-    // "Executing queued operation" anche quando la piattaforma ha abortito
-    // l'installazione: il motivo vero sta sul tracker radice, che ha lo stesso
-    // sys_id del worker (es. "Aborting installation of application: ...,
-    // application depends on other applications which are not accessible at app
-    // store: ..."). Si legge solo per le righe che stanno fallendo, e solo se il
-    // tracker e' Failed (3) o Cancelled (4).
-    _trackerFailure: function(pid) {
-        pid = this._sysId(pid);
-        if (!pid) { return ''; }
-        var tr = new GlideRecord('sys_execution_tracker');
-        if (!tr.get(pid)) { return ''; }
-        var st = this._trackerStates(), s = '' + tr.getValue('state');
-        if (s !== st.v.failed && s !== st.v.cancelled) { return ''; }
-        return ('' + (tr.getValue('message') || '')).trim();
     },
 
     // _verify — confronta la versione installata con il target. `cache` è opzionale:
@@ -498,7 +473,7 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
         if (cur === null) { return { matches: false, current: '' }; }
         // Nessun target dichiarato: non c'è nulla da verificare, non fallire.
         if (!target) { return { matches: true, current: cur }; }
-        return { matches: (this._cmpVer(cur, target) >= 0), current: cur, exact: (cur === target) };
+        return { matches: (this._cmpVer(cur, target) >= 0), current: cur };
     },
 
     // Messaggio d'errore leggibile. Il fatto constatato (la versione non è cambiata)
@@ -516,10 +491,10 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
         var m = ('' + ((w && (w.error || w.message)) || '')).trim();
         // "Executing queued operation" è il messaggio residuo del worker: non informa.
         var useless = !m || m.toLowerCase().indexOf('executing queued operation') !== -1;
-        // v1.6.6 — in quel caso il motivo vero si cerca sul tracker (§19.13).
+        // In quel caso il motivo vero si cerca sul tracker (§19.13).
         if (useless && w && w.source === 'worker' && w.id) {
-            // v1.7.1 (O1) — _opState porta gia' il messaggio del tracker radice.
-            m = w.hasOwnProperty('trackerFail') ? w.trackerFail : this._trackerFailure(w.id);
+            // _opState porta gia' il messaggio del tracker radice.
+            m = w.trackerFail || '';
         }
         if (m && m.toLowerCase().indexOf('executing queued operation') === -1) {
             base += ' — ' + m;
@@ -530,7 +505,7 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
     // Most recent completion time (ms) across a batch — used to detect a stalled queue.
     _batchLastActivityMs: function(batch) {
         if (!batch) { return 0; }
-        var gr = new GlideRecord('u_plugin_updater_install_log');
+        var gr = new GlideRecord(this.LOG_TABLE);
         gr.addQuery('u_session_id', batch);
         gr.addNotNullQuery('u_completed_at');
         gr.orderByDesc('u_completed_at');
@@ -544,15 +519,15 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
     // cancelRemaining — param: batch. Annulla le righe ancora in attesa che la
     // piattaforma NON ha ancora preso in carico.
     //
-    // v1.7.1 (F09, decisione D4) — l'annullamento tocca solo il log: non esiste
+    // L'annullamento tocca solo il log: non esiste
     // un'API verificata per togliere un'operazione dalla coda della piattaforma
     // (§19.12). Quindi:
     //   - riga con progress id il cui worker o tracker radice e' pending/running:
     //     resta 'queued' (o diventa 'installing') e viene contata in
     //     alreadyQueued / alreadyStarted — si installera' comunque;
-    //   - worker gia' finale: esito con la stessa regola di _reconcile (versione
+    //   - worker gia' finale: esito con la stessa regola di run (versione
     //     installata come arbitro), non 'cancelled';
-    //   - riga in lancio dal browser (claim recente, F05): non si tocca
+    //   - riga in lancio dal browser (claim recente): non si tocca
     //     (launching), il browser la salta da solo se non l'ha ancora inviata;
     //   - solo le righe senza progress id, o senza worker ne' tracker, diventano
     //     'cancelled'. La scrittura e' condizionata (_casRow): se nel frattempo la
@@ -576,9 +551,9 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
                 continue;
             }
             var op = r.pid ? this.opState(r.pid, ops) : null;
-            // 2.0 (S8) — un'operazione Pending ferma da piu' di PENDING_STALE_HOURS
+            // Un'operazione Pending ferma da piu' di PENDING_STALE_HOURS
             // non verra' piu' eseguita (coda scaduta, padlock puliti a mano): la riga
-            // restava 'queued' per sempre e Cancel queued non la toglieva. Ora si
+            // resterebbe 'queued' per sempre e Cancel queued non la toglierebbe. Si
             // annulla, su richiesta esplicita dell'admin. Se l'install avviene
             // comunque, la riverifica delle cancelled con pid la porta a 'complete'.
             var stalePending = !!(op && op.state === 'pending' && op.updatedMs &&
@@ -593,8 +568,8 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
             if (op && op.active) {
                 // Gia' presa in carico dalla piattaforma: non annullabile.
                 if (op.state === 'running') {
-                    // 2.0 (S20) — un CAS fallito vuol dire che la riga e' cambiata nel
-                    // frattempo: contarla come avviata era falso.
+                    // Un CAS fallito vuol dire che la riga e' cambiata nel
+                    // frattempo: contarla come avviata sarebbe falso.
                     if (this._log().casRow(r, { u_status: 'installing' })) { res.alreadyStarted++; }
                     else { res.changed++; }
                 } else {
@@ -603,7 +578,7 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
                 continue;
             }
             if (op && op.terminal) {
-                // Worker/tracker gia' chiuso sotto il target: stesso esito di _reconcile (SI-B4).
+                // Worker/tracker gia' chiuso sotto il target: stesso esito di run.
                 if (this._log().casRow(r, { u_status: 'failed', u_error_message: this.failMessage(op, v, r.target),
                                       u_percent_complete: 100, u_completed_at: new GlideDateTime() })) { res.failed++; }
                 else { res.changed++; }
@@ -613,7 +588,7 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
                                   u_percent_complete: 100, u_completed_at: new GlideDateTime() })) { res.cancelled++; }
             else { res.changed++; }
         }
-        res.kept = res.alreadyStarted + res.installed;   // campo della v1.7.0, per compatibilita'
+        res.kept = res.alreadyStarted + res.installed;   // campo mantenuto per compatibilita'
         gs.info('[PluginUpdater] cancelRemaining batch=' + batch + ' cancelled=' + res.cancelled + ' alreadyQueued=' + res.alreadyQueued +
                 ' alreadyStarted=' + res.alreadyStarted + ' installed=' + res.installed + ' failed=' + res.failed +
                 ' launching=' + res.launching + ' changed=' + res.changed + ' stalePending=' + res.stalePending);

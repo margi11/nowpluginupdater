@@ -10,7 +10,7 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
     // dataCenter, dbType, lastUpgraded, lastStoreSync }. versionLabel:
     // "Family · Patch N · Hot Fix M" da glide.buildname / glide.buildtag.
     // Metodo di dati (restituisce l'oggetto, puo' lanciare): lo usa getHomeData
-    // (getInstanceInfo e' stato tolto dal façade, SEC2).
+    // (getInstanceInfo non e' esposto dal façade).
     instanceInfo: function() {
         var info = {};
 
@@ -34,7 +34,7 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
             if (hfMatch) { hotfix = hfMatch[1]; }
         }
 
-        // v1.7.2 (S3) — una sola lettura dell'ultimo upgrade della piattaforma,
+        // Una sola lettura dell'ultimo upgrade della piattaforma,
         // usata sia per la versione di riserva sia per "Last upgraded".
         var lastUp = this._lastPlatformUpgrade();
 
@@ -49,12 +49,12 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
             info.versionLabel = lastUp.toVersion || 'Unknown';
         }
 
-        // NOTE: the platform-plugin count (two COUNT aggregates over the v_plugin
-        // view) was removed in v1.3.2. The first v_plugin hit cost 10-40s on Home
-        // load (cold view), and the value is no longer shown anywhere in the UI.
+        // NOTE: no platform-plugin count (COUNT aggregates over the v_plugin
+        // view). The first v_plugin hit costs 10-40s on Home load (cold view),
+        // and the value is not shown anywhere in the UI.
 
         // Installs actually running NOW (CICD worker state = running) — Home "In Progress" KPI.
-        // v1.7.2 (S6) — non contano i worker la cui operazione radice e' gia'
+        // Non contano i worker la cui operazione radice e' gia'
         // Failed/Cancelled (per esempio dopo il rilascio di un'operazione bloccata).
         info.installsRunning = this._reconciler().liveInstallWorkers('running').length;
 
@@ -88,9 +88,9 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
 
         // Last platform upgrade date (finished, then started, then created).
         info.lastUpgraded = '';
-        // v1.7.1 (O6) — getDisplayValue().split(' ')[0] si rompeva con i formati
-        // di data che contengono spazi. Si parte dal valore interno (UTC) e si
-        // prende la data locale dell'utente nel suo formato.
+        // getDisplayValue().split(' ')[0] si rompe con i formati di data che
+        // contengono spazi: si parte dal valore interno (UTC) e si prende la data
+        // locale dell'utente nel suo formato.
         if (lastUp.when) {
             var whenGdt = new GlideDateTime();
             whenGdt.setValue(lastUp.when);
@@ -103,12 +103,11 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
         return info;
     },
 
-    // v1.7.2 (S3) — ultimo upgrade della PIATTAFORMA. Fino alla 1.7.1:
-    //  - si leggevano i campi 'completed'/'started', che su sys_upgrade_history
-    //    non esistono (si chiamano upgrade_finished/upgrade_started), quindi si
-    //    ricadeva sempre su sys_created_on;
+    // Ultimo upgrade della PIATTAFORMA.
+    //  - su sys_upgrade_history i campi si chiamano upgrade_finished/upgrade_started
+    //    ('completed'/'started' non esistono);
     //  - sys_upgrade_history registra anche le installazioni delle app
-    //    (from_version 'n/a', to_version = scope), e la riga piu' recente era
+    //    (from_version 'n/a', to_version = scope), e la riga piu' recente e'
     //    quasi sempre un'app. Solo gli upgrade della piattaforma hanno
     //    to_version che inizia per 'glide-' (verificato su empgmarongiu1,
     //    Brazil Patch 2, 2026-11-22).
@@ -132,20 +131,20 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
     updatableApps: function() {
         var result = {};
 
-        // 2.0 (P1) — sys_store_app letta UNA volta (prima: COUNT, lista e indice
-        // dell'impatto, tre letture per ogni Home). Conteggio e lista sono presi
-        // riga per riga, come facevano le due query (anche righe duplicate o senza
+        // sys_store_app letta UNA volta (conteggio, lista e indice dell'impatto
+        // vengono dalla stessa lettura). Conteggio e lista sono presi
+        // riga per riga, come farebbero due query separate (anche righe duplicate o senza
         // scope); l'indice per scope e' lo stesso di updateImpact.
         var store = this._loadStore();
         result.appsUpToDate = store.upToDate;
 
         // In-flight apps — used by the wizard to disable apps already being installed.
-        // v1.7.1 (F03): ogni voce porta appId (sys_id di sys_store_app).
+        // Ogni voce porta appId (sys_id di sys_store_app).
         result.inFlight = this.inFlightApps();
 
         result.apps = store.apps;
 
-        // v1.5 — fold the dependency impact (§6) into the same response: no
+        // Fold the dependency impact (§6) into the same response: no
         // second round-trip, consistent with the getHomeData consolidation.
         try { result.impact = this.updateImpact(null, store); }
         catch (eImpact) { result.impact = null; result.impactError = '' + eImpact; }
@@ -158,15 +157,15 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
     _isTrue: function(v) { v = '' + v; return v === 'true' || v === '1'; },
     // Un booleano NULL non e' ne' vero ne' falso, come nella query: su Brazil Patch
     // 3w51 415 righe attive hanno update_available NULL e la condizione
-    // update_available=false della 1.7.2-0.5 non le contava (misurato 2026-12-21).
+    // una query con update_available=false non le conta (misurato 2026-12-21).
     _isFalse: function(v) { v = '' + v; return v === 'false' || v === '0'; },
 
-    // 2.0 (P1) — lettura unica di sys_store_app, ordinata per nome:
+    // Lettura unica di sys_store_app, ordinata per nome:
     //   index    — scope -> { active, name, current, latest, hideOnUi, updateAvailable }
-    //              (v1.7.1 F30: con piu' righe per scope vince quella attiva);
+    //              (con piu' righe per scope vince quella attiva);
     //   apps     — app attive, con update, visibili (la lista del Wizard);
     //   upToDate — app attive, senza update, visibili (KPI della Home);
-    //   truncated — la tabella supera STORE_CAP righe (P4: prima il taglio era muto).
+    //   truncated — la tabella supera STORE_CAP righe.
     _loadStore: function() {
         var out = { index: {}, apps: [], upToDate: 0, truncated: false }, n = 0;
         var sa = new GlideRecord('sys_store_app');
@@ -178,7 +177,7 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
             var saActive = this._isTrue(sa.getValue('active'));
             var hide = this._isTrue(sa.getValue('hide_on_ui'));
             var upd = this._isTrue(sa.getValue('update_available'));
-            // Stesse condizioni delle due query della 0.5: lista = active=true,
+            // Condizioni equivalenti a due query separate: lista = active=true,
             // update_available=true, hide_on_ui=false; KPI = active=true,
             // update_available=false, hide_on_ui=false (NULL escluso in entrambe).
             if (saActive && this._isFalse(sa.getValue('hide_on_ui'))) {
@@ -211,10 +210,10 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
         return out;
     },
 
-    // _inFlightApps — v1.7.1 (F03). Fino alla v1.7.0 inFlight conteneva i sys_id
-    // dei sys_progress_worker, che il client confrontava con i sys_id di
-    // sys_store_app: non coincidevano mai, quindi le app in installazione restavano
-    // selezionabili. Ora ogni voce e' risolta all'app:
+    // _inFlightApps — ogni voce e' risolta all'app (appId = sys_id di sys_store_app):
+    // il client la confronta con i sys_id di sys_store_app, e quelli dei
+    // sys_progress_worker non coinciderebbero mai, quindi le app in installazione
+    // resterebbero selezionabili.
     //   1) righe di log attive (queued/installing) di QUALSIASI batch: coprono
     //      anche i primi minuti dopo il lancio, quando il worker non esiste ancora
     //      (misurato su Brazil: inFlight vuoto subito dopo il lancio). Le righe senza
@@ -233,7 +232,7 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
             out.push({ appId: appId, state: state, source: source });
         }
 
-        var lg = new GlideRecord('u_plugin_updater_install_log');
+        var lg = new GlideRecord(this.LOG_TABLE);
         lg.addQuery('u_status', 'IN', this.ACTIVE_STATUSES);
         lg.addNotNullQuery('u_store_app_id');
         lg.setLimit(2000);
@@ -243,18 +242,18 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
             add(this._sysId(lg.getValue('u_store_app_id')), (st === 'queued') ? 'queued' : 'installing', 'log');
         }
 
-        // v1.7.2 (S6) — solo i worker la cui operazione radice non e' Failed o
-        // Cancelled. Fino alla 1.7.1 il ramo "sys_id IN worker" della query sotto
-        // non aveva filtro di stato (^NQ = A OR (B AND C AND D)): un worker rimasto
-        // 'running' dopo il rilascio della sua operazione teneva l'app "in flight"
-        // per sempre e il Wizard non la lasciava selezionare.
+        // Solo i worker la cui operazione radice non e' Failed o Cancelled: un worker
+        // rimasto 'running' dopo il rilascio della sua operazione terrebbe l'app
+        // "in flight" per sempre e il Wizard non la lascerebbe selezionare. Il ramo
+        // "sys_id IN worker" della query sotto non ha filtro di stato
+        // (^NQ = A OR (B AND C AND D)).
         var rootIds = this._reconciler().liveInstallWorkers('pending,running');
 
         var tr = new GlideRecord('sys_execution_tracker');
         if (tr.isValid() && tr.isValidField('detail_message') && tr.isValidField('type')) {
             var ts = this._trackerStates();
-            // 2.0 (PN2) — il ramo delle radici pending/running e' limitato agli ultimi
-            // TRACKER_WINDOW_DAYS giorni (prima: tutta la tabella). Il ramo dei worker
+            // Il ramo delle radici pending/running e' limitato agli ultimi
+            // TRACKER_WINDOW_DAYS giorni. Il ramo dei worker
             // e' per sys_id e non ne ha bisogno.
             var q = 'sys_idIN' + (rootIds.length ? rootIds.join(',') : '-') +
                     '^NQparentISEMPTY^type=' + this.QH_SUBJECT + '^stateIN' + ts.v.pending + ',' + ts.v.running +
@@ -266,9 +265,10 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
             while (tr.next()) {
                 var d = this._parseOpDetail(tr.getValue('detail_message'));
                 var s = '' + tr.getValue('state');
-                // 2.0 (S8) — un'operazione Pending ferma da piu' di PENDING_STALE_HOURS
-                // non e' in corso: teneva l'app non selezionabile nel Wizard e, con
-                // S14, rifiutata da createBatch per sempre. Vale per entrambi i rami
+                // Un'operazione Pending ferma da piu' di PENDING_STALE_HOURS
+                // non e' in corso: terrebbe l'app non selezionabile nel Wizard e,
+                // poiche' createBatch salta le app in corso sulla piattaforma,
+                // rifiutata per sempre. Vale per entrambi i rami
                 // della query (worker e tracker radice).
                 var upd = '' + (tr.getValue('sys_updated_on') || '');
                 if (s === ts.v.pending && upd && (nowMs - new GlideDateTime(upd).getNumericValue()) > staleMs) { continue; }
@@ -279,7 +279,7 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
     },
 
     // -----------------------------------------------------------------------
-    // getUpdateImpact (v1.5, §6) — apps updated *in addition to* what the admin
+    // getUpdateImpact (§6) — apps updated *in addition to* what the admin
     // selects, the same visibility the native App Manager gives in its "Review
     // Installation Details" dialog. Two independent, both-certain mechanisms:
     //
@@ -296,14 +296,14 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
     //                       own dependencies; if installed >= required, stop
     //                       — do not recurse into an already-satisfied node.
     //
-    // v1.5.1 removed a third, heuristic branch that walked
+    // There is deliberately no third, heuristic branch that walks
     // sys_store_app.dependencies (the INSTALLED version's floor, not the
     // target's) breadth-first with no version check. Measured on this
-    // instance: for "Content Understanding" that produced 19 unrelated
+    // instance: for "Content Understanding" that produces 19 unrelated
     // Platform Analytics sub-components (real update_available=1 rows, but
     // reached only because a hub dependency — Generative AI Controller —
     // declares 40+ sub-dependencies, none of which "Content Understanding"
-    // has anything to do with). The two branches kept here both carry an
+    // has anything to do with). The two branches here both carry an
     // explicit version constraint against the TARGET, so both are shown with
     // the same certainty — there is no "may" here, matching the native
     // dialog, which badges every row identically.
@@ -322,16 +322,16 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
     // updatable app (Step 1 / Step 2 initial render, folded into
     // getUpdatableApps, §6.7 — no query inside the recursion).
     // -----------------------------------------------------------------------
-    // _suiteImpact — ramo suite di getUpdateImpact, estratto in v1.6.3 (O1) per
-    // poter essere calcolato prima di decidere se leggere sys_app_version.
+    // _suiteImpact — ramo suite di getUpdateImpact, calcolato a parte per poterlo
+    // avere prima di decidere se leggere sys_app_version.
     // sys_suite_config (compatible=true, versione piu' alta) + il suo m2m danno
     // il target esplicito per ogni app membro.
     _suiteImpact: function(index, selectedScopes) {
         var result = null, memberScopes = {};
-        // v1.7.1 (F31) — sys_suite_config.version e' una STRINGA (verificato su
-        // Brazil Patch 2): orderByDesc('version') ordina come testo e 30.10
-        // finirebbe sotto 30.9. Inoltre setLimit(1) su tutte le suite considerava
-        // una sola famiglia. Ora si legge ogni config compatibile, si sceglie in
+        // sys_suite_config.version e' una STRINGA (verificato su
+        // Brazil Patch 2): orderByDesc('version') ordinerebbe come testo e 30.10
+        // finirebbe sotto 30.9, e setLimit(1) su tutte le suite considererebbe
+        // una sola famiglia. Si legge quindi ogni config compatibile, si sceglie in
         // memoria la versione piu' alta con _cmpVer PER NOME di suite, e si
         // uniscono i membri di tutte le famiglie.
         var bestByName = {}, names = [];
@@ -346,9 +346,8 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
             else if (this._cmpVer(sVer, bestByName[sName].version) <= 0) { continue; }
             bestByName[sName] = { id: '' + sc.getUniqueValue(), name: sName, version: sVer };
         }
-        // 2.0 (P2) — i membri di tutte le config scelte in UNA query (a blocchi di
-        // IN_CHUNK config), raggruppati in memoria per config. Fino alla 0.5: una
-        // query per famiglia di suite. Il tetto e' 5000 righe per config, sommato sul blocco.
+        // I membri di tutte le config scelte in UNA query (a blocchi di
+        // IN_CHUNK config), raggruppati in memoria per config. Il tetto e' 5000 righe per config, sommato sul blocco.
         var cfgIds = [], members = {}, truncated = false;
         for (var ci = 0; ci < names.length; ci++) { cfgIds.push(bestByName[names[ci]].id); members[bestByName[names[ci]].id] = []; }
         for (var cc = 0; cc < cfgIds.length; cc += this.IN_CHUNK) {
@@ -373,8 +372,8 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
                 var mTarget = list[mi].target;
                 if (!mScope) { continue; }
                 if (selectedScopes && !selectedScopes.hasOwnProperty(mScope)) { continue; }
-                // 2.0 (S10) — una riga sys_store_app inattiva (app disinstallata) non
-                // e' un'app installata: fino alla 1.7.2 compariva come impatto "X -> Y".
+                // Una riga sys_store_app inattiva (app disinstallata) non
+                // e' un'app installata: non deve comparire come impatto "X -> Y".
                 if (!index.hasOwnProperty(mScope) || !index[mScope].active) { continue; }
                 var local = index[mScope];                              // non installata (§6.2)
                 if (this._cmpVer(mTarget, local.current) <= 0) { continue; } // gia' a versione
@@ -405,8 +404,8 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
 
     // updateImpact — metodo di dati (puo' lanciare). scopesCsv = null|'' -> tutti
     // gli updatable; altrimenti solo i root nella selezione.
-    // store (facoltativo, P1): il risultato di _loadStore gia' letto dal chiamante.
-    // 2.0 (P4) — la risposta porta truncated: true se un tetto di lettura e' stato
+    // store (facoltativo): il risultato di _loadStore gia' letto dal chiamante.
+    // La risposta porta truncated: true se un tetto di lettura e' stato
     // raggiunto (sys_store_app, sys_app_version, membri delle suite).
     updateImpact: function(scopesCsv, store) {
         var scopesParam = ('' + (scopesCsv || '')).trim();
@@ -420,24 +419,23 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
             }
         }
 
-        // ---- sys_store_app ONCE into a scope-keyed index (§6.7, P1: _loadStore) ----
+        // ---- sys_store_app ONCE into a scope-keyed index (§6.7, _loadStore) ----
         if (!store) { store = this._loadStore(); }
         var index = store.index; // scope -> { active, name, current, latest, hideOnUi, updateAvailable }
         var truncated = !!store.truncated;
 
         // ---- Root da espandere: calcolati PRIMA di leggere sys_app_version ----
-        // v1.6.3 (O1) — se non c'e' nessun root, non c'e' nulla da risolvere:
-        // si esce subito. Fino alla v1.6.2 sys_app_version (ogni versione di ogni
-        // app, tipicamente 10-50k righe) veniva caricata INTERAMENTE a ogni
-        // chiamata, e getUpdatableApps la invoca sempre — anche con
+        // Se non c'e' nessun root, non c'e' nulla da risolvere: si esce subito,
+        // senza caricare sys_app_version (ogni versione di ogni app, tipicamente
+        // 10-50k righe). getUpdatableApps invoca updateImpact sempre — anche con
         // "updates available = 0", lo stato normale, dove tutto quel lavoro
-        // produceva un risultato vuoto.
+        // darebbe un risultato vuoto.
         var roots = [];
         if (selectedScopes) {
             for (var rs0 in selectedScopes) { if (selectedScopes.hasOwnProperty(rs0) && index.hasOwnProperty(rs0)) { roots.push(rs0); } }
         } else {
             for (var allScope in index) {
-                // Stesso insieme di _updatableApps: attive, con update, visibili (F30).
+                // Stesso insieme di _updatableApps: attive, con update, visibili.
                 if (index.hasOwnProperty(allScope) && index[allScope].active && index[allScope].updateAvailable && !index[allScope].hideOnUi) { roots.push(allScope); }
             }
         }
@@ -451,17 +449,16 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
 
         // ---- Load sys_app_version into a "scope@version" -> deps index ----
         // Mirrors what the native DependencyProcessor reads per target version.
-        // v1.6.3 (O1) — la lettura e' ristretta agli scope in gioco (i root piu'
+        // La lettura e' ristretta agli scope in gioco (i root piu'
         // le loro dipendenze, risolte per livelli) invece di scansionare tutta la
         // tabella.
-        // 2.0 (P4) — fino alla 0.5 ogni livello leggeva TUTTE le versioni storiche
-        // degli scope (setLimit 20000, taglio muto) e accodava anche scope com.* e
-        // scope non installati. La BFS sotto guarda solo coppie esatte: root@latest e
+        // La BFS sotto guarda solo coppie esatte: root@latest e
         // dep@minVersion, e accoda una dipendenza solo se non e' com.*, e' installata
-        // e attiva e la versione richiesta supera quella installata. Ora si leggono
+        // e attiva e la versione richiesta supera quella installata. Si leggono quindi
         // per livelli solo quelle coppie (scope IN S, version IN V, tenute in memoria
         // solo le coppie chieste): un sovrainsieme di cio' che la BFS visita, quindi
-        // lo stesso risultato. Il tetto e' segnalato con truncated.
+        // il risultato non cambia rispetto a leggere tutte le versioni. Il tetto e'
+        // segnalato con truncated.
         var versionIndex = {}; // "scope@version" -> [{scope, minVersion}]
         var asked = {};        // "scope@version" gia' richiesta
         var self = this;
@@ -501,7 +498,7 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
                 var n = 0;
                 while (av.next()) {
                     n++;
-                    // v1.7.1 (O7) — '' + : valori Glide come stringhe JS; trim di scope,
+                    // '' + : valori Glide come stringhe JS; trim di scope,
                     // versione e di ogni voce "scope:minVersion" della glide_list.
                     var avScope = ('' + (av.getValue('scope') || '')).trim();
                     var avVersion = ('' + (av.getValue('version') || '')).trim();
@@ -531,7 +528,7 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
         if (frontier.length) { truncated = true; }
 
         // ---- Dependency branch (DependencyProcessor-style, target-version recursion) ----
-        // `roots`, `suiteEarly` e `versionIndex` sono gia' pronti (vedi O1 sopra).
+        // `roots`, `suiteEarly` e `versionIndex` sono gia' pronti (vedi sopra).
         var suiteResult      = suiteEarly.result;
         var suiteMemberScopes = suiteEarly.memberScopes;
 
@@ -541,11 +538,10 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
             var rootScope = roots[r];
             var rootEntry = index[rootScope];
             if (!rootEntry) { continue; }
-            // v1.7.1 (F14) — fino alla v1.7.0 lo scope veniva marcato "visitato"
-            // PRIMA del controllo di versione: una dipendenza raggiunta prima da un
-            // arco gia' soddisfatto (X:1.0) non veniva piu' rivalutata quando un arco
-            // successivo chiedeva una versione piu' alta (Y:2.0 -> X:2.0). Ora si
-            // tiene la versione richiesta PIU' ALTA per scope: uno scope viene
+            // Si tiene la versione richiesta PIU' ALTA per scope: marcare lo scope
+            // "visitato" PRIMA del controllo di versione farebbe perdere una dipendenza
+            // raggiunta prima da un arco gia' soddisfatto (X:1.0) quando un arco
+            // successivo chiede una versione piu' alta (Y:2.0 -> X:2.0). Uno scope viene
             // rimesso in coda quando compare un minVersion maggiore, e il guard
             // anti-ciclo e' sulla coppia (scope, versione), non sul solo scope.
             var required = {};   // scope -> versione richiesta piu' alta finora
@@ -570,7 +566,7 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
                     if (!depScope || depScope === rootScope) { continue; }
                     if (/^com\./.test(depScope)) { continue; } // platform plugin, not a Store app — not tracked here
 
-                    // dependency scope not installed (or only an inactive row, S10) — not impact
+                    // dependency scope not installed (or only an inactive row) — not impact
                     if (!index.hasOwnProperty(depScope) || !index[depScope].active) { continue; }
                     var depEntry = index[depScope];
 

@@ -7,44 +7,42 @@ var NPUStoreSync = Class.create();
 NPUStoreSync.prototype = Object.extendsObject(NPUBase, {
 
     // =======================================================================
-    // STORE SYNC (v1.6.3 — stato esplicito)
+    // STORE SYNC (stato esplicito)
     //
-    // Fino alla v1.6.2 la sync non aveva stato proprio: tutto era inferito da due
+    // La sync ha uno stato proprio, scritto da noi: non e' inferito da due
     // property di piattaforma (apps_sync_progress, apps_last_sync_time) piu'
-    // euristiche lato client. Da qui i quattro problemi corretti in questa
-    // versione:
+    // euristiche lato client. Lo stato evita quattro problemi:
     //
-    //   S1  pct===0 e' ambiguo (idle oppure finita) e il client lo disambiguava
-    //       confrontando STRINGHE di data (lastSync >= startedAt): con fusi o
-    //       formati diversi il confronto era arbitrario.
-    //   S2  se checkAvailableUpdates lanciava, l'eccezione veniva loggata e mai
-    //       comunicata: il client pollava fino al timeout e poi mostrava "la sync
-    //       continua sul server" — messaggio falso, la sync era morta.
-    //   S3  il timeout client (5 min) era piu' corto della sync reale: ~112s
-    //       misurati su 1.200 app, ma l'istanza ne ha 1.363 e cresce.
-    //   S4  _syncRunning() legge apps_sync_progress, che resta 0 nella finestra
-    //       fra creazione del job e sua prima fase: un secondo click in quella
-    //       finestra avviava una SECONDA sync concorrente.
+    //   - pct===0 e' ambiguo (idle oppure finita): disambiguarlo lato client
+    //     confrontando STRINGHE di data (lastSync >= startedAt) e' arbitrario con
+    //     fusi o formati diversi.
+    //   - se checkAvailableUpdates lancia, l'eccezione va comunicata: altrimenti
+    //     il client polla fino al timeout e mostra "la sync continua sul server",
+    //     messaggio falso, la sync e' morta.
+    //   - il timeout client (5 min) e' piu' corto della sync reale: ~112s
+    //     misurati su 1.200 app, ma l'istanza ne ha 1.363 e cresce.
+    //   - _syncRunning() legge apps_sync_progress, che resta 0 nella finestra
+    //     fra creazione del job e sua prima fase: un secondo click in quella
+    //     finestra avvierebbe una SECONDA sync concorrente.
     //
-    // La soluzione e' un unico stato scritto da noi e quindi non ambiguo (2.0, S13:
-    // riga 'store_sync' di u_plugin_updater_state; fino alla 1.7.2 una property privata):
+    // Lo stato e' unico, scritto da noi e quindi non ambiguo (riga 'store_sync' di
+    // u_plugin_updater_state):
     //
     //   { state: running|done|error, startedAt, finishedAt, message, by }
     //
-    // state='running' e' il LOCK (S4): vale come tale finche' non scade
+    // state='running' e' il LOCK: vale come tale finche' non scade
     // SYNC_LOCK_TTL_MS, cosi' un job morto senza scrivere l'esito non blocca la
-    // sync per sempre. Il job scrive 'done' o 'error' al termine (S2), quindi il
-    // client non deve piu' indovinare (S1) e puo' riagganciarsi a una sync in
-    // corso invece di seguirla a vista (S3).
+    // sync per sempre. Il job scrive 'done' o 'error' al termine, quindi il
+    // client non deve indovinare e puo' riagganciarsi a una sync in
+    // corso invece di seguirla a vista.
     // =======================================================================
 
     SYNC_JOB_NAME:     'Plugin Updater - Store Sync (once)',
 
-    // 2.0 (S13, decisione 2026-12-21) — lo stato e il LOCK della sync stanno nella tabella
-    // u_plugin_updater_state (riga u_key = 'store_sync'), non piu' nella property
-    // x_npu.sync_runtime_state. Motivo: updateMultiple su sys_properties non scrive
-    // nulla (misurato 2026-12-21), quindi la property non permetteva una scrittura
-    // condizionata. E' un DATO, non un metadato: i record di una tabella senza
+    // Lo stato e il LOCK della sync stanno nella tabella u_plugin_updater_state
+    // (riga u_key = 'store_sync'), non in una property. Motivo: updateMultiple su
+    // sys_properties non scrive nulla (misurato 2026-12-21), quindi una property
+    // non permette una scrittura condizionata. E' un DATO, non un metadato: i record di una tabella senza
     // update_synch non finiscono negli update set (la tabella si', come definizione).
     //
     // Scrittura condizionata come casRow (_casSyncState): la condizione e' lo stesso
@@ -54,15 +52,15 @@ NPUStoreSync.prototype = Object.extendsObject(NPUBase, {
     // trova la chiave primaria occupata e restituisce null (misurato 2026-12-21). Il flag
     // unique di u_key NON basta: misurato, il dizionario lo riporta a 1 ma non crea
     // l'indice e un secondo insert con la stessa u_key riesce.
-    // La property precedente non viene piu' letta ne' scritta (resta orfana su un'istanza
-    // aggiornata dalla 1.7.2; reset_npu_instance.js la rimuove).
+    // La property x_npu.sync_runtime_state non viene letta ne' scritta (puo' restare
+    // orfana su un'istanza aggiornata; reset_npu_instance.js la rimuove).
     SYNC_STATE_TABLE:  'u_plugin_updater_state',
     SYNC_STATE_KEY:    'store_sync',
     SYNC_STATE_ID:     '6e70755f73796e635f73746174655f31',   // hex di npu_sync_state_1
 
     SYNC_LOCK_TTL_MS:  1800000,   // 30 min: oltre, un 'running' e' considerato morto
 
-    // Istantanea della riga di stato (null se assente): stessa forma di prima
+    // Istantanea della riga di stato (null se assente):
     // { state, startedAt, finishedAt, message, by } piu' id e token.
     _readSyncState: function() {
         var g = new GlideRecord(this.SYNC_STATE_TABLE);
@@ -122,7 +120,7 @@ NPUStoreSync.prototype = Object.extendsObject(NPUBase, {
         g.setValue('u_cas_token', tok);
     },
 
-    // Lock attivo? Solo uno stato 'running' NON scaduto conta (S4).
+    // Lock attivo? Solo uno stato 'running' NON scaduto conta.
     _syncLocked: function(st) {
         st = (st === undefined) ? this._readSyncState() : st;
         if (!st || st.state !== 'running' || !st.startedAt) { return false; }
@@ -171,13 +169,13 @@ NPUStoreSync.prototype = Object.extendsObject(NPUBase, {
         var startedAt = new GlideDateTime();
         var prevSync  = this._platformProp('sn_appclient.apps_last_sync_time', '');
 
-        // S4 — lock esplicito: copre anche la finestra in cui il job e' creato
+        // Lock esplicito: copre anche la finestra in cui il job e' creato
         // ma apps_sync_progress e' ancora 0.
         var snap = this._readSyncState();
         var locked = this._syncLocked(snap);
         if (locked || this._syncRunning()) {
             var cur = snap || {};
-            // v1.7.1 (F13) — sync avviata fuori da questa app (Application Manager):
+            // Sync avviata fuori da questa app (Application Manager):
             // il nostro lock non e' preso, quindi il suo startedAt e' quello di una
             // sync precedente. external:true dice al client di seguire la
             // percentuale della piattaforma invece del nostro esito.
@@ -188,11 +186,11 @@ NPUStoreSync.prototype = Object.extendsObject(NPUBase, {
             });
         }
 
-        // Prendo il lock PRIMA di creare il job, con una scrittura condizionata
-        // (S13): se due click arrivano insieme, uno solo rilegge il proprio token.
-        // v1.7.2 (S2) — senza lock niente job: fino alla 1.7.1 il job partiva lo
-        // stesso, si potevano avviare sync concorrenti e il job non registrava
-        // l'esito (il client mostrava "Still running after 5 minutes").
+        // Prendo il lock PRIMA di creare il job, con una scrittura condizionata:
+        // se due click arrivano insieme, uno solo rilegge il proprio token.
+        // Senza lock niente job: un job partito comunque permetterebbe sync
+        // concorrenti e non registrerebbe l'esito (il client mostrerebbe
+        // "Still running after 5 minutes").
         var lockRes = this._casSyncState({
             state: 'running', startedAt: '' + startedAt,
             finishedAt: '', message: '', by: gs.getUserName()
@@ -212,10 +210,10 @@ NPUStoreSync.prototype = Object.extendsObject(NPUBase, {
 
         this._cleanupSyncJobs();
 
-        // v1.7.1 (F34) — il job conosce il PROPRIO sys_id: e' generato prima
-        // dell'insert (gs.generateGUID + setNewGuidValue) e incorporato nello
-        // script. Fino alla v1.7.0 tutti i job condividevano __npu_sync_job_id: un
-        // job tardivo poteva cancellare il record del job nuovo. Il job scrive
+        // Il job conosce il PROPRIO sys_id: e' generato prima dell'insert
+        // (gs.generateGUID + setNewGuidValue) e incorporato nello script, perche'
+        // un sys_id condiviso fra job si sovrascriverebbe e un job tardivo
+        // potrebbe cancellare il record del job nuovo. Il job scrive
         // l'esito solo se lo stato e' ancora quello della SUA sync (stesso
         // startedAt): un job scaduto non sovrascrive la sync successiva.
         // Il job va inserito GIA' attivo: misurato su Brazil Patch 2, un job
@@ -232,9 +230,9 @@ NPUStoreSync.prototype = Object.extendsObject(NPUBase, {
         job.setValue('run_start', startedAt);
         job.setValue('run_as', gs.getUserID());
         job.setValue('conditional', false);
-        // v1.7.2 — il job deve girare in Global. Senza scope esplicito l'insert
+        // Il job deve girare in Global. Senza scope esplicito l'insert
         // prende lo scope dell'applicazione corrente dell'admin: su buildagentitalia
-        // (2026-11-20, v1.7.0) il job e' nato in "Marketing Tender Portal", ha
+        // (2026-11-20) il job e' nato in "Marketing Tender Portal", ha
         // loggato con source x_snc_mar_ten_por e non ha scritto l'esito. In uno
         // scope applicativo la scrittura di sys_properties puo' essere negata: il
         // lock resterebbe 'running' fino al TTL (30 min).
@@ -243,9 +241,9 @@ NPUStoreSync.prototype = Object.extendsObject(NPUBase, {
         var scopeError = '';
         var ins = jobId ? this._sysId(job.insert()) : '';
         if (!jobId || ins !== jobId) {
-            // 2.0 (S11) — se la piattaforma ignora setNewGuidValue, l'insert crea un
-            // job con un altro sys_id: era quello a restare attivo (si cancellava
-            // jobId, che non esiste), eseguiva la sync e non si autocancellava.
+            // Se la piattaforma ignora setNewGuidValue, l'insert crea un job con un
+            // altro sys_id: quel job resterebbe attivo (jobId non esiste), eseguirebbe
+            // la sync e non si autocancellerebbe; si cancellano quindi jobId e ins.
             var strayIds = [jobId, ins];
             for (var si = 0; si < strayIds.length; si++) {
                 if (!strayIds[si]) { continue; }
@@ -285,9 +283,9 @@ NPUStoreSync.prototype = Object.extendsObject(NPUBase, {
         });
     },
 
-    // Script del job one-shot (v1.7.1). Scrive l'esito nella tabella di stato (2.0, S13:
-    // NPUStoreSync.finish, scrittura condizionata, solo se lo stato e' ancora quello
-    // della propria sync) e si autocancella con il proprio sys_id incorporato (F34).
+    // Script del job one-shot. Scrive l'esito nella tabella di stato
+    // (NPUStoreSync.finish, scrittura condizionata, solo se lo stato e' ancora quello
+    // della propria sync) e si autocancella con il proprio sys_id incorporato.
     _syncJobScript: function(startedAt, jobId) {
         return ''
             + "// Now Plugin Updater - one-shot Store sync (creato da syncStore, v2.0)\n"
@@ -314,7 +312,7 @@ NPUStoreSync.prototype = Object.extendsObject(NPUBase, {
             + "})();\n";
     },
 
-    // v1.7.2 — nome dell'applicazione corrente della sessione, per il messaggio
+    // Nome dell'applicazione corrente della sessione, per il messaggio
     // d'errore di syncStore. gs.getCurrentApplicationId() restituisce il sys_id
     // del record sys_scope selezionato nell'application picker.
     _currentAppName: function() {
@@ -328,12 +326,12 @@ NPUStoreSync.prototype = Object.extendsObject(NPUBase, {
 
     // Una sync è in corso? apps_sync_progress è > 0 solo durante l'elaborazione
     // (a fine corsa la piattaforma la riporta a 0).
-    // 2.0 (S12) — un valore > 0 non aggiornato da piu' di SYNC_LOCK_TTL_MS non e'
-    // una sync in corso: una sync della piattaforma morta a meta' fase lasciava la
-    // property, per esempio, a 20, e syncStore rispondeva alreadyRunning per sempre.
+    // Un valore > 0 non aggiornato da piu' di SYNC_LOCK_TTL_MS non e'
+    // una sync in corso: una sync della piattaforma morta a meta' fase lascia la
+    // property, per esempio, a 20, e syncStore risponderebbe alreadyRunning per sempre.
     // La piattaforma aggiorna il record a ogni fase (sys_updated_on verificato su
     // Brazil Patch 3w51, 2026-12-21: sys_mod_count 4480).
-    // rec (facoltativo, P3): il record di apps_sync_progress gia' letto dal chiamante.
+    // rec (facoltativo): il record di apps_sync_progress gia' letto dal chiamante.
     _syncRunning: function(rec) {
         if (rec === undefined) { rec = this._platformPropRec('sn_appclient.apps_sync_progress'); }
         var raw = rec ? parseFloat(rec.value) : 0;
@@ -349,18 +347,15 @@ NPUStoreSync.prototype = Object.extendsObject(NPUBase, {
         return true;
     },
 
-    // v1.6.3 (B3/B4) — pulizia dei job one-shot di sync.
+    // Pulizia dei job one-shot di sync.
     //
-    // B3: il job ora si CANCELLA DA SE' al termine (vedi lo script generato in
-    // syncStore), quindi non serve piu' un click successivo per rimuoverlo.
-    // Fino alla v1.6.2 il cleanup girava PRIMA di creare il job nuovo e filtrava
-    // su sys_created_on < now-600s: il job appena creato non era mai ripulito dal
-    // proprio click. Misurato sull'istanza: un job del 13 agosto ancora
-    // active=true tre settimane dopo.
+    // Il job si CANCELLA DA SE' al termine (vedi lo script generato in
+    // syncStore): questa pulizia raccoglie solo i residui. Misurato
+    // sull'istanza: un job del 13 agosto ancora active=true tre settimane dopo.
     //
-    // B4: il filtro non e' piu' solo su sys_created_on (che cancellava anche job
+    // Il filtro non e' solo su sys_created_on (che cancellerebbe anche job
     // creati >10 min prima ma non ancora eseguiti dallo scheduler, facendo
-    // sparire la sync in silenzio). Ora si eliminano solo i job GIA' ESEGUITI
+    // sparire la sync in silenzio): si eliminano solo i job GIA' ESEGUITI
     // (run_start nel passato) e comunque piu' vecchi di un'ora: doppia
     // condizione, nessun job in attesa viene toccato.
     _cleanupSyncJobs: function() {
@@ -381,9 +376,9 @@ NPUStoreSync.prototype = Object.extendsObject(NPUBase, {
     // -----------------------------------------------------------------------
     // progress (Ajax getSyncProgress) — avanzamento REALE della sincronizzazione con lo Store.
     //
-    // v1.6.3 — restituisce un ESITO, non piu' un numero ambiguo (S1/S2). Il campo
+    // Restituisce un ESITO, non un numero ambiguo. Il campo
     // `outcome` vale 'running' | 'done' | 'error' | 'idle' e viene letto dallo
-    // stato che scriviamo noi, non inferito. Il client non deve piu' confrontare
+    // stato che scriviamo noi, non inferito. Il client non deve confrontare
     // stringhe di data per capire se la sync e' finita.
     //
     // apps_sync_progress resta la fonte della PERCENTUALE (la piattaforma la
@@ -391,10 +386,9 @@ NPUStoreSync.prototype = Object.extendsObject(NPUBase, {
     // updateAppRecords, 85 refreshStoreResponseCache, 96 syncGoldenConfigs, poi
     // 0 = finita). La scala e' 0-100, verificato in corsa.
     // -----------------------------------------------------------------------
-    // 2.0 (P3) — chiamata ogni 3 s durante una sync: fino alla 0.5 leggeva
-    // sys_properties fino a quattro volte (apps_sync_progress due volte, lo stato,
-    // apps_last_sync_time). Ora le due property di piattaforma arrivano da una sola
-    // query e _syncRunning riusa il record letto; lo stato resta una lettura a parte.
+    // Chiamata ogni 3 s durante una sync: le due property di piattaforma arrivano
+    // da una sola query e _syncRunning riusa il record letto; lo stato e' una
+    // lettura a parte.
     progress: function() {
 
         var props = this._platformProps(['sn_appclient.apps_sync_progress', 'sn_appclient.apps_last_sync_time']);
@@ -425,7 +419,7 @@ NPUStoreSync.prototype = Object.extendsObject(NPUBase, {
         }
 
         // La piattaforma sta ancora lavorando? L'arbitro e' il nostro stato, ma
-        // v1.7.1 (F13): una sync avviata dall'Application Manager non scrive il
+        // una sync avviata dall'Application Manager non scrive il
         // nostro stato. Se la piattaforma e' in corsa (apps_sync_progress > 0) e il
         // nostro stato non e' 'running', la sync e' esterna: outcome 'running',
         // external true, e il client chiude quando la percentuale torna a 0.

@@ -2424,5 +2424,83 @@ test('FIX 0.9 reset (regression): dryrun and verify write nothing', function() {
     eq(FX.trace.length, 0);
 });
 
+console.log('\n0.9b — C2 literals, C3 dead code, C4 tracker states');
+function siSource(n) { return fs.readFileSync(path.join(SI, n + '.js'), 'utf8'); }
+function fnBody(src, name) {
+    var a = src.indexOf('\n    ' + name + ': function(');
+    if (a < 0) { throw new Error('function not found: ' + name); }
+    var b = src.indexOf('\n    },', a);
+    return src.substring(a, b);
+}
+test('C2: the log table name and the active statuses are written once (NPUBase)', function() {
+    ['NPUCatalog', 'NPUInstallLog', 'NPUReconciler', 'NPUQueueHealth', 'NPUStoreSync', 'PluginUpdaterAjax'].forEach(function(n) {
+        var src = siSource(n);
+        ok(src.indexOf("'u_plugin_updater_install_log'") < 0, n + ' repeats the table name');
+        ok(src.indexOf("'queued,installing,in_progress'") < 0, n + ' repeats the active statuses');
+    });
+    var base = siSource('NPUBase');
+    eq(base.split("'u_plugin_updater_install_log'").length - 1, 1, 'NPUBase.LOG_TABLE');
+    eq(base.split("'queued,installing,in_progress'").length - 1, 1, 'NPUBase.ACTIVE_STATUSES');
+});
+test('C2: myLatestBatch and _batchLastActivityMs still read the log table', function() {
+    var r = row({ batch: 'b_c2', status: 'queued', started: '2026-12-21 09:00:00' });
+    ok(new NPUInstallLog().myLatestBatch() !== undefined);
+    ok(new NPUReconciler()._batchLastActivityMs('b_c2') >= 0);
+    ok(r.sys_id);
+});
+test('C3: _trackerFailure is gone and failMessage uses the message of the tracker row', function() {
+    ok(siSource('NPUReconciler').indexOf('_trackerFailure') < 0, '_trackerFailure still in NPUReconciler');
+    var m = new NPUReconciler();
+    var w = { source: 'worker', id: 'ffff0000000000000000000000000001', message: 'Executing queued operation', trackerFail: 'Aborting installation of x_dep' };
+    eq(m.failMessage(w, { matches: false, current: '1.0' }, '2.0'), 'Install did not apply: still at 1.0, below the target 2.0 — Aborting installation of x_dep');
+    eq(m.failMessage({ source: 'worker', id: 'ffff0000000000000000000000000001', message: 'Executing queued operation' }, { matches: false, current: '1.0' }, '2.0'),
+       'Install did not apply: still at 1.0, below the target 2.0');
+});
+test('C3: verify() answers matches and current only (exact was never read)', function() {
+    var a = put('sys_store_app', { name: 'App', scope: 'x_a', version: '1.5' });
+    var r = new NPUReconciler().verify(a.sys_id, '1.5');
+    eq(J(r), J({ matches: true, current: '1.5' }));
+    eq(J(new NPUReconciler().verify(a.sys_id, '2.0')), J({ matches: false, current: '1.5' }));
+});
+test('C3: _qhMessages has no redundant detail checks after the early return', function() {
+    var body = fnBody(siSource('NPUQueueHealth'), '_qhMessages');
+    var after = body.substring(body.indexOf('var ga = '));
+    ok(after.indexOf('if (detail)') < 0 && after.indexOf('if (!detail)') < 0, 'detail is tested again below the early return');
+});
+test('C3: _qhMessages answers the same with detail (byState, maxAttempts, oldest) and without (waiting only)', function() {
+    put('sys_nowmq_message', { subject: 'sys.applifecycle.operation', state: 'READY', attempt_count: '3', sequence: '1', body: '{}' });
+    put('sys_nowmq_message', { subject: 'sys.applifecycle.operation', state: 'DELIVERED', attempt_count: '9', sequence: '2', body: '{}' });
+    var q = new NPUQueueHealth();
+    var d = q._qhMessages(true), l = q._qhMessages(false);
+    eq(d.waiting, 1); eq(d.maxAttempts, 3); eq(d.byState.READY, 1); eq(d.byState.DELIVERED, 1);
+    eq(J(l), J({ waiting: 1 }));
+});
+test('C4: the dependency tree reads the tracker states from sys_choice, not from hard-coded numbers', function() {
+    // Valori diversi dai default (0..4): con stMap a mano ogni nodo risultava 'queued'.
+    var map = { pending: '10', running: '11', successful: '12', failed: '13', cancelled: '14' }, seq = 0;
+    Object.keys(map).forEach(function(k) {
+        put('sys_choice', { name: 'sys_execution_tracker', element: 'state', language: 'en', inactive: false,
+                            label: k.charAt(0).toUpperCase() + k.slice(1), value: map[k], sequence: '' + (seq++) });
+    });
+    var r = put('sys_execution_tracker', { state: '11', parent: '', name: 'root' });
+    ['x_p:1.0:10', 'x_r:1.0:11', 'x_s:1.0:12', 'x_f:1.0:13', 'x_c:1.0:14'].forEach(function(t) {
+        var p = t.split(':');
+        put('sys_execution_tracker', { state: p[2], parent: r.sys_id, name: 'Installing application ' + p[0] + ':' + p[1], percent_complete: '5' });
+    });
+    var t = new NPUInstallLog()._dependencyTreeForBatch([r.sys_id]).byRoot[r.sys_id];
+    eq(t.x_p.status, 'queued'); eq(t.x_r.status, 'installing'); eq(t.x_s.status, 'complete');
+    eq(t.x_f.status, 'failed'); eq(t.x_c.status, 'cancelled');
+});
+test('C4: with the default states the result is the one of 0.9 (and an unknown state is queued)', function() {
+    var r = put('sys_execution_tracker', { state: '1', parent: '', name: 'root' });
+    ['x_a:0', 'x_b:1', 'x_c:2', 'x_d:3', 'x_e:4', 'x_g:9'].forEach(function(s) {
+        var p = s.split(':');
+        put('sys_execution_tracker', { state: p[1], parent: r.sys_id, name: 'Installing application ' + p[0] + ':2.0', percent_complete: '0' });
+    });
+    var t = new NPUInstallLog()._dependencyTreeForBatch([r.sys_id]).byRoot[r.sys_id];
+    eq(t.x_a.status, 'queued'); eq(t.x_b.status, 'installing'); eq(t.x_c.status, 'complete');
+    eq(t.x_d.status, 'failed'); eq(t.x_e.status, 'cancelled'); eq(t.x_g.status, 'queued');
+});
+
 console.log('\n' + (count - failures) + '/' + count + ' passed');
 process.exit(failures ? 1 : 0);

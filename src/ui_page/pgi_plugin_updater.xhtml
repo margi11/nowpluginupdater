@@ -474,34 +474,31 @@ html,body{background:#f5f5f7;margin:0}
     info:{}, appData:{apps:[],inFlight:[],appsUpToDate:0},
     selected:{},
     version:'2.0.0',
-    // Paginazione (v1.6.5). Sostituisce il cap di rendering a 150 righe: il
-    // paging era stato scartato temendo di spezzare la selezione multipla, ma
-    // S.selected e' indicizzato per sysId e vive fuori dal rendering, quindi la
+    // Paginazione: S.selected e' indicizzato per sysId e vive fuori dal rendering, quindi la
     // selezione attraversa le pagine senza perdersi. Pagina e page size sono
     // indipendenti per vista (w1 = Step 1, sel = Step 2, mon = Monitor).
     page:{w1:1,sel:1,mon:1,cfsel:1,cfdep:1},
-    // cfsel / cfdep (v1.7.1, F02): liste del dialog di conferma, 25 fisse (D3).
+    // cfsel / cfdep: liste del dialog di conferma, 25 fisse.
     pageSize:{w1:25,sel:25,mon:25,cfsel:25,cfdep:25},
     PAGE_SIZES:[25,50,100,150,200],
     // Righe di dettaglio aperte, per chiave: sopravvive ai refresh del polling.
-    // S.launch (v1.7.1): stato del lancio in corso, uno per lancio (F04).
+    // S.launch: stato del lancio in corso, uno per lancio.
     whyOpen:{}, launch:null,
-    // Filtro per status guidato dai KPI del Monitor (v1.6.5). Stringa vuota =
-    // nessun filtro. Assorbe il precedente monOnlyFailed, che faceva la stessa
-    // cosa per il solo stato 'failed' con uno stato separato da mantenere.
+    // Filtro per status guidato dai KPI del Monitor. Stringa vuota =
+    // nessun filtro.
     monFilter:'', monOffset:0,
-    // Alberi di dipendenza per-riga aperti (v1.5.2, §6), per scope — separati
+    // Alberi di dipendenza per-riga aperti (§6), per scope — separati
     // tra Step 1 e Step 2 così aprirne uno in una vista non apre l'altro.
     treeOpenW1:{}, treeOpenSel:{},
     appsFetchedAt:0,
-    // Coda di installazione della piattaforma (v1.7.0): queue = risposta
+    // Coda di installazione della piattaforma queue = risposta
     // completa di getQueueHealth (Monitor), queueHome = versione leggera di
     // getHomeData, queueResult = esito dell'ultimo sblocco mostrato nella scheda.
     queue:null, queueHome:null, queueResult:null
   };
 
 
-  // ---- Moduli (AR3). Ogni modulo dichiara cio' che esporta; i riferimenti tra moduli sono Modulo.nome. ----
+  // ---- Moduli. Ogni modulo dichiara cio' che esporta; i riferimenti tra moduli sono Modulo.nome. ----
   // State = S (sopra). Gli alias (var $ = Render.$ ...) sono presi alla costruzione: Render e Api vengono per primi.
   var Render, Api, Router, Home, Sync, Wizard, Launch, Monitor, Queue, Guide;
 
@@ -511,7 +508,7 @@ html,body{background:#f5f5f7;margin:0}
     function $(id){ return document.getElementById(id); }
     function esc(s){ s=(s==null?'':''+s); return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
 
-    // 2.0 (AR3, SEC) — l'HTML si costruisce SOLO con h(): ogni valore e' escapato per default,
+    // L'HTML si costruisce SOLO con h(): ogni valore e' escapato per default,
     // i segnaposto {} sono posizionali e raw(html) marca un frammento gia' sicuro (costruito con h()
     // o statico). Nessun ${...} ne' template literal: Jelly valuta ${...} nel documento.
     function Raw(s){ this.s=s; }
@@ -528,7 +525,7 @@ html,body{background:#f5f5f7;margin:0}
     // Garantisce che un callback venga eseguito una volta sola. Serve nel launch:
     // se un done() non venisse mai invocato la coda si fermerebbe in silenzio, se
     // venisse invocato due volte il contatore avanzerebbe di troppo.
-    // v1.7.1: inoltra gli argomenti (lo usa anche il watchdog di ajax(), N1).
+    // Inoltra gli argomenti (lo usa anche il watchdog di ajax()).
     function once(fn){ var called=false; return function(){ if(called) return; called=true; return fn.apply(this, arguments); }; }
 
     function debounce(fn, ms){
@@ -547,13 +544,13 @@ html,body{background:#f5f5f7;margin:0}
     }
 
     // ---- Modal di conferma (nessuna dipendenza esterna) ----
-    // v1.7.1 (O5) — alla chiusura il focus torna a chi ha aperto il dialog.
+    // Alla chiusura il focus torna a chi ha aperto il dialog.
     function closeModal(){
       var host=$('modal-host'); if(host){ host.innerHTML=''; host.onkeydown=null; }
       var o=S.modalOpener; S.modalOpener=null;
       if(o && o.focus && document.body.contains(o) && !o.disabled){ o.focus(); }
     }
-    // v1.7.0 — opzioni aggiuntive, retrocompatibili (i chiamanti esistenti non cambiano):
+    // Opzioni aggiuntive, tutte facoltative:
     //   extraHtml       HTML reso DOPO il paragrafo del corpo (liste, checkbox)
     //   requireCheckId  id di una checkbox dentro extraHtml: il pulsante di
     //                   conferma resta disabilitato finche' non e' spuntata
@@ -589,7 +586,7 @@ html,body{background:#f5f5f7;margin:0}
       no.onclick=bail;
       // Click sullo sfondo = annulla; Esc idem.
       back.onclick=function(e){ if(e.target===back) bail(); };
-      // v1.7.1 (O5) — Tab e Shift+Tab restano dentro il dialog.
+      // Tab e Shift+Tab restano dentro il dialog.
       host.onkeydown=function(e){
         if(e.key==='Escape'||e.keyCode===27){ bail(); return; }
         if(e.key!=='Tab' && e.keyCode!==9) return;
@@ -608,8 +605,8 @@ html,body{background:#f5f5f7;margin:0}
         if(ck){ ck.onchange=function(){ yes.disabled=!ck.checked; }; ck.focus(); }
         else { no.focus(); }
       } else {
-        // v1.7.2 (U6) — nei dialog distruttivi il focus va su "annulla": un Invio
-        // accidentale in Cancel queued annullava le installazioni.
+        // Nei dialog distruttivi il focus va su "annulla": un Invio
+        // accidentale in Cancel queued annullerebbe le installazioni.
         if(danger){ no.focus(); } else { yes.focus(); }
       }
     }
@@ -626,7 +623,7 @@ html,body{background:#f5f5f7;margin:0}
     function wth(k,label,extra){
       return h('<th class="sortable" data-k="{}" role="columnheader" tabindex="0"{}{}>{}{}</th>', raw(k), raw(ariaSort(S.wizSort,k)), raw(extra||''), raw(label), raw(wizSortInd(k)));
     }
-    // v1.7.1 (F28) — confronto di versione per segmenti numerici, stessa logica di
+    // Confronto di versione per segmenti numerici, stessa logica di
     // _cmpVer sul server: 1.0.2 prima di 1.0.10, 9.2.0 prima di 10.0.1.
     function cmpVer(a,b){
       var pa=(''+(a||'')).split(/[.\-]/), pb=(''+(b||'')).split(/[.\-]/), n=Math.max(pa.length,pb.length);
@@ -645,7 +642,7 @@ html,body{background:#f5f5f7;margin:0}
         if(S.wizSort && S.wizSort.k===k){ S.wizSort.dir=(S.wizSort.dir===1?-1:1); }
         else { S.wizSort={k:k,dir:1}; }
         rerender();
-        restoreFocus($(containerId), 'th.sortable[data-k="'+k+'"]');   // O5
+        restoreFocus($(containerId), 'th.sortable[data-k="'+k+'"]');
       }
       for(var j=0;j<ths.length;j++){
         ths[j].onclick=function(){ apply(this); };
@@ -654,7 +651,7 @@ html,body{background:#f5f5f7;margin:0}
       }
     }
 
-    // ---- Paginazione condivisa (v1.6.5) — Step 1, Step 2, Monitor ----
+    // ---- Paginazione condivisa — Step 1, Step 2, Monitor ----
     // Una sola implementazione per le tre viste: page e pageSize sono indicizzati
     // per chiave di vista, cosi' ogni step ricorda la sua posizione senza che le
     // viste si influenzino a vicenda.
@@ -702,13 +699,13 @@ html,body{background:#f5f5f7;margin:0}
     // Il pager e' reso come HTML puro e agganciato per event delegation dal
     // chiamante (wirePager): coerente col resto dell'app, che non usa handler
     // inline ne' un handler per elemento.
-    // extraRows (v1.6.5 fix): numero di righe rese in pagina che NON consumano uno
+    // extraRows: numero di righe rese in pagina che NON consumano uno
     // slot di paginazione — nel Monitor le righe "dependency", attaccate al loro
-    // genitore. Senza dichiararle, l'etichetta diceva "Showing 1-2 of 2" sopra una
+    // genitore. Senza dichiararle, l'etichetta direbbe "Showing 1-2 of 2" sopra una
     // tabella con 8 righe visibili: un conteggio esatto sulle righe principali, ma
-    // che all'utente risultava semplicemente sbagliato (segnalato da un collega
-    // sulla 1.6.5). Il paging resta sulle righe principali: e' cio' che tiene le
-    // dipendenze accanto al genitore invece di spezzarle fra due pagine.
+    // che all'utente risulterebbe semplicemente sbagliato. Il paging resta sulle
+    // righe principali: e' cio' che tiene le dipendenze accanto al genitore
+    // invece di spezzarle fra due pagine.
     function pagerHtml(view, pg, extraRows){
       if(!pg.total){ return ''; }
       var sizes='', i, ps=pageSizeOf(view);
@@ -737,7 +734,7 @@ html,body{background:#f5f5f7;margin:0}
           raw(nav));
     }
     // Pulsanti ‹ numeri › con ellissi, condivisi dal pager completo e da quello
-    // compatto del dialog di conferma (v1.7.1, F02).
+    // compatto del dialog di conferma.
     function pagerNavHtml(pg){
       var nav='', i;
       nav+=h('<button class="npu-pg" data-pg="prev" {} aria-label="Previous page">&#8249;</button>', pg.page<=1?'disabled':'');
@@ -752,7 +749,7 @@ html,body{background:#f5f5f7;margin:0}
       nav+=h('<button class="npu-pg" data-pg="next" {} aria-label="Next page">&#8250;</button>', pg.page>=pg.pages?'disabled':'');
       return nav;
     }
-    // v1.7.1 (O5) — dopo un ridisegno il focus tornava su body. Lo si rimette sul
+    // Dopo un ridisegno il focus andrebbe su body: lo si rimette sul
     // primo elemento che corrisponde (abilitato), altrimenti sul fallback.
     function restoreFocus(root, selector, fallback){
       if(!root) return;
@@ -770,7 +767,7 @@ html,body{background:#f5f5f7;margin:0}
           S.pageSize[view]=parseInt(this.value,10)||25;
           resetPage(view);   // cambiare la dimensione rimescola i confini di pagina
           rerender();
-          restoreFocus($(containerId), 'select[data-pgsize]');   // O5
+          restoreFocus($(containerId), 'select[data-pgsize]');
         };
       }
       pager.onclick=function(e){
@@ -781,14 +778,14 @@ html,body{background:#f5f5f7;margin:0}
         else if(v==='next'){ S.page[view]=(S.page[view]||1)+1; }
         else { S.page[view]=parseInt(v,10)||1; }
         rerender();
-        restoreFocus($(containerId), '.npu-pg[data-pg="'+v+'"]', '.npu-pg');   // O5
+        restoreFocus($(containerId), '.npu-pg[data-pg="'+v+'"]', '.npu-pg');
       };
     }
 
     // ---- WIZARD 3: LAUNCH (client fires triggers; server monitors unattended) ----
-    // v1.7.1 (F02, D3) — le due liste del dialog (app selezionate e app aggiunte
+    // Le due liste del dialog (app selezionate e app aggiunte
     // dalla piattaforma) sono paginate: 25 righe, ordine alfabetico, pager compatto
-    // senza selettore di dimensione. Fino alla v1.7.0 erano tagliate a 150 righe.
+    // senza selettore di dimensione.
     // Un cambio pagina ridisegna solo la lista, non il dialog; ogni apertura del
     // dialog riparte da pagina 1.
     function byNameAsc(a,b){ var x=(''+(a.name||'')).toLowerCase(), y=(''+(b.name||'')).toLowerCase(); return x<y?-1:(x>y?1:0); }
@@ -806,17 +803,17 @@ html,body{background:#f5f5f7;margin:0}
   Api = (function(){
     var once=Render.once, $=Render.$; var h=Render.h, raw=Render.raw;
 
-    // v1.7.1 (N1) — watchdog su ogni chiamata. Quando xmlhttp.do fallisce (502
+    // Watchdog su ogni chiamata. Quando xmlhttp.do fallisce (502
     // osservato su Brazil) getXMLAnswer non richiama mai il callback, e ogni catena
-    // di polling si fermava in silenzio: era la causa di F06 e F13. Dopo AJAX_TIMEOUT
+    // di polling si fermerebbe in silenzio. Dopo AJAX_TIMEOUT
     // il callback riceve 'timeout' una sola volta (once): una risposta tardiva viene
     // ignorata. I chiamanti la trattano come qualsiasi altro errore.
-    // v1.7.2 (U1) — le scritture lunghe (createBatch fino a 1000 insert, rilascio
+    // Le scritture lunghe (createBatch fino a 1000 insert, rilascio
     // dei lock, Cancel queued, failRows) hanno un timeout proprio: con 45 s il
-    // client dava l'errore mentre il server completava il lavoro.
+    // client darebbe l'errore mentre il server completa il lavoro.
     var AJAX_TIMEOUT=45000, AJAX_WRITE_TIMEOUT=180000;
     var WRITE_METHODS={ createBatch:1, releaseStuckOperation:1, cancelRemaining:1, failRows:1 };
-    // 2.0 (AR5) — ogni risposta del server e' { ok, code, error, data, apiVersion }.
+    // Ogni risposta del server e' { ok, code, error, data, apiVersion }.
     // Il callback riceve cb(err, data, env):
     //   ok:true  -> err=null, data=env.data
     //   ok:false -> err=env.error (o env.code), data=env.data (dettagli, es. skipped
@@ -848,7 +845,7 @@ html,body{background:#f5f5f7;margin:0}
       } catch(e){ done('GlideAjax unavailable: '+e.message, null); }
     }
 
-    // 2.0 (AR5) — la versione del contratto del server e' diversa da quella della
+    // La versione del contratto del server e' diversa da quella della
     // pagina: il server e' stato aggiornato (o riportato indietro) a pagina aperta.
     // Un solo banner, in cima all'app; le risposte continuano a essere lette.
     function apiMismatch(serverVersion){
@@ -890,8 +887,7 @@ html,body{background:#f5f5f7;margin:0}
     }
 
     function refresh(){ Home.loadHome(); }
-    // 2.0 (N05) — il Refresh della barra in alto ricaricava sempre la Home, anche
-    // dal Monitor, che restava fermo. Nel Monitor fa quello che fa Refresh now e
+    // Il Refresh della barra in alto, nel Monitor, fa quello che fa Refresh now e
     // ricarica anche l'elenco dei batch; altrove ricarica i dati della Home (che
     // nel Wizard ridisegna i passi 1-2, afterAppsReload).
     function refreshMonitor(){
@@ -907,9 +903,9 @@ html,body{background:#f5f5f7;margin:0}
 
     // ---- Wiring ----
     function init(){
-      // v1.6: refresh automatico anche quando si torna dal Monitor — senza
-      // questo la Home restava con i contatori pre-batch (es. "Updates
-      // Available" non ancora decrementato) finché non si cliccava Refresh
+      // Refresh automatico anche quando si torna dal Monitor — senza
+      // questo la Home resterebbe con i contatori pre-batch (es. "Updates
+      // Available" non ancora decrementato) finché non si clicca Refresh
       // Data a mano. monitorActive() va controllato PRIMA di showView('home'),
       // che disattiva la vista monitor cambiando la classe .active.
       $('tab-home').onclick=function(){
@@ -933,10 +929,10 @@ html,body{background:#f5f5f7;margin:0}
       $('launch-monitor').onclick=function(){ Monitor.openMonitor(S.currentBatch||''); };
       $('launch-home').onclick=function(){ showView('home'); refresh(); };
       $('mon-batch').onchange=function(){ var ex=$('mon-ext'); if(ex){ ex.innerHTML=''; } Monitor.selectMonBatch(this.value); S.monFilter=''; Render.resetPage('mon'); Monitor.startMonitorPolling(); };
-      Monitor.wireMonitor();   // v1.7.1 (O4): handler del Monitor agganciati una volta sola
+      Monitor.wireMonitor();   // handler del Monitor agganciati una volta sola
       $('mon-refresh').onclick=refreshMonitor;
       $('mon-cancel').onclick=Monitor.cancelQueued;
-      // v1.7.0 — un solo handler per la scheda della coda (event delegation): i
+      // Un solo handler per la scheda della coda (event delegation): i
       // pulsanti vengono ricreati a ogni render.
       $('mon-queue').onclick=function(e){
         var b=e.target.closest?e.target.closest('button'):null;
@@ -961,13 +957,13 @@ html,body{background:#f5f5f7;margin:0}
     function loadHome(){
       $('home-body').innerHTML='<div class="loading"><div class="spinner"></div> Loading instance data&#8230;</div>';
       ajax('getHomeData',{},function(e,d){
-        // v1.7.2 (U2) — in caso di errore S.appData resta quello precedente: se il
+        // In caso di errore S.appData resta quello precedente: se il
         // Refresh fallisce durante lo Step 2, la lista del wizard non si svuota.
         if(e || !d){ S.info={}; S.appData=Api.normalizeApps(S.appData); S.queueHome=null; S.queueHomeError=''; renderHome(e||'No data returned'); return; }
         S.info=d.info||{};
         S.appData=Api.normalizeApps(d.appData);
-        S.queueHome=d.queueHealth||null;   // v1.7.0: { status, waiting }
-        S.queueHomeError=d.queueHealthError||'';   // 2.0 (N04)
+        S.queueHome=d.queueHealth||null;   // { status, waiting }
+        S.queueHomeError=d.queueHealthError||'';
         S.appsFetchedAt=new Date().getTime();
         renderHome(d.infoError||d.appsError||'');
         Wizard.afterAppsReload();
@@ -984,7 +980,7 @@ html,body{background:#f5f5f7;margin:0}
       function mrow(k,v){ return v?(h('<div class="meta-item"><div class="meta-k">{}</div><div class="meta-v">{}</div></div>', raw(k), v)):''; }
       var grid=mrow('Release',info.versionLabel)+mrow('Data Center',info.dataCenter)+mrow('Database',info.dbType)
         + mrow('Signed in',who)+mrow('Last Upgraded',info.lastUpgraded)+mrow('Store Synced',info.lastStoreSync);
-      // v1.7.0 — coda della piattaforma bloccata: avviso in Home, il dettaglio e
+      // Coda della piattaforma bloccata: avviso in Home, il dettaglio e
       // l'eventuale sblocco stanno nel Monitor.
       var qh=S.queueHome, qWait=(qh&&qh.waiting)||0;
       var qAlert=(qh && qh.status==='blocked')
@@ -993,13 +989,13 @@ html,body{background:#f5f5f7;margin:0}
            + 'New installs will stay queued until the blocking operation is released. '
            + '<button class="link-btn" id="home-queue">Open the Monitor</button></div></div>', raw(qWait?h('{} waiting. ', plural(qWait,'install is','installs are')):'')))
         : '';
-      // 2.0 (N04) — stato della coda non leggibile: va detto, non nascosto.
+      // Stato della coda non leggibile: va detto, non nascosto.
       if(!qAlert && (S.queueHomeError || (qh && qh.status==='unavailable'))){
         qAlert='<div class="alert npu-alert-warn" role="status"><div><strong>Install queue status unavailable.</strong> '
           + 'It is not known whether the platform install queue is processing installs. '
           + '<button class="link-btn" id="home-queue">Check it in the Monitor</button></div></div>';
       }
-      // v1.7.1 (O5) — la scheda Installing e' cliccabile ed e' anche un controllo da tastiera.
+      // La scheda Installing e' cliccabile ed e' anche un controllo da tastiera.
       var markup=h(''
         + '<div class="version-banner">'
         + '<div class="version-label">{}</div>'
@@ -1047,7 +1043,7 @@ html,body{background:#f5f5f7;margin:0}
       var hq=$('home-queue'); if(hq){ hq.onclick=function(){ Monitor.openMonitor(S.currentBatch||''); }; }
       var ip=$('kpi-inprogress');
       if(ip && inProg>0){
-        // 2.0 (N06) — il server indica il batch che sta installando; external=true
+        // Il server indica il batch che sta installando; external=true
         // se l'install in corso non e' di Now Plugin Updater.
         ip.onclick=function(){ ajax('getActiveBatch',{},function(e,d){
           if(d && d.batch){ Monitor.openMonitor(d.batch); }
@@ -1058,9 +1054,9 @@ html,body{background:#f5f5f7;margin:0}
     }
     // `sub` arriva con entità HTML già pronte, quindi non va escapato; `label` sì,
     // per coerenza con `val` — così un domani un'etichetta dinamica resta sicura.
-    // filterKey (v1.6.5) rende il KPI un controllo di filtro nel Monitor. E'
-    // opzionale: la Dashboard continua a chiamare kpi() con 4 argomenti e ottiene
-    // la stessa scheda statica di prima.
+    // filterKey rende il KPI un controllo di filtro nel Monitor. E'
+    // opzionale: la Dashboard chiama kpi() con 4 argomenti e ottiene
+    // una scheda statica.
     // Un KPI a zero non e' cliccabile — filtrerebbe su una lista vuota.
     function kpi(label,val,sub,cls,filterKey){
       var n=parseInt(val,10);
@@ -1109,8 +1105,8 @@ html,body{background:#f5f5f7;margin:0}
     // La sync stessa dura poi ~2 minuti su 1.200 app. Oltre i 5 minuti totali
     // smettiamo di seguirla ma NON la dichiariamo fallita: sta ancora girando
     // sul server.
-    // v1.7.1 (F13) — la fine della sync la decide il server: outcome 'done' o
-    // 'error' (con il messaggio), scritti dal job. Non si confrontano piu' stringhe
+    // La fine della sync la decide il server: outcome 'done' o
+    // 'error' (con il messaggio), scritti dal job. Non si confrontano stringhe
     // di data. La base e' d.lastSync della risposta di syncStore. Una sync avviata
     // dall'Application Manager (external) non scrive il nostro esito: si segue la
     // percentuale della piattaforma e si chiude quando torna a zero.
@@ -1121,7 +1117,7 @@ html,body{background:#f5f5f7;margin:0}
       renderSync(0,'Starting the sync job…');
 
       ajax('syncStore',{},function(e,d,env){
-        // AR5 — un rifiuto del server porta gia' il messaggio completo; un errore di
+        // Un rifiuto del server porta gia' il messaggio completo; un errore di
         // trasporto no.
         if(e){ finishSync(env ? h('{}', e) : (h('Store sync could not be started: {}', e))); return; }
         var external=!!(d && d.external);
@@ -1139,7 +1135,7 @@ html,body{background:#f5f5f7;margin:0}
           renderSync(100,'Finished');
           Render.announce('Store sync finished.');
           S.syncing=false; setSyncButton();
-          // 2.0 (U15) — dopo il refresh la barra al 100% non deve tornare in Home:
+          // Dopo il refresh la barra al 100% non deve tornare in Home:
           // renderHome ridisegna S.syncView, quindi lo si azzera prima.
           setTimeout(function(){ S.syncView=null; Router.refresh(); }, 700);
         }
@@ -1153,7 +1149,7 @@ html,body{background:#f5f5f7;margin:0}
           ajax('getSyncProgress',{},function(e2,p){
             if(!S.syncing){ return; }
             if(e2 || !p || p.error){
-              // N1/T12 — una lettura fallita non ferma il follow: lo si dice e si riprova.
+              // Una lettura fallita non ferma il follow: lo si dice e si riprova.
               fails++;
               renderSync(lastPct, 'Could not read the sync progress — retrying…');
               again(Math.min(5000*fails, 30000));
@@ -1162,7 +1158,7 @@ html,body{background:#f5f5f7;margin:0}
             fails=0;
             lastPct=p.pct||0;
 
-            // 2.0 (U15) — il server scrive 'running' prima che il job esista: p.running
+            // Il server scrive 'running' prima che il job esista: p.running
             // da solo non dice che la sync e' partita. La piattaforma e' al lavoro
             // quando la percentuale e' > 0 (la scala e' 1-96 in corsa, 0 = finita);
             // fino ad allora vale il messaggio di attesa dello scheduler.
@@ -1199,7 +1195,7 @@ html,body{background:#f5f5f7;margin:0}
       });
     }
 
-    // v1.7.1 (F32) — lo stato del pulsante segue S.syncing anche quando la Home
+    // Lo stato del pulsante segue S.syncing anche quando la Home
     // viene ridisegnata (Refresh Data durante una sync).
     function setSyncButton(){
       var b=$('home-sync'); if(!b){ return; }
@@ -1241,16 +1237,16 @@ html,body{background:#f5f5f7;margin:0}
   Wizard = (function(){
     var $=Render.$, statusPill=Render.statusPill, plural=Render.plural; var ajax=Api.ajax; var h=Render.h, raw=Render.raw;
 
-    // 2.0 (N04) — getUpdatableApps restituisce impactError quando l'impatto delle
-    // dipendenze non si puo' calcolare: fino alla 1.7.2 il campo non veniva letto e
-    // i passi 1-2 sembravano dire "nessun'altra app".
+    // getUpdatableApps restituisce impactError quando l'impatto delle
+    // dipendenze non si puo' calcolare: va letto, altrimenti i passi 1-2
+    // sembrerebbero dire "nessun'altra app".
     function impactBanner(){
       var a=S.appData||{};
       if(a.impactError){
         return '<div class="alert npu-alert-warn mt16" role="status"><div><strong>Dependency impact unavailable.</strong> '
           + 'Other applications may be updated too. The confirmation dialog checks again before you launch.</div></div>';
       }
-      // 2.0 (P4) — il server segnala impact.truncated quando un tetto di lettura
+      // Il server segnala impact.truncated quando un tetto di lettura
       // (store, versioni, membri di suite, profondita') e' stato raggiunto.
       if(a.impact && a.impact.truncated){
         return '<div class="alert npu-alert-warn mt16" role="status"><div><strong>Dependency impact may be incomplete.</strong> '
@@ -1261,15 +1257,15 @@ html,body{background:#f5f5f7;margin:0}
 
     // ---- WIZARD 1 ----
     function startWizard(){
-      // v1.7.1 (F04, D5) — durante un lancio il Wizard resta bloccato: si torna
+      // Durante un lancio il Wizard resta bloccato: si torna
       // alla schermata del lancio in corso.
       if(S.launching){ Router.showView('wizard3'); return; }
       // Selezione azzerata a ogni nuovo ingresso nel wizard: senza questo, le
-      // spunte di un batch già installato restavano in S.selected (nessun punto
-      // di uscita la puliva) e un giro successivo mostrava "N selected" con il
+      // spunte di un batch già installato resterebbero in S.selected (nessun punto
+      // di uscita la pulirebbe) e un giro successivo mostrerebbe "N selected" con il
       // pulsante di install già attivo pur senza nessuna checkbox spuntata.
       S.selected={};
-      // v1.7.1 (F32) — anche filtro e scope ripartono vuoti: un nuovo giro del
+      // Anche filtro e scope ripartono vuoti: un nuovo giro del
       // wizard non eredita la ricerca del precedente.
       var sf=$('sel-filter'); if(sf){ sf.value=''; }
       var ss=$('sel-scope'); if(ss){ ss.value=''; }
@@ -1302,15 +1298,15 @@ html,body{background:#f5f5f7;margin:0}
       return out;
     }
 
-    // ---- Dependency impact (v1.5.4, §6) — two branches, same certainty. See
+    // ---- Dependency impact (§6) — two branches, same certainty. See
     // PluginUpdaterAjax.getUpdateImpact: suite branch (sys_suite_config) and
     // dependency branch (DependencyProcessor-style, sys_app_version target
     // recursion) both carry an explicit version constraint against the target.
     //
     // Shared summary badge stays SUITE-ONLY (atomic block, one target per
     // instance — a single top-of-page badge reads unambiguously). But every
-    // row that is ITSELF a suite member ALSO gets its own "N more" expansion
-    // (v1.5.4) — mirroring the native App Manager, where clicking Update on
+    // row that is ITSELF a suite member ALSO gets its own "N more" expansion,
+    // mirroring the native App Manager, where clicking Update on
     // ANY suite member opens the same suite dialog listing its siblings. A row
     // with no dependency-branch impact but suite membership (e.g. "ServiceNow
     // Otto AI Agents") would otherwise show no expansion at all, even though
@@ -1331,23 +1327,23 @@ html,body{background:#f5f5f7;margin:0}
       return rows;
     }
 
-    // Per-row impact breakdown (v1.5.4): how many apps does THIS row pull in,
+    // Per-row impact breakdown: how many apps does THIS row pull in,
     // and which ones — two sources, merged:
     //  - dependency branch: imp.dependenciesByRoot[scope] (§6.2, per-root BFS)
     //  - suite membership: if this row is ITSELF a suite member, its own
     //    impact is "the rest of the suite" (imp.suite.apps minus this row) —
     //    this mirrors the native App Manager, where clicking Update on ANY
     //    suite member opens the same suite dialog. Without this, a row that
-    //    is suite-only (like "ServiceNow Otto AI Agents") showed no expansion
+    //    is suite-only (like "ServiceNow Otto AI Agents") would show no expansion
     //    at all, even though the native dialog for that exact app lists its
-    //    8 suite siblings (v1.5.4 fix).
+    //    8 suite siblings.
     function rowImpactList(scope){
       var imp=impactData();
       var list=((imp&&imp.dependenciesByRoot&&imp.dependenciesByRoot[scope])||[]).slice();
       var suiteApps=(imp&&imp.suite&&imp.suite.apps)||[];
       // Only add suite siblings when THIS row is itself a suite member —
-      // otherwise every non-suite row (e.g. Theme Builder) wrongly inherited
-      // the entire suite list (v1.5.4 bug, caught in smoke test before ship).
+      // otherwise every non-suite row (e.g. Theme Builder) would wrongly inherit
+      // the entire suite list.
       var isMember=false;
       for(var j=0;j<suiteApps.length;j++){ if(suiteApps[j].scope===scope){ isMember=true; break; } }
       if(isMember){
@@ -1371,7 +1367,7 @@ html,body{background:#f5f5f7;margin:0}
         return;
       }
       var base=apps.slice().sort(function(a,b){ var x=(a.name||'').toLowerCase(), y=(b.name||'').toLowerCase(); return x<y?-1:(x>y?1:0); });
-      // 2.0 (U16) — S.wizSort e' condiviso con lo Step 2: un sort per 'status' non ha
+      // S.wizSort e' condiviso con lo Step 2: un sort per 'status' non ha
       // colonna nello Step 1 e li' resterebbe attivo senza che si veda.
       var sorted=(S.wizSort && S.wizSort.k==='status') ? base : appSortRows(base);
       var pg=Render.paginate(sorted, 'w1');
@@ -1422,8 +1418,8 @@ html,body{background:#f5f5f7;margin:0}
     }
 
     // ---- WIZARD 2 (Select) ----
-    // v1.7.1 (F03) — chiave = sys_id di sys_store_app (appId). Fino alla v1.7.0 si
-    // usava il sys_id del worker, che non coincide mai con quello dell'app.
+    // Chiave = sys_id di sys_store_app (appId), non il sys_id del worker,
+    // che non coincide mai con quello dell'app.
     function inFlightSet(){
       var s={}; var f=S.appData.inFlight||[];
       for(var i=0;i<f.length;i++){ if(f[i] && f[i].appId){ s[f[i].appId]=true; } } return s;
@@ -1459,7 +1455,7 @@ html,body{background:#f5f5f7;margin:0}
     function openSelect(){
       Router.showView('wizard2');
       Render.resetPage('sel');     // ogni ingresso nello step riparte da pagina 1
-      S.treeOpenSel={};     // gli alberi di dipendenza per-riga ripartono chiusi (v1.5.2, §6)
+      S.treeOpenSel={};     // gli alberi di dipendenza per-riga ripartono chiusi (§6)
       buildScopeFilter();
       renderSelect();
     }
@@ -1498,8 +1494,8 @@ html,body{background:#f5f5f7;margin:0}
       $('sel-table').innerHTML=markup;
 
       // Event delegation: un solo handler sul tbody invece di uno per checkbox.
-      // Prima ogni spunta ricostruiva l'intera tabella e riagganciava N handler —
-      // con 300 righe il click aveva un ritardo percepibile.
+      // Una spunta non deve ricostruire l'intera tabella e riagganciare N handler —
+      // con 300 righe il click avrebbe un ritardo percepibile.
       var tb=$('sel-table').querySelector('tbody');
       if(tb){
         tb.onchange=function(e){
@@ -1517,22 +1513,22 @@ html,body{background:#f5f5f7;margin:0}
       if(ac){
         // "Select all" agisce su tutte le righe che passano il filtro, non solo su
         // quelle della pagina corrente: la paginazione e' un limite di rendering,
-        // non di selezione (v1.6.5 — invariato rispetto al vecchio cap).
-        // v1.7.1 (F01) — lo stato non si legge da this.checked (la casella veniva
-        // ridisegnata sempre vuota, quindi ogni click riselezionava tutto): tutte
+        // non di selezione.
+        // Lo stato non si legge da this.checked (la casella viene
+        // ridisegnata sempre vuota, quindi ogni click riselezionerebbe tutto): tutte
         // selezionate -> deseleziona, altrimenti seleziona tutte.
         ac.onchange=function(){
           var hs=headerState(), l=hs.list;
           for(var x=0;x<l.length;x++){ if(hs.all) delete S.selected[l[x].sysId]; else S.selected[l[x].sysId]=true; }
           renderSelect();
-          var again=$('sel-allcheck'); if(again){ again.focus(); }   // O5: il focus resta sulla casella
+          var again=$('sel-allcheck'); if(again){ again.focus(); }   // il focus resta sulla casella
         };
       }
       Render.wireWizSort('sel-table', function(){ Render.resetPage('sel'); renderSelect(); });
       Render.wirePager('sel-table', 'sel', renderSelect);
       updateSelCount();
     }
-    // v1.7.1 (F01) — app selezionabili del filtro corrente (le app in installazione
+    // App selezionabili del filtro corrente (le app in installazione
     // escluse) e quante sono selezionate: guida la casella a tre stati dell'intestazione.
     function headerState(){
       var l=filteredApps(), f=inFlightSet(), list=[], n=0;
@@ -1550,10 +1546,10 @@ html,body{background:#f5f5f7;margin:0}
     // fluida la selezione su liste lunghe.
     function toggleApp(id){ if(S.selected[id]){ delete S.selected[id]; } else { S.selected[id]=true; } updateSelCount(); }
     function selectedIds(){ var o=[]; for(var k in S.selected){ if(S.selected.hasOwnProperty(k) && S.selected[k]) o.push(k); } return o; }
-    // v1.7.1 (F18, F03) — dopo ogni nuovo caricamento della lista: via le selezioni
+    // Dopo ogni nuovo caricamento della lista: via le selezioni
     // di app che non sono piu' aggiornabili o che sono ora in installazione, e si
-    // ridisegna lo step del wizard aperto. Prima il conteggio diceva 5 e se ne
-    // lanciavano 4.
+    // ridisegna lo step del wizard aperto. Altrimenti il conteggio potrebbe dire 5
+    // e se ne lancerebbero 4.
     function afterAppsReload(){
       var ok={}, apps=S.appData.apps||[], iff=inFlightSet();
       for(var i=0;i<apps.length;i++){ if(!iff[apps[i].sysId]) ok[apps[i].sysId]=true; }
@@ -1587,7 +1583,7 @@ html,body{background:#f5f5f7;margin:0}
       return h('<div class="npu-cf-rows">{}</div>{}', raw(rows), raw(Render.compactPagerHtml(pg)));
     }
     // Pager della lista: un solo handler sul contenitore (event delegation). Dopo
-    // il ridisegno il focus torna sul pulsante equivalente (O5).
+    // il ridisegno il focus torna sul pulsante equivalente.
     function wireConfirmList(listId, view, list){
       var el=$(listId); if(!el) return;
       el.onclick=function(e){
@@ -1628,12 +1624,12 @@ html,body{background:#f5f5f7;margin:0}
     // uniti e deduplicati per scope, stesso badge "will be updated" per
     // entrambi — nessuna distinzione euristica, coerente col dialog nativo.
     //
-    // v1.7.1 (F19) — la selezione viene fotografata al click: il dialog e
+    // La selezione viene fotografata al click: il dialog e
     // startInstalls usano la stessa lista, anche se le spunte cambiano mentre
     // getUpdateImpact risponde. Install resta disabilitato (con spinner) finche' il
     // dialog non si apre, quindi un doppio click non apre due dialog.
     function confirmInstalls(){
-      if(S.launching || S.confirmLoading) return;   // F04
+      if(S.launching || S.confirmLoading) return;
       var ids=selectedIds();
       if(!ids.length) return;
       var byId={}; (S.appData.apps||[]).forEach(function(a){ byId[a.sysId]=a; });
@@ -1649,7 +1645,7 @@ html,body{background:#f5f5f7;margin:0}
       ajax('getUpdateImpact', { scopes: scopes.join(',') }, function(err, res){
         S.confirmLoading=false; updateSelCount();
         if(S.launching) return;
-        // 2.0 (U14) — la risposta puo' arrivare fino a 45 s dopo: se l'utente ha lasciato
+        // La risposta puo' arrivare fino a 45 s dopo: se l'utente ha lasciato
         // lo Step 2, o ha gia' un dialog aperto (Release, Cancel queued), non se ne apre un altro.
         if(Router.activeView()!=='wizard2' || $('modal-back')) return;
         var impactFailed=!!(err || !res || res.error);
@@ -1665,7 +1661,7 @@ html,body{background:#f5f5f7;margin:0}
           + '</div>', raw(n), n===1?'application':'applications', raw(confirmListHtml('cfsel', selApps)));
         var unionHtml='';
         if(impactFailed){
-          // v1.7.1 (F17) — un errore non e' "nessun'altra app": va detto.
+          // Un errore non e' "nessun'altra app": va detto.
           unionHtml='<div class="alert alert-danger mt16" role="alert"><div>The dependency impact could not be computed &#8212; other applications may be updated too.</div></div>';
         } else if(u){
           unionHtml=h('<div class="confirm-union">'
@@ -1677,7 +1673,7 @@ html,body{background:#f5f5f7;margin:0}
         Render.confirmModal({
           title: 'Install '+plural(n,'update','updates')+'?',
           bodyHtml: baseHtml,
-          extraHtml: selectedHtml + unionHtml,   // 2.0 (U18) — liste fuori dal <p>
+          extraHtml: selectedHtml + unionHtml,   // liste fuori dal paragrafo
           confirmLabel: 'Install '+n,
           cancelLabel: 'Review selection',
           opener: $('sel-install'),
@@ -1697,17 +1693,17 @@ html,body{background:#f5f5f7;margin:0}
   Launch = (function(){
     var $=Render.$, once=Render.once, plural=Render.plural, statusPill=Render.statusPill; var ajax=Api.ajax; var h=Render.h, raw=Render.raw;
 
-    // ---- Lancio (v1.7.1) ------------------------------------------------------
+    // ---- Lancio ------------------------------------------------------
     // Un oggetto per lancio (S.launch) al posto dei contatori condivisi S.launch*:
-    // F04 — un secondo lancio non puo' partire mentre uno e' in corso (Wizard e
-    // Install bloccati, D5), e i contatori non si mescolano piu'.
+    // un secondo lancio non puo' partire mentre uno e' in corso (Wizard e
+    // Install bloccati), e i contatori non si mescolano.
     // Per ogni app, in sequenza (l'API CICD e' single-flight):
-    //   1. claimRow (F05): il server conferma che la riga e' ancora lanciabile;
+    //   1. claimRow: il server conferma che la riga e' ancora lanciabile;
     //      se Cancel queued l'ha annullata nel frattempo, la si salta;
-    //   2. POST CICD con timeout (F20, AbortController) e controllo di status e
-    //      content-type prima del parse (F07);
+    //   2. POST CICD con timeout (AbortController) e controllo di status e
+    //      content-type prima del parse;
     //   3. 401/403, redirect o pagina HTML = sessione scaduta: si ferma tutto il
-    //      lancio e le righe non lanciate vengono segnate in UNA chiamata (D6);
+    //      lancio e le righe non lanciate vengono segnate in UNA chiamata;
     //   4. errore di rete o risposta illeggibile: prima di riprovare si chiede al
     //      server se l'install e' stata accodata comunque (findLaunch); si riprova
     //      solo se non c'e' nulla. I tentativi restano per mutex / "in progress".
@@ -1715,28 +1711,28 @@ html,body{background:#f5f5f7;margin:0}
 
     function setLaunching(on){
       S.launching=!!on;
-      // F21 — avviso alla chiusura della scheda durante il lancio: le righe non
+      // Avviso alla chiusura della scheda durante il lancio: le righe non
       // ancora lanciate resterebbero 'queued' fino al timeout di 60 minuti.
       window.onbeforeunload = on ? function(e){ if(e){ e.preventDefault(); e.returnValue=''; } return ''; } : null;
       var tw=$('tab-wizard');
       if(tw){ tw.disabled=!!on; tw.title=on?'A launch is in progress':''; }
-      // v1.7.2 (U3) — a lancio finito il pulsante torna attivo: dopo un lancio con
-      // errori restava disabilitato fino al reload.
+      // A lancio finito il pulsante torna attivo: altrimenti dopo un lancio con
+      // errori resterebbe disabilitato fino al reload.
       var hs=$('home-start'); if(hs){ hs.disabled = on ? true : !(S.appData.apps||[]).length; }
       if($('sel-install')){ Wizard.updateSelCount(); }
     }
 
-    // v1.7.2 (U2) — snapApps: le app viste nel dialog di conferma. Un Refresh della
-    // Home fallito durante lo Step 2 svuotava S.appData.apps e Install non faceva
-    // nulla senza dirlo.
+    // snapApps: le app viste nel dialog di conferma. Un Refresh della
+    // Home fallito durante lo Step 2 non deve svuotare S.appData.apps e lasciare
+    // Install senza effetto ne' messaggio.
     function startInstalls(ids, snapApps){
-      if(S.launching) return;   // F04
+      if(S.launching) return;
       ids = ids || Wizard.selectedIds();
       var byId={}; (snapApps || S.appData.apps || []).forEach(function(a){ byId[a.sysId]=a; });
       var apps=[];
       for(var i=0;i<ids.length;i++){ var a=byId[ids[i]]; if(a){
         // Snapshot delle versioni "current" delle dipendenze previste da
-        // getUpdateImpact — sys_execution_tracker (v1.6, §10.3) porta solo la
+        // getUpdateImpact — sys_execution_tracker (§10.3) porta solo la
         // versione target di ciò che GlideAppLoader installa, non quella di
         // partenza. Presa qui, prima del lancio, perché dopo l'installazione
         // sys_store_app.version è già il target.
@@ -1751,7 +1747,7 @@ html,body{background:#f5f5f7;margin:0}
       setLaunching(true);
       Router.showView('wizard3'); $('launch-actions').style.display='none';
       renderLaunch('Creating batch…');
-      // v1.7.2 (U1) — l'ultimo batch dell'utente PRIMA di createBatch: dopo un
+      // L'ultimo batch dell'utente PRIMA di createBatch: dopo un
       // timeout serve a capire se il server ha creato il batch comunque.
       ajax('getMyLatestBatch',{},function(pe,pd){
         if(S.launch!==L) return;
@@ -1760,7 +1756,7 @@ html,body{background:#f5f5f7;margin:0}
       });
     }
 
-    // v1.7.2 (U1) — createBatch e' finito in timeout. Se il server ha creato il
+    // createBatch e' finito in timeout. Se il server ha creato il
     // batch, le sue righe non sono mai state lanciate: vengono segnate 'failed'
     // con failRows (che tocca solo righe queued senza progress id), invece di
     // restare 'queued' fino al timeout di 60 minuti e bloccare un nuovo lancio
@@ -1802,7 +1798,7 @@ html,body{background:#f5f5f7;margin:0}
       ajax('createBatch',{ apps: JSON.stringify(apps) }, function(e,d){
         if(S.launch!==L) return;
         if(e==='timeout'){ recoverBatch(L, prev); return; }
-        // F15 — righe non accodate dal server (tetto, app non piu' aggiornabile,
+        // Righe non accodate dal server (tetto, app non piu' aggiornabile,
         // gia' in installazione, insert fallita): non vengono lanciate.
         var sk=(d&&d.skipped)||[];
         for(var s=0;s<sk.length;s++){
@@ -1819,7 +1815,7 @@ html,body{background:#f5f5f7;margin:0}
         var byApp={}; (d.rows||[]).forEach(function(r){ if(r && r.logSysId){ byApp[r.sysId]=r; } });
         for(var q=0;q<apps.length;q++){
           var r=byApp[apps[q].sysId];
-          if(!r) continue;            // F15: niente riga di log, niente lancio
+          if(!r) continue;            // niente riga di log, niente lancio
           var it=apps[q]; it.latest=r.target||it.latest;   // versione validata dal server
           L.queue.push({ app:it, logSysId:r.logSysId });
         }
@@ -1851,14 +1847,14 @@ html,body{background:#f5f5f7;margin:0}
     function launchOne(L, item, done){
       var ctl={ aborted:false, current:null };
       var advance=once(done);
-      // Watchdog per app (F20): interrompe la catena (fetch compresa) e registra
+      // Watchdog per app: interrompe la catena (fetch compresa) e registra
       // il mancato avvio. Se la POST era arrivata, il passaggio di riverifica
-      // delle righe 'failed' (F08) la porta a 'complete' quando l'app si installa.
+      // delle righe 'failed' la porta a 'complete' quando l'app si installa.
       var guard=setTimeout(function(){
-        // 2.0 (U7) — gia' conclusa (ma il callback di failRow/failRows non e' ancora
+        // Gia' conclusa (ma il callback di failRow/failRows non e' ancora
         // arrivato, quindi il guard non e' stato azzerato): non si conta due volte.
         if(ctl.settled) return;
-        // N03 — install gia' accettata: non e' un mancato avvio.
+        // Install gia' accettata: non e' un mancato avvio.
         if(ctl.accepted && !ctl.aborted){ unlinkedLaunch(L, item, ctl, advance); return; }
         ctl.aborted=true;
         if(ctl.current){ try{ ctl.current.abort(); }catch(eA){} }
@@ -1932,9 +1928,9 @@ html,body{background:#f5f5f7;margin:0}
         });
     }
     function trigErr(r){ return (r.body&&r.body.result&&r.body.result.error) || (r.body&&r.body.error&&(r.body.error.message||r.body.error.detail)) || ('HTTP '+r.status); }
-    // 2.0 (N09) — le sole parole "another" o "in progress" bastavano a ritentare
-    // 8 volte un errore definitivo (per esempio un 400 che nomina "another
-    // application"), e il messaggio finale ne nascondeva la causa. 409/429/503
+    // Le sole parole "another" o "in progress" non bastano a ritentare:
+    // un errore definitivo (per esempio un 400 che nomina "another
+    // application") non va ripetuto 8 volte, e il messaggio finale ne nasconderebbe la causa. 409/429/503
     // restano temporanei (409 = conflitto dell'API single-flight); gli altri codici
     // solo con un messaggio esplicito di coda occupata.
     var TRANSIENT_RE=/mutex|enqueue|try again|\b(another|an)\s+(operation|install\w*|upgrade)\b.*\b(in progress|running)\b/;
@@ -1957,10 +1953,10 @@ html,body{background:#f5f5f7;margin:0}
       if(isTransient(r.status, msg)){ retryOrFail(L, item, ctl, done, attempt, msg, r.status, withOffering, offeringId); return; }
       failTrigger(L, item, ctl, 'HTTP ' + r.status + ' — ' + msg, done, 'http_rejected', r.status);
     }
-    // 2.0 (N03) — la POST e' stata accettata: l'install parte comunque, quindi
-    // non si ripete mai. Fino alla 1.7.2 il risultato di attachWorker era ignorato:
-    // con un timeout o ok:false la riga restava col claim e senza pid, e dopo 60
-    // minuti falliva come "never launched". Ora: fino a 3 tentativi, poi findLaunch
+    // La POST e' stata accettata: l'install parte comunque, quindi
+    // non si ripete mai. Il risultato di attachWorker non va ignorato:
+    // con un timeout o ok:false la riga resterebbe col claim e senza pid, e dopo 60
+    // minuti fallirebbe come "never launched". Quindi: fino a 3 tentativi, poi findLaunch
     // (che collega da solo l'operazione trovata); se neanche quello riesce, la riga
     // resta da verificare e la Launch view lo dice.
     var ATTACH_TRIES=3;
@@ -1997,7 +1993,7 @@ html,body{background:#f5f5f7;margin:0}
         message:'The install was accepted but could not be linked to its row. It is not launched again: the Monitor checks it automatically against the installed version.' });
       done();
     }
-    // F07 — risposta persa: la POST puo' essere stata accettata. Si chiede al server
+    // Risposta persa: la POST puo' essere stata accettata. Si chiede al server
     // prima di ripeterla; se il server non risponde non si ripete alla cieca.
     function afterLostResponse(L, item, ctl, done, attempt, msg, withOffering, offeringId){
       renderLaunch('Checking whether the install was accepted…');
@@ -2011,7 +2007,7 @@ html,body{background:#f5f5f7;margin:0}
         retryOrFail(L, item, ctl, done, attempt, msg, undefined, withOffering, offeringId);
       });
     }
-    // 2.0 (U8) — l'offering gia' scoperto viaggia coi retry: senza, ogni tentativo costava due POST.
+    // L'offering gia' scoperto viaggia coi retry: senza, ogni tentativo costa due POST.
     function retryOrFail(L, item, ctl, done, attempt, msg, status, withOffering, offeringId){
       var MAX=8;
       if(attempt<MAX){
@@ -2021,7 +2017,7 @@ html,body{background:#f5f5f7;margin:0}
         failTrigger(L, item, ctl, 'Still rejected after '+MAX+' retries — ' + msg, done, 'retries_exhausted', status);
       }
     }
-    // D6 — sessione scaduta (o redirect al login): si ferma tutto il lancio e le
+    // Sessione scaduta (o redirect al login): si ferma tutto il lancio e le
     // righe non lanciate, compresa quella corrente, vengono segnate in una chiamata.
     var SESSION_MSG='Session expired — sign in again and relaunch the remaining apps.';
     function sessionExpired(L, item, ctl, done){
@@ -2040,10 +2036,10 @@ html,body{background:#f5f5f7;margin:0}
       });
     }
     // Registra il motivo del mancato avvio, oltre a marcare la riga sul server.
-    // F08: il server scrive solo se la riga e' ancora 'queued'.
-    // 2.0 (SEC3) — message e' il testo mostrato nell'elenco locale; al server vanno solo il
+    // Il server scrive solo se la riga e' ancora 'queued'.
+    // message e' il testo mostrato nell'elenco locale; al server vanno solo il
     // codice del motivo e lo stato HTTP (se c'e'): il testo del log lo compone il server.
-    // 2.0 (U7) — ctl.settled: la conclusione di un'app si conta una sola volta, anche se il
+    // ctl.settled: la conclusione di un'app si conta una sola volta, anche se il
     // watchdog scatta mentre failRow e' ancora in volo.
     function failTrigger(L, item, ctl, message, done, reason, status){
       if(ctl.settled) return;
@@ -2058,7 +2054,7 @@ html,body{background:#f5f5f7;margin:0}
       });
     }
 
-    // F16 — msg e' testo semplice: viene sempre escapato.
+    // msg e' testo semplice: viene sempre escapato.
     function renderLaunch(msg){
       var L=S.launch||{ total:0, triggered:0, failed:0, skipped:0, notQueued:0, errors:[], whyOpen:{} };
       var processed=L.triggered+L.failed+L.skipped;
@@ -2114,7 +2110,7 @@ html,body{background:#f5f5f7;margin:0}
         }
         // Conta le app, non le voci: la voce della sessione scaduta ne copre piu' d'una.
         var notStarted=L.failed+L.skipped+L.notQueued, unl=L.unlinked||0;
-        // N03 — le install non collegate sono partite: titolo distinto.
+        // Le install non collegate sono partite: titolo distinto.
         var errTitle=(notStarted || !unl) ? (plural(notStarted||errs.length,'application','applications')+' could not be started') : '';
         if(unl){ errTitle+=(errTitle?' · ':'')+plural(unl,'application','applications')+' launched, to be checked'; }
         markup+=h('<div class="mt16"><div style="font-size:13px;font-weight:600;color:var(--text);margin-bottom:10px">'
@@ -2126,7 +2122,7 @@ html,body{background:#f5f5f7;margin:0}
 
       var body=$('launch-body');
       body.innerHTML=markup;
-      // Un solo handler (event delegation); il focus torna sul pulsante (O5).
+      // Un solo handler (event delegation); il focus torna sul pulsante.
       body.onclick=function(ev){
         var b=ev.target.closest?ev.target.closest('.why-btn'):null;
         if(!b) return;
@@ -2154,18 +2150,18 @@ html,body{background:#f5f5f7;margin:0}
           + '(for example from the Application Manager). Its state is shown in the install queue below.</div></div>'
         : ''; }
       if(!S.releasing){ S.queueResult=null; }
-      Queue.loadQueueHealth();   // v1.7.0: stato della coda a ogni apertura
+      Queue.loadQueueHealth();   // stato della coda a ogni apertura
       if(batch){ selectMonBatch(batch); loadBatchList(batch); startMonitorPolling(); }
       else { ajax('getMyLatestBatch',{},function(e,d){ selectMonBatch((d&&d.batch)||''); loadBatchList(S.currentBatch); if(S.currentBatch){ startMonitorPolling(); } else { renderMonitorEmpty(); } }); }
     }
     // Cambio di batch: la cache delle dipendenze, l'avviso di Cancel queued e la
-    // chiave di rendering appartengono al batch precedente (O2, O4).
+    // chiave di rendering appartengono al batch precedente.
     function selectMonBatch(batch){
       if(batch!==S.currentBatch){ S.monNotice=null; S.monKey=''; S.monDepsBatch=''; S.monDepCache={}; S.monDepFinal={}; S.monData=null;
-        // v1.7.2 (U4) — il filtro e la pagina appartengono al batch precedente:
-        // il nuovo batch si apriva filtrato (per esempio su 'failed') e sembrava vuoto.
+        // Il filtro e la pagina appartengono al batch precedente:
+        // altrimenti il nuovo batch si aprirebbe filtrato (per esempio su 'failed') e sembrerebbe vuoto.
         S.monFilter=''; S.monOffset=0; Render.resetPage('mon');
-        // 2.0 (U9) — la tabella del batch precedente non resta a schermo (i suoi
+        // La tabella del batch precedente non resta a schermo (i suoi
         // controlli non rispondono senza S.monData) e Cancel queued non e' piu' suo.
         if(batch){
           var mb=$('mon-body'); if(mb){ mb.innerHTML='<div class="loading"><div class="spinner"></div> Loading batch&#8230;</div>'; }
@@ -2187,7 +2183,7 @@ html,body{background:#f5f5f7;margin:0}
           var b=batches[i], o=document.createElement('option');
           var bits=[];
           if(b.total){ bits.push(b.total+' apps'); }
-          // 2.0 (§5.7, N07) — lo stato viene dal server (stessa regola del Monitor).
+          // Lo stato viene dal server (stessa regola del Monitor).
           var bst=b.state||(b.active?'running':'');
           if(b.failed){ bits.push(b.failed+' failed'); }
           else if(bst==='running'||bst==='partial'||bst==='cancelled'){ bits.push(bst); }
@@ -2196,22 +2192,22 @@ html,body{background:#f5f5f7;margin:0}
           if(b.batch===selected){ o.selected=true; found=true; }
           sel.appendChild(o);
         }
-        // 2.0 (N06) — il batch aperto puo' non essere tra i 20 dell'utente (per
+        // Il batch aperto puo' non essere tra i 20 dell'utente (per
         // esempio un batch di un altro admin aperto dal KPI Installing).
         if(selected && !found){ var ox=document.createElement('option'); ox.value=selected; ox.textContent=selected; ox.selected=true; sel.insertBefore(ox, sel.firstChild); }
       });
     }
     function monIsActive(d){ var c=(d&&d.counts)||{}; return ((c.installing||0)>0) || ((c.queued||0)>0); }
-    // 2.0 (PN1) — ogni avvio esplicito (apertura, filtro, pagina, Refresh, esito di Cancel)
+    // Ogni avvio esplicito (apertura, filtro, pagina, Refresh, esito di Cancel)
     // fa un poll completo: il token vale solo per i poll del timer (ogni 15 s).
     function startMonitorPolling(){ if(S.monTimer){ clearTimeout(S.monTimer); S.monTimer=null; } S.monTok=null; pollMonitor(); }
 
-    // v1.7.1 (F06) — numero di sequenza: una risposta per un batch precedente (cambio
+    // Numero di sequenza: una risposta per un batch precedente (cambio
     // di batch, Refresh now ripetuto) viene scartata invece di ridisegnare la vista
     // sbagliata e cancellarne il timer. Una risposta fallita (o il timeout di
-    // ajax(), N1) non ferma il polling: si mantiene lo stato attivo precedente e si
+    // ajax()) non ferma il polling: si mantiene lo stato attivo precedente e si
     // riprova con backoff 15 s -> 30 s -> 60 s, dicendolo accanto a "Last refreshed".
-    // v1.7.1 (O2) — il polling automatico chiede le dipendenze delle sole righe non
+    // Il polling automatico chiede le dipendenze delle sole righe non
     // finali (deps=active); quelle delle righe finali restano dalla risposta completa
     // precedente. Una riga che diventa finale riceve una risposta completa in piu',
     // cosi' le sue dipendenze riportano lo stato finale.
@@ -2225,14 +2221,14 @@ html,body{background:#f5f5f7;margin:0}
       var hadNeedFull=!!S.monNeedFull;
       var full=force || S.monDepsBatch!==batch || hadNeedFull;
       S.monNeedFull=false;
-      // 2.0 (N02) — filtro e finestra lato server: il server restituisce le righe
+      // Filtro e finestra lato server: il server restituisce le righe
       // del filtro (fino a ROW_CAP), prima quelle non finali (order=active).
       var params={ batch:batch, order:'active' };
       if(S.monFilter){ params.status=S.monFilter; }
       if(S.monOffset){ params.offset=S.monOffset; }
       if(force){ params.reconcile=1; }
       if(!full){ params.deps='active'; }
-      // 2.0 (PN1) — delta polling: since = token dell'ultima risposta, solo se la vista
+      // Delta polling: since = token dell'ultima risposta, solo se la vista
       // (batch, filtro, offset) e' la stessa e il poll non e' completo (Refresh now,
       // nuovo batch, albero finale da leggere). Il server risponde {unchanged:true}.
       var tkKey=batch+'|'+(S.monFilter||'')+'|'+(S.monOffset||0);
@@ -2241,7 +2237,7 @@ html,body{background:#f5f5f7;margin:0}
       ajax('getBatchStatus', params, function(e,d,env){
         if(seq!==S.monSeq || batch!==S.currentBatch) return;   // risposta superata
         if(!e && d && d.batch && d.batch!==batch) return;
-        // 2.0 (S21) — batch senza righe: niente polling infinito, si dice e ci si ferma.
+        // Batch senza righe: niente polling infinito, si dice e ci si ferma.
         if(e && env && env.code==='not_found'){
           S.monFails=0; S.monRefreshNote=''; S.monData=null; S.monKey=''; S.monTok=null;
           $('mon-body').innerHTML='<div class="empty">This batch no longer exists. Choose another batch.</div>';
@@ -2253,7 +2249,7 @@ html,body{background:#f5f5f7;margin:0}
           var wait=Math.min(15000*Math.pow(2, S.monFails-1), 60000);
           S.monRefreshNote='Last refresh failed — retrying in '+Math.round(wait/1000)+' s';
           paintMonRefresh();
-          // 2.0 (U10) — se serviva il poll completo (albero finale di una riga appena
+          // Se serviva il poll completo (albero finale di una riga appena
           // finita) il flag non si perde: si ritenta anche a batch non piu' attivo.
           if(hadNeedFull){ S.monNeedFull=true; }
           var wasActive = (S.monData && S.monData.batch===batch) ? monIsActive(S.monData) : true;
@@ -2261,8 +2257,8 @@ html,body{background:#f5f5f7;margin:0}
           return;
         }
         S.monFails=0; S.monRefreshNote='';
-        // 2.0 (§5.7) — il selettore dei batch e' caricato all'apertura del Monitor:
-        // a batch finito restava "running". Si ricarica quando lo stato cambia.
+        // Il selettore dei batch e' caricato all'apertura del Monitor:
+        // a batch finito mostrerebbe ancora "running", quindi si ricarica quando lo stato cambia.
         var prevSt=(S.monStatusFor===batch)?S.monStatus:null;
         S.monStatusFor=batch; S.monStatus=d.status;
         if(prevSt && prevSt!==d.status){ loadBatchList(batch); }
@@ -2309,7 +2305,7 @@ html,body{background:#f5f5f7;margin:0}
       el.className=S.monRefreshNote?'npu-refresh-warn':'';
     }
 
-    // v1.7.1 (F09, D4) — l'esito di Cancel queued resta visibile sopra la tabella:
+    // L'esito di Cancel queued resta visibile sopra la tabella:
     // le righe gia' accodate dalla piattaforma non vengono annullate e si
     // installeranno comunque, e va detto.
     function wv(n){ return n+' '+(n===1?'was':'were'); }
@@ -2351,7 +2347,7 @@ html,body{background:#f5f5f7;margin:0}
     }
 
     function monSortRows(list){
-      // 2.0 (N02) — senza un ordinamento scelto, per nome (il server con
+      // Senza un ordinamento scelto, per nome (il server con
       // order=active mette prima le righe non finali).
       var s=(S.monSort&&S.monSort.k)?S.monSort:{k:'name',dir:1};
       var k=s.k, dir=(s.dir===-1)?-1:1;
@@ -2377,7 +2373,7 @@ html,body{background:#f5f5f7;margin:0}
       if(c.failed){ text.push(c.failed+' failed'); }
       if(c.cancelled){ text.push(c.cancelled+' cancelled'); }
       if(bs==='complete'){ title='All updates installed'; }
-      // 2.0 (N07) — partial anche con righe complete e cancellate, senza fallite.
+      // Partial anche con righe complete e cancellate, senza fallite.
       else if(bs==='partial'){ cls='summary-warn'; ico='!'; title=c.failed?'Finished with failures':'Partially installed'; }
       else if(bs==='failed'){ cls='summary-bad'; ico='✕'; title='All updates failed'; }
       else { cls='summary-warn'; ico='⊘'; title='Batch cancelled'; }
@@ -2387,9 +2383,9 @@ html,body{background:#f5f5f7;margin:0}
         + '<div class="summary-text">{}.{}</div></div></div>', raw(cls), raw(ico), title, text.join(' · '), raw(extra));
     }
 
-    // v1.7.1 (O4) — il polling ridisegna la tabella solo se i dati sono cambiati:
-    // ogni 15 s la ricostruzione completa faceva perdere focus e scroll, e
-    // l'annuncio per screen reader ripeteva lo stesso testo. Con dati invariati si
+    // Il polling ridisegna la tabella solo se i dati sono cambiati:
+    // ogni 15 s la ricostruzione completa farebbe perdere focus e scroll, e
+    // l'annuncio per screen reader ripeterebbe lo stesso testo. Con dati invariati si
     // aggiorna solo "Last refreshed".
     function renderMonitorIfChanged(d){
       var key='';
@@ -2400,7 +2396,7 @@ html,body{background:#f5f5f7;margin:0}
     }
 
     // Elemento con il focus dentro il Monitor, descritto in modo da ritrovarlo
-    // dopo il ridisegno (O5): sort, pager, KPI, dettagli.
+    // dopo il ridisegno: sort, pager, KPI, dettagli.
     function monFocusSelector(){
       var a=document.activeElement, root=$('mon-body');
       if(!a || !root || !root.contains(a)) return '';
@@ -2413,7 +2409,7 @@ html,body{background:#f5f5f7;margin:0}
       var focusSel=monFocusSelector();
       S.monData=d;
       var c=d.counts||{}, all=d.rows||[];
-      // Filtro KPI (v1.6.5): guarda SOLO lo status della riga principale. Le righe
+      // Filtro KPI: guarda SOLO lo status della riga principale. Le righe
       // dipendenza seguono il genitore — una dipendenza 'complete' sotto un padre
       // 'installing' resta visibile col padre, e non compare mai orfana sotto il
       // filtro 'Complete'. I conteggi dei KPI vengono da d.counts (server) e
@@ -2464,14 +2460,14 @@ html,body{background:#f5f5f7;margin:0}
               r.message,
               raw(r.startedAt?(h('<div class="why-meta">Started {}</div>', r.startedAt)):''));
         }
-        // Righe dipendenza (v1.6, §10.3): app che la piattaforma ha davvero
+        // Righe dipendenza (§10.3): app che la piattaforma ha davvero
         // installato insieme a questa, letto da sys_execution_tracker — non
         // una previsione, un fatto osservato dopo il lancio.
         var deps=r.deps||[];
-        depRowsShown+=deps.length;   // dichiarate nell'etichetta del pager (v1.6.5 fix)
+        depRowsShown+=deps.length;   // dichiarate nell'etichetta del pager
         for(var di=0;di<deps.length;di++){ var dep=deps[di]; var dpct=dep.pct||0;
-          // dep.current arriva dallo snapshot preso al lancio (v1.6.1) — assente
-          // solo per batch lanciati prima di questo fix, che restano "→ target".
+          // dep.current arriva dallo snapshot preso al lancio; se manca,
+          // la riga resta "→ target".
           var depVerHtml=dep.current?Render.verCell(dep.current,dep.version):(h('&#8594; {}', dep.version));
           rows+=h('<tr class="dep-row"><td class="col-name"><span class="badge-dep">dependency</span>{}</td>'
               + '<td class="col-scope">{}</td>'
@@ -2502,10 +2498,10 @@ html,body{background:#f5f5f7;margin:0}
       function th(k,label,extra){
         return h('<th class="sortable" data-k="{}" role="columnheader" tabindex="0"{}{}>{}{}</th>', raw(k), raw(Render.ariaSort(S.monSort,k)), raw(extra||''), raw(label), raw(sortInd(k)));
       }
-      // v1.7.1 (F22) — oltre ROW_CAP righe il server ne restituisce solo una parte:
+      // Oltre ROW_CAP righe il server ne restituisce solo una parte:
       // i KPI contano l'intero batch, la tabella no, e va detto.
       var notes='';
-      // 2.0 (N02) — la finestra del server si sposta con Previous/Next.
+      // La finestra del server si sposta con Previous/Next.
       var matched=(d.rowsMatched!=null)?d.rowsMatched:(c.total||0), off=d.offset||0;
       if(d.truncated || off>0){
         var lim=d.limit||all.length||1;
@@ -2541,8 +2537,8 @@ html,body{background:#f5f5f7;margin:0}
         + '</div>'
         + '<div class="actions-bar"><div style="font-size:13px;color:var(--text-2)">Batch status: '+statusPill(bs)
         +   (S.monFilter?h(' &#183; filtered by <strong>{}</strong> <button class="link-btn" id="mon-showall-rows">show all</button>', S.monFilter):'')+'</div>'
-        // v1.7.1 (N3) — ora del server, nel fuso dell'utente: la stessa convenzione
-        // di "Checked" nella scheda della coda (prima: ora locale del browser).
+        // Ora del server, nel fuso dell'utente: la stessa convenzione
+        // di "Checked" nella scheda della coda.
         +   '<div style="font-size:12px;color:var(--text-3)" id="mon-refreshed"></div></div>'
         + '<div class="card"><div class="tbl-wrap"><table><thead><tr>'
         + th('name','Application')+th('scope','Scope')+th('latest','Version')+th('status','Status')+th('pct','Progress',' style="min-width:160px"')
@@ -2558,7 +2554,7 @@ html,body{background:#f5f5f7;margin:0}
       if(cb){ cb.style.display=((c.queued||0)>0)?'inline-flex':'none'; }
 
       // Annuncio per screen reader: il polling cambia il DOM senza che l'utente
-      // non vedente se ne accorga. O4: solo quando il testo cambia.
+      // non vedente se ne accorga. Solo quando il testo cambia.
       var said = (bs!=='running')
         ? ('Batch '+bs+': '+(c.complete||0)+' complete, '+(c.failed||0)+' failed')
         : ((c.installing||0)+' installing, '+(c.queued||0)+' queued, '+(c.complete||0)+' complete');
@@ -2567,13 +2563,13 @@ html,body{background:#f5f5f7;margin:0}
       if(focusSel){ Render.restoreFocus($('mon-body'), focusSel); }
     }
 
-    // v1.7.1 (O4) — handler del Monitor agganciati UNA volta su #mon-body (event
+    // Handler del Monitor agganciati UNA volta su #mon-body (event
     // delegation) invece di riagganciarli a ogni ridisegno.
     function setMonFilter(k){
       // Total = reset, ri-click = toggle-off
       applyMonFilter((k==='__all__' || S.monFilter===k) ? '' : k);
     }
-    // 2.0 (N02) — il filtro si applica sul server: la vista si ridisegna subito con
+    // Il filtro si applica sul server: la vista si ridisegna subito con
     // le righe gia' ricevute, poi arriva la risposta filtrata.
     function applyMonFilter(k){
       S.monFilter=k||'';
@@ -2642,7 +2638,7 @@ html,body{background:#f5f5f7;margin:0}
   // ---- Queue: Coda di installazione della piattaforma (scheda nel Monitor). ----
   Queue = (function(){
     var $=Render.$, plural=Render.plural, statusPill=Render.statusPill; var ajax=Api.ajax; var h=Render.h, raw=Render.raw;
-    // ---- CODA DI INSTALLAZIONE DELLA PIATTAFORMA (v1.7.0) ----
+    // ---- CODA DI INSTALLAZIONE DELLA PIATTAFORMA ----
     // Il server decide tutto: stato, se lo sblocco e' proponibile, e ripete ogni
     // verifica al momento dello sblocco. Il client mostra, chiede conferma e
     // inoltra l'attestazione dell'admin (checkbox). Nessun timer: la scheda si
@@ -2656,7 +2652,7 @@ html,body{background:#f5f5f7;margin:0}
         box.innerHTML='<div class="card npu-qh"><div class="card-body"><div class="npu-qh-head"><div class="npu-qh-title">Platform install queue</div></div>'
           + '<div class="npu-qh-text"><span class="spinner" style="display:inline-block;width:12px;height:12px;vertical-align:-2px;margin-right:8px"></span>Checking the install queue&#8230;</div></div></div>';
       }
-      // v1.7.1 (F23) — numero di sequenza: una risposta superata (ad esempio partita
+      // Numero di sequenza: una risposta superata (ad esempio partita
       // prima di uno sblocco e arrivata dopo) non riporta in vita lo stato "blocked".
       var seq=(S.qhSeq=(S.qhSeq||0)+1);
       ajax('getQueueHealth',{},function(e,d){
@@ -2713,7 +2709,7 @@ html,body{background:#f5f5f7;margin:0}
             raw((o&&o.idleHours!=null)?(h(' &#183; no progress for {} h', o.idleHours)):''),
             raw(w?h('{}', waitTxt):'the next install will wait'));
         if(q.releasable){
-          // F23 — durante uno sblocco il pulsante resta disabilitato anche se la
+          // Durante uno sblocco il pulsante resta disabilitato anche se la
           // scheda viene ridisegnata (Check again, Refresh now).
           act=h('<button class="btn btn-danger btn-sm" id="qh-release"{}>Release blocked operation&#8230;</button>', S.releasing?' disabled':'');
         } else {
@@ -2721,7 +2717,7 @@ html,body{background:#f5f5f7;margin:0}
         }
       } else {
         text='The install queue cannot be checked on this instance.';
-        // 2.0 (U17) — su un'eccezione il server manda reason:'error' e il testo in q.error.
+        // Su un'eccezione il server manda reason:'error' e il testo in q.error.
         if(q.reason==='error' && q.error){ meta.push(h('{}', q.error)); }
         else if(q.reason){ meta.push(h('{}', q.reason)); }
       }
@@ -2757,7 +2753,7 @@ html,body{background:#f5f5f7;margin:0}
     }
 
     function openReleaseDialog(){
-      if(S.releasing){ return; }   // F23
+      if(S.releasing){ return; }
       var q=S.queue, o=qhOwner(q);
       if(!o || !o.releasable){ return; }
       var locks=o.locks||[], li='';
@@ -2793,7 +2789,7 @@ html,body{background:#f5f5f7;margin:0}
     // La conferma "nessuna transazione attiva" parte solo da qui, cioe' solo dopo
     // la checkbox. Il server rifiuta qualsiasi chiamata senza.
     function releaseStuck(trackerId){
-      if(S.releasing){ return; }   // F23: un solo sblocco alla volta
+      if(S.releasing){ return; }   // un solo sblocco alla volta
       S.releasing=true;
       S.qhSeq=(S.qhSeq||0)+1;      // ogni lettura della coda partita prima e' superata
       S.queueResult={ cls:'info', html:'Releasing the blocked operation&#8230;' };
@@ -2801,7 +2797,7 @@ html,body{background:#f5f5f7;margin:0}
       ajax('releaseStuckOperation',{ tracker_id:trackerId, confirm_no_active_tx:'true' },function(e,d,env){
         S.releasing=false;
         var said;
-        // AR5 — un rifiuto (code conflict) porta in data il dettaglio: si mostra come
+        // Un rifiuto (code conflict) porta in data il dettaglio: si mostra come
         // "Release refused", non come errore di comunicazione.
         if(env && env.code==='conflict' && d){ d.error=d.error||e; e=null; }
         if(e || !d){

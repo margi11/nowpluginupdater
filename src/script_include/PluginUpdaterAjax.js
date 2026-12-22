@@ -80,8 +80,8 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
     // Catalogo
     // =======================================================================
 
-    // 2.0 (SEC2) — getInstanceInfo rimosso dal façade: la UI 1.7+ usa getHomeData e nessuno
-    // lo chiamava. NPUCatalog.instanceInfo() resta, lo usa getHomeData.
+    // getInstanceInfo non e' esposto dal façade: la UI usa getHomeData, che chiama
+    // NPUCatalog.instanceInfo().
 
     // getUpdatableApps — { apps:[...], appsUpToDate, inFlight:[...], impact, impactError? }
     getUpdatableApps: function() {
@@ -89,8 +89,8 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
     },
 
     // getUpdateImpact — param: scopes (CSV, opzionale).
-    // v1.7.1 (F17) — un'eccezione qui produceva una risposta vuota, che il
-    // dialog di conferma mostrava come "nessun'altra app": un falso negativo.
+    // Un'eccezione qui non deve dare una risposta vuota: il dialog di conferma
+    // la mostrerebbe come "nessun'altra app", un falso negativo.
     // L'errore torna esplicito e il client lo mostra come avviso.
     getUpdateImpact: function() {
         return this._run('getUpdateImpact', function() {
@@ -113,7 +113,7 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
             catch (e) { out.info = {}; out.infoError = '' + e; }
             try { out.appData = this._catalog().updatableApps(); }
             catch (e2) { out.appData = { apps: [], inFlight: [], appsUpToDate: 0 }; out.appsError = '' + e2; }
-            // v1.7.0 — stato della coda in versione leggera ({ status, waiting }).
+            // Stato della coda in versione leggera ({ status, waiting }).
             try { out.queueHealth = this._queueHealth().health(false); }
             catch (e3) { out.queueHealth = { status: 'unavailable', waiting: 0 }; out.queueHealthError = '' + e3; }
             return this._okRes(out);
@@ -160,9 +160,9 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
         return this._run('listBatches', function() { return this._log().listBatches(); });
     },
 
-    // getBatchStatus — params: batch, reconcile ('1'), deps ('active');
-    // 2.0 (N02): status (CSV), offset, limit, order ('name' | 'active');
-    // 2.0 (PN1): since (token di una risposta precedente → {unchanged:true} se nulla e' cambiato).
+    // getBatchStatus — params: batch, reconcile ('1'), deps ('active'),
+    // status (CSV), offset, limit, order ('name' | 'active'),
+    // since (token di una risposta precedente → {unchanged:true} se nulla e' cambiato).
     getBatchStatus: function() {
         return this._run('getBatchStatus', function() {
             return this._log().batchStatus(this._p('batch'), this._p('reconcile') === '1', this._p('deps') === 'active', {
@@ -198,7 +198,7 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
     },
 
     // failRow — params: log_sys_id, reason (codice), http_status (opzionale).
-    // 2.0 (SEC3) — il client non invia piu' testo: il server compone il messaggio dal codice.
+    // Il client non invia testo: il server compone il messaggio dal codice.
     failRow: function() {
         return this._run('failRow', function() { return this._log().failRow(this._p('log_sys_id'), this._p('reason'), this._p('http_status')); });
     },
@@ -208,7 +208,7 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
         return this._run('failRows', function() { return this._log().failRows(this._p('log_sys_ids'), this._p('reason'), ''); });
     },
 
-    // 2.0 (SEC2) — monitorBatches non e' piu' qui: il Scheduled Job "Plugin Updater - Monitor
+    // monitorBatches non e' esposto dal façade: il Scheduled Job "Plugin Updater - Monitor
     // Batches" chiama new global.NPUBase()._reconciler().runJob() (modulo non client-callable).
 
     // =======================================================================

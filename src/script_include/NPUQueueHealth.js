@@ -7,7 +7,7 @@ var NPUQueueHealth = Class.create();
 NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
 
     // =======================================================================
-    // v1.7.0 — Salute della coda di installazione della piattaforma (§4.6)
+    // Salute della coda di installazione della piattaforma (§4.6)
     //
     // PERCHE'
     // La piattaforma esegue le operazioni di installazione (CICD, App Repository)
@@ -51,7 +51,7 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
     QH_OWNER_CAP:     10,
     QH_BACKUP_PREFIX: 'npu_release_backup_',
 
-    // v1.7.2 (S7) — inizio del messaggio scritto sui tracker portati a Failed dal
+    // Inizio del messaggio scritto sui tracker portati a Failed dal
     // rilascio: serve a riconoscerli in un nuovo tentativo (_isOurFail).
     QH_FAIL_NOTE:     'Marked Failed by Now Plugin Updater',
 
@@ -173,7 +173,7 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
         return { root: root, nodes: nodes, lastUpdated: last, truncated: truncated };
     },
 
-    // 2.0 (P6) — ultimo aggiornamento dei NODI FIGLI di piu' alberi in una sola
+    // Ultimo aggiornamento dei NODI FIGLI di piu' alberi in una sola
     // visita per livelli (NPUBase._trackerLevels), per il monitor. Restituisce
     // { rootId: { lastMs, truncated } }. truncated: l'albero supera QH_TREE_CAP
     // nodi o ha un livello oltre QH_TREE_DEPTH, quindi non e' verificabile (stessi
@@ -207,7 +207,7 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
     _qhMessages: function(detail) {
         var out = { waiting: 0 };
         if (!detail) {
-            // v1.7.1 (O3) — versione leggera (Home): un solo COUNT, niente groupBy.
+            // Versione leggera (Home): un solo COUNT, niente groupBy.
             var lc = new GlideAggregate('sys_nowmq_message');
             lc.addQuery('subject', this.QH_SUBJECT);
             lc.addQuery('state', '!=', 'DELIVERED');
@@ -219,7 +219,7 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
         var ga = new GlideAggregate('sys_nowmq_message');
         ga.addQuery('subject', this.QH_SUBJECT);
         ga.addAggregate('COUNT');
-        if (detail) { ga.addAggregate('MAX', 'attempt_count'); }
+        ga.addAggregate('MAX', 'attempt_count');
         ga.groupBy('state');
         ga.query();
         var byState = {}, maxAtt = 0;
@@ -228,12 +228,9 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
             byState[st] = n;
             if (st === 'DELIVERED') { continue; }
             out.waiting += n;
-            if (detail) {
-                var a = parseInt(ga.getAggregate('MAX', 'attempt_count'), 10) || 0;
-                if (a > maxAtt) { maxAtt = a; }
-            }
+            var a = parseInt(ga.getAggregate('MAX', 'attempt_count'), 10) || 0;
+            if (a > maxAtt) { maxAtt = a; }
         }
-        if (!detail) { return out; }
         out.byState = byState;
         out.maxAttempts = maxAtt;
         out.oldest = null;
@@ -283,9 +280,9 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
                 updated:  '' + (p.getValue('sys_updated_on') || '')
             });
         }
-        // 2.0 (S9) — il setLimit sopra vale per TUTTI i lock insieme: lockCount e
-        // l'eta' dei lock di un proprietario erano calcolati su un sottoinsieme, e la
-        // card offriva Release anche oltre QH_LOCK_CAP, che _releasePlan rifiuta.
+        // Il setLimit sopra vale per TUTTI i lock insieme: lockCount e l'eta' dei lock
+        // di un proprietario calcolati su quel sottoinsieme sarebbero falsati, e la
+        // card offrirebbe Release anche oltre QH_LOCK_CAP, che _releasePlan rifiuta.
         // Conteggio ed eta' veri da un aggregato per lock_key.
         var owners = [];
         for (var o = 0; o < keys.length && this.QH_OWNER_CAP > owners.length; o++) { owners.push(keys[o]); }
@@ -295,7 +292,7 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
             list.push(this._qhLockOwner(owners[i].substring(2), byKey[owners[i]], detail, hours, st,
                                         aggs.hasOwnProperty(owners[i]) ? aggs[owners[i]] : null));
         }
-        // v1.7.1 (O8) — anche con QH_LOCK_CAP righe lette possono esserci altri
+        // Anche con QH_LOCK_CAP righe lette possono esserci altri
         // proprietari non visti: lo si dice.
         return { list: list, truncated: (keys.length > list.length) || (lockRows >= this.QH_LOCK_CAP) };
     },
@@ -303,7 +300,7 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
     // Un proprietario di lock. stale = albero E lock fermi oltre la soglia.
     // releasable = stale + radice Running di un'operazione di install + albero
     // verificabile per intero. Altrimenti reason spiega perche' non si propone.
-    // S9 — per ogni lock_key: { count, newest, oldest } su TUTTI i suoi lock (una
+    // Per ogni lock_key: { count, newest, oldest } su TUTTI i suoi lock (una
     // query aggregata, raggruppata per lock_key).
     _qhLockStats: function(keys) {
         var out = {};
@@ -327,8 +324,8 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
         return out;
     },
 
-    // S9 — controlli di struttura dello sblocco, condivisi da card (_qhLockOwner)
-    // e azione (_releasePlan): prima erano duplicati e la card non contava i lock.
+    // Controlli di struttura dello sblocco, condivisi da card (_qhLockOwner)
+    // e azione (_releasePlan).
     // root: GlideRecord del tracker radice. Restituisce { code, text } o null.
     _releaseRefusal: function(root, tree, lockCount, st) {
         var rs = '' + root.getValue('state');
@@ -350,7 +347,7 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
             if (t > newestLock) { newestLock = t; }
             if (!oldestLock || oldestLock > locks[j].created) { oldestLock = locks[j].created; }
         }
-        // S9 — conteggio ed eta' su tutti i lock del proprietario, non solo su quelli letti.
+        // Conteggio ed eta' su tutti i lock del proprietario, non solo su quelli letti.
         if (agg) {
             o.lockCount = agg.count;
             if (agg.newest > newestLock) { newestLock = agg.newest; }
@@ -359,7 +356,7 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
         o.locksShown = locks.length;
         var lockAge = this._ageHours(newestLock);
         var id = this._sysId(rawId);
-        // v1.7.1 (O3) — nella versione leggera (Home) un lock piu' giovane della
+        // Nella versione leggera (Home) un lock piu' giovane della
         // soglia non puo' essere 'stale' (stale richiede lockAge >= soglia): l'albero
         // del proprietario non serve e non viene letto.
         if (!detail && hours > lockAge) {
@@ -427,7 +424,7 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
         var miss = this._qhSchemaMissing();
         if (miss.length) { return { ok: false, error: 'Not available on this release (missing: ' + miss.join(', ') + ').' + NOTHING }; }
         var hours = this._stuckHours(), st = this._trackerStates(), key = 'r*' + id;
-        // v1.7.1 (F11) — si conta PRIMA di leggere: oltre il tetto non si puo'
+        // Si conta PRIMA di leggere: oltre il tetto non si puo'
         // verificare ogni lock, quindi si rifiuta invece di lavorare su un sottoinsieme.
         var lc = new GlideAggregate('sys_padlock');
         lc.addQuery('lock_key', key);
@@ -449,14 +446,14 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
         var tree = this.opTree(id);
         if (!tree) { return { ok: false, error: 'The operation tracker was not found.' + NOTHING }; }
         var root = tree.root;
-        // S9 — stessi controlli della card (_releaseRefusal).
+        // Stessi controlli della card (_releaseRefusal).
         var refusal = this._releaseRefusal(root, tree, lockCount, st);
         if (refusal) { return { ok: false, error: refusal.text + NOTHING }; }
         var toFail = [];
         for (var i = 0; i < tree.nodes.length; i++) {
-            // v1.7.2 (S7) — un tracker portato a Failed da un rilascio precedente
+            // Un tracker portato a Failed da un rilascio precedente
             // interrotto non e' un segno di vita: senza questa eccezione il nuovo
-            // tentativo restava rifiutato per QH stuck hours.
+            // tentativo sarebbe rifiutato per QH stuck hours.
             if (tree.nodes[i].ours && tree.nodes[i].state === st.v.failed) { continue; }
             var age = this._ageHours(tree.nodes[i].updated);
             if (hours > age) {
@@ -476,7 +473,7 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
                  lastUpdated: tree.lastUpdated, detail: this._parseOpDetail(root.getValue('detail_message')) };
     },
 
-    // v1.7.1 (F10) — l'albero e' ancora quello del piano? Rilegge ogni tracker
+    // L'albero e' ancora quello del piano? Rilegge ogni tracker
     // dell'albero e confronta insieme, stato e sys_updated_on. '' se invariato,
     // altrimenti il motivo.
     _planChanged: function(plan) {
@@ -498,17 +495,17 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
     // Failed, cancellazione dei soli padlock del piano, verifica finale.
     // Senza backup salvato non si modifica nulla.
     //
-    // v1.7.1 (F10) — fail closed:
+    // Fail closed:
     //   - prima del backup e di nuovo prima della prima scrittura si rilegge ogni
     //     tracker del piano: se uno stato o un sys_updated_on e' cambiato, si
-    //     rifiuta senza toccare nulla (fino alla v1.7.0 i tracker cambiati venivano
-    //     saltati in silenzio e il resto proseguiva);
+    //     rifiuta senza toccare nulla (i tracker cambiati non si saltano in
+    //     silenzio facendo proseguire il resto);
     //   - se un tracker non si puo' portare a Failed, i lock NON vengono cancellati;
     //   - si cancellano solo i sys_id dei padlock del piano, e solo se il loro
-    //     sys_updated_on e' invariato (prima: tutti i padlock con la lock_key,
+    //     sys_updated_on e' invariato (non tutti i padlock con la lock_key,
     //     trovati con una nuova query).
     //
-    // 2.0 (SEC1) — ogni tentativo che supera le verifiche lascia un record in
+    // Ogni tentativo che supera le verifiche lascia un record in
     // u_plugin_updater_audit (chi, quando, istanza, tracker, app, lock, backup,
     // esito). Il record 'attempt' e' scritto PRIMA di qualsiasi modifica: se non si
     // riesce a salvarlo, la release non parte. L'esito lo aggiorna alla fine, anche
@@ -668,12 +665,11 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
         // Failed un tracker puo' far aggiornare gli altri dalla piattaforma, e quello
         // e' un effetto di questa scrittura, non un segno di vita. Un tracker gia'
         // Failed conta come fatto; uno in qualsiasi altro stato ferma tutto.
-        // v1.7.2 (S7) — prima le foglie, la radice per ultima (toFail segue l'ordine
-        // in ampiezza di _opTree: invertito). Fino alla 1.7.1 la radice andava a
-        // Failed per prima: se il ciclo si interrompeva dopo, la radice era gia'
-        // Failed, i lock restavano e _releasePlan rifiutava il nuovo tentativo
-        // ("The operation is not running"). Ora un'interruzione lascia la radice
-        // Running e il rilascio si puo' ripetere.
+        // Prima le foglie, la radice per ultima (toFail segue l'ordine in ampiezza
+        // di _opTree: invertito). Se il ciclo si interrompe la radice resta Running
+        // e il rilascio si puo' ripetere: con la radice gia' Failed i lock
+        // resterebbero e _releasePlan rifiuterebbe il nuovo tentativo
+        // ("The operation is not running").
         // Un figlio arrivato da solo a Successful/Cancelled durante il ciclo non e'
         // piu' running: si salta invece di interrompere. La radice no: se si chiude
         // da sola, i lock non si toccano.

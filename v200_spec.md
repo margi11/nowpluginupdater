@@ -1,7 +1,7 @@
 # Now Plugin Updater 2.0 — Requirements, decisions and implementation plan
 
 **Application:** Now Plugin Updater · **Author:** Gianmario Marongiu
-**Status:** brainstorming output (2026-12-21), input for implementation. Phase 0 in progress: steps 0.1 (hygiene), 0.2 (offline checks, AR6) and 0.3 (Script Include split and batch table, §5.7) are done; nothing else is built yet.
+**Status:** brainstorming output (2026-12-21), input for implementation. Phase 0 in progress: steps 0.1 (hygiene), 0.2 (offline checks) and 0.3–0.10 (§5.7–§5.18) are done, and the exit criterion of §7 was run on `empgmarongiu1` (§5.18); nothing of 0.9b and 0.10 is committed yet.
 **Baseline:** v1.7.2 (`NowPluginUpdater172.xml`, §18.8 of `plugin_updater_spec.md`).
 **Companion documents:** `plugin_updater_spec.md` (the v1.x specification; its §2 constraints and §15 lessons still apply unless this document overrides them explicitly), `v172_backlog.md` (finding ids S*, P*, U*, A*, C*, F*).
 
@@ -228,8 +228,8 @@ The result is shown in the confirm dialog and stored on the batch.
 - Script Include: S8 ✔, S9 ✔, S10 ✔, S11 ✔, S12 ✔, S13, S14 ✔, S16 ✔, S17 ✔, S18 ✔, S19 ✔ (not reachable), S20 ✔, S21 ✔ — step 0.5 (§5.10). S13 moves to step 0.7 (state table, §5.5).
 - Performance: P1 ✔, P2 ✔, P3 ✔, P4 ✔ (server in 0.6a; UI notice in 0.6b, §5.12), P5 ✔, P6 ✔, P7 ✔, P8 ✔ — step 0.6a (§5.11).
 - UI Page: U7 ✔, U8 ✔, U9 ✔, U10 ✔, U11 ✔, U12 ✔ (closed: AR5), U13 ✔ (closed: AR5), U14 ✔, U15 ✔, U16 ✔, U17 ✔, U18 ✔, U19 ✔ (closed: not reproducible); accessibility A1 ✔, A2 ✔ — step 0.8b (§5.15).
-- Clean-up: C2 (partial), C3–C5; C6 ✔, C7 ✔, C8 ✔ — step 0.8b (§5.15).
-- Fix scripts: F1–F13 (not re-checked line by line).
+- Clean-up: C2 ✔, C3 ✔, C4 ✔, C5 ✔ (closed: already done) — step 0.9b (§5.17); C6 ✔, C7 ✔, C8 ✔ — step 0.8b (§5.15).
+- Fix scripts: F1–F13 ✔, G1 ✔ — step 0.9 (§5.16).
 
 All are fixed in Phase 0 unless the Script Include split removes the code they live in.
 
@@ -250,12 +250,12 @@ All are fixed in Phase 0 unless the Script Include split removes the code they l
 - **AR1 Split the Script Include** (Global, non client-callable, unique names to avoid §15.10 shadowing):
   `NPUCatalog` (index, updatable apps, impact) · `NPUStoreSync` · `NPUInstallLog` (snapshots, CAS, claim) · `NPUReconciler` (monitor, re-verify) · `NPUQueueHealth` · `NPURemote` (alias, transport, remote adapters) · `NPUFleet` (snapshot, matrix) · `NPUSchedule` · `PluginUpdaterAjax` reduced to a façade (guard, parameters, JSON).
   Local and remote share one interface: each module receives a data-access adapter (local GlideRecord / remote REST).
-- **AR2** Move version history out of code comments into the spec; keep invariants only.
+- **AR2 ✔ (step 0.9b, §5.17)** Move version history out of code comments into the spec; keep invariants only.
 - **AR3 ✔ (step 0.8a, §5.14; the JS stays in the page, decided 2026-12-21)** UI modules inside the IIFE: Api, State, Router, views (Home/Fleet, Wizard, Monitor, Queue, Instances, Guide), Render helpers. Remove dead state (`installRows`, `historyRows`, `sessionId`, `POLL_*`, `BATCH`, `pollTimers`, `pollDeadlines`, `if(true) return ''` in `renderSuitePanel`). ~ Evaluate moving the JS into the `client_script` field of `sys_ui_page` (not a UI Script, so allowed by CLAUDE.md) to escape the Jelly parser constraints (§15.16).
 - **AR5 Single response contract** for every Ajax method: `{ok, code, error, data, apiVersion}`. An `apiVersion` mismatch shows "The app was updated, reload the page".
 - **AR6 Tests:**
   - offline check script **committed in the repo** (`node --check`, ES3 reserved-word check, strict-XML check of the UI Page with `<script>` masked);
-  - ATF server-side tests for `_cmpVer`, bounded JSON, operation-detail parsing, impact walk on fixtures, CAS flows, outcome rule.
+  - ATF server-side tests for `_cmpVer`, bounded JSON, operation-detail parsing, impact walk on fixtures, CAS flows, outcome rule. **Moved to Phase 7 (decided 2026-12-22, §5.17):** no ATF test exists yet; until then `tools/harness.js` (Node, in-memory emulation of the Glide APIs) is the only automated test.
 - **AR7** De-duplicate root-operation lookup (`findLaunch` / `_ownsInstall`); remove `_findWorker` (no callers).
 
 ### 5.7 Step 0.3 — Script Include split and batch table ✔ (2026-12-21)
@@ -465,7 +465,7 @@ On `release/2.0`. New update set *Now Plugin Updater 2.0.0 - Phase 0.8* (`dacc9a
 **Open.** The set holds 2 `MetricBase Dashboard Stats` entries captured by the platform (to move to Default with approval, as in 0.6 and 0.7, before closing). The `harness` regex for `impactBanner` now expects the 4-space closing of a module function.
 
 ### 5.15 Step 0.8b — UI Page U7–U19, A1–A2, C6–C8 ✔ (2026-12-21)
-On `release/2.0`, committed as `efcbe82` (not pushed). Same update set as 0.8a (*Now Plugin Updater 2.0.0 - Phase 0.8*, `dacc9a6dc31d9f1043a2bbaf0501313d`). Only the UI Page changed (`pgi_plugin_updater`, 170,543 characters, SHA-256 `533cb4a2b0e35b58023e128b94c2434ce8df4970fa8d07891ca5ae1339037edc`, verified by length and hash after the write; the bundle attachment was deleted). `apiVersion` stays `2.0.0`. No table, field, property or server code was touched. Out of scope and untouched: C2–C5, AR2, F1–F13 (0.9), ATF and the exit criterion (0.10).
+On `release/2.0`, committed as `efcbe82` (pushed). Same update set as 0.8a (*Now Plugin Updater 2.0.0 - Phase 0.8*, `dacc9a6dc31d9f1043a2bbaf0501313d`). Only the UI Page changed (`pgi_plugin_updater`, 170,543 characters, SHA-256 `533cb4a2b0e35b58023e128b94c2434ce8df4970fa8d07891ca5ae1339037edc`, verified by length and hash after the write; the bundle attachment was deleted). `apiVersion` stays `2.0.0`. No table, field, property or server code was touched. Out of scope and untouched: C2–C5, AR2, F1–F13 (0.9), ATF and the exit criterion (0.10).
 
 Method: each finding was re-read against the current code (line numbers of the 1.7.2 backlog no longer apply), then **fixed** or **closed with a reason**. Fixes were done in seven groups, with `tools/check.js` and `tools/harness.js` green after each one and a new test per fix that fails on the 0.8a code.
 
@@ -502,10 +502,10 @@ Method: each finding was re-read against the current code (line numbers of the 1
 **Open.**
 - The set holds 5 entries: the UI Page, 2 `Task Filter` (cannot be moved; deleting them needs approval) and 2 `MetricBase Dashboard Stats` that the platform **re-captured** after the 8 were moved to Default (approved 2026-12-21); move them again before closing or exporting.
 - Sets 0.3 and 0.4 still carry platform noise; clean only with approval.
-- Committed as `efcbe82` (2026-12-21), not pushed.
+- Committed as `efcbe82` (2026-12-21), pushed to `origin/release/2.0`.
 
 ### 5.16 Step 0.9 — fix scripts F1–F13 ✔ (2026-12-22)
-On `release/2.0`, not committed. Only `src/fix_scripts/` and `tools/harness.js` changed. The app code is unchanged: no deploy, no update set, `apiVersion` stays `2.0.0`. The scripts run from Scripts - Background. No instance record was written in this step.
+On `release/2.0`, committed as `85e9ba8` (pushed). Only `src/fix_scripts/` and `tools/harness.js` changed. The app code is unchanged: no deploy, no update set, `apiVersion` stays `2.0.0`. The scripts run from Scripts - Background. No instance record was written in this step.
 
 **Decisions (2026-12-21).** (A) Repair `CUTOFF = '2026-08-11 00:00:00'` UTC, documented at the top of the script: the outcome-rule fix shipped with 1.4.0. (B) Reset `verify` checks the 59 `sys_update_name` of `NowPluginUpdater172.xml` plus class checks on the 2.0 tables; the final 2.0 list is added in Phase 7. (C) Reset allowlist: the `ORDER` tables plus `sys_dictionary`, `sys_documentation`, `sys_choice`, `sys_choice_set`, `sys_auto_flush`, `sys_dm_policy`. Anything else captured in an NPU set is listed as "unexpected, not deleted", and its history outside the NPU sets is not touched. Its entries *inside* an NPU set go with the set (approved). (D) Release audit: a row in `u_plugin_updater_audit` when the table exists, plus app and version in the log line. (E) `u_plugin_updater_batch.u_batch_id` uniqueness: closed as **not relevant**. The key is generated by the server and the code does not rely on uniqueness; enforcement cannot be measured (`sys_index` is not readable through the API). No action. (G1, added and approved) Background shows only `gs.info`, so every `gs.warn` / `gs.error` of the scripts is also printed with `gs.info`.
 
@@ -539,7 +539,81 @@ On `release/2.0`, not committed. Only `src/fix_scripts/` and `tools/harness.js` 
 **Open.**
 - `execute` of the reset on `empgmarongiu1`, then `verify` = CLEAN, belong to step 0.10.
 - Unchanged: the two identical `sys_security_acl_role` on admin, the noise in sets 0.3 / 0.4 and in the Phase 0.8 set (2 Task Filter, 2 MetricBase), the failed tracker of 0.4b, the old Table Cleaner trigger.
+- Committed as `85e9ba8` (2026-12-22), pushed to `origin/release/2.0`.
+
+### 5.17 Step 0.9b — C2–C5, AR2 ✔ (2026-12-22)
+On `release/2.0`, not committed. Same update set as 0.8 (*Now Plugin Updater 2.0.0 - Phase 0.8*, `dacc9a6dc31d9f1043a2bbaf0501313d`). Only Script Includes, the UI Page and `tools/harness.js` changed; no table, field, property or ACL. `apiVersion` stays `2.0.0`.
+
+**Decisions (2026-12-22) for the rest of Phase 0.**
+- **Code on `empgmarongiu1` (step 0.10): alternative A.** Reset, import of the published `NowPluginUpdater172.xml` from scratch, then import of a Phase 0 *candidate* update set (the sets 0.3–0.8 merged on `demobcrmeraptor172149`, exported natively) as an upgrade. Rejected: B (deploy from `src/` with GlideRecord: tests the code but no update set, and no schema script exists) and C (the Phase 7 packaging done early). The candidate is a throw-away: Phase 7 builds the release set again on the published lineage.
+- **ATF (AR6) moved to Phase 7.** There is no ATF test on either instance (0 NPU tests; `sn_atf.runner.enabled` is `false` on `empgmarongiu1`, `true` on `demobcrmeraptor172149`).
+- **Exit criterion of Phase 0 rewritten** (§7): points 1–10 and 12 of v1 §16 on `empgmarongiu1`, offline checks green. Point 11 (from-scratch install of the 2.0 set) and the ATF tests move to Phase 7.
+- **Real installs for points 3–5 and 7:** *Appointment calendar component* and *Export entities* (the apps of the 1.7.2 tests, §18.8 of v1). If one has no update, alternatives come from the Wizard on `empgmarongiu1` and the choice is made before each install.
+- **AR2 scope:** comments of the six modules, the façade and the UI Page; the `description` fields of the records and the CSS comments are not touched.
+
+| Id | Decision | What changed |
+|---|---|---|
+| C2 | fixed | The log table name (5 literals) and `'queued,installing,in_progress'` (1) now use `LOG_TABLE` / `ACTIVE_STATUSES` of `NPUBase`; `CICD_WORKER` was already a constant. Files: `NPUCatalog`, `NPUInstallLog`, `NPUReconciler` |
+| C3 | fixed / closed | **Fixed:** `NPUReconciler._trackerFailure` removed (unreachable: the only producer of worker objects, `_opState`, always sets `trackerFail`; `failMessage` reads `w.trackerFail`); `verify().exact` removed (never read); three redundant `detail` tests in `NPUQueueHealth._qhMessages` removed (the function returns early when `detail` is false). **Closed:** `_findWorker` (gone in AR7), `var self` (now used), `planned.hasOwnProperty` in the stuck-operation release (always true, kept as a guard in destructive code) |
+| C4 | fixed | `NPUInstallLog._dependencyTreeForBatch` maps the tracker states through `_trackerStates()` (sys_choice) instead of the hand-written `{0..4}` table; an unknown state is `queued` as before |
+| C5 | closed | Already done: no `pluginCount` in the headers; `updatableApps` calls `setLimit(STORE_CAP)` |
+| AR2 | fixed | Version tags (`v1.7.1 (F13)`, `2.0 (S13)`), finding ids and "until 1.7.x it did…" sentences removed from the comments; invariants and reasons kept, in the present tense. Version mentions in the six modules and the façade: 169 → 1 (the example `version=1.2.3` in `NPUBase`); in the UI Page, 111 matching lines → 11 (10 CSS comments, 1 example in a comment). Two obsolete items of the `NPUReconciler.run` invariants list were dropped (ordering by `sys_updated_on`; the age limit of `cancelled` rows) because the code no longer does that |
+
+**Tests.** `tools/harness.js` **208/208** (200 + 8): C2 (source check, two methods), C3 (`_trackerFailure` gone with the same message from `trackerFail`, `verify` answer, `_qhMessages` source and answers with and without detail), C4 (non-default tracker states, default states and an unknown one). On the 0.9 sources 5 of the 8 fail with the expected symptom (`queued` instead of `installing`; `exact` in the answer; the literals) and 3 are regression tests. `tools/check.js` green (11 files).
+
+**Method for AR2.** The comments were rewritten by three sub-agents (core modules; `NPUInstallLog`, `NPUQueueHealth`, `NPUReconciler`; UI Page) and the diffs were read by sampling. The guarantee that no code changed is mechanical: for each of the 8 files the AST without comments (and, for the UI Page, the document outside `<script>` byte for byte) is identical to the file before AR2 — 8/8 "same code". The golden master was not rerun: the AST equality covers the comments, and C2–C4 do not touch the page.
+
+**Deployed** on `demobcrmeraptor172149` (bundle attachment, then `GlideRecord`, verified by length and SHA-256 against `src/`; the script first checked that each record equalled the committed version; the attachment was deleted): `NPUBase` 14,869, `NPUCatalog` 34,433, `NPUInstallLog` 61,298, `NPUQueueHealth` 40,280, `NPUReconciler` 34,022, `NPUStoreSync` 23,573, `PluginUpdaterAjax` 13,303, `pgi_plugin_updater` 168,523 characters (SHA-256 `7b779b6d…a82cdc`). All `scope=global`. The set went from 16 to 23 entries: the 7 Script Includes are new, the UI Page was already there. The Home renders with real data (0.9b code), the only console errors are Polaris 404s (`consumerAccount/unreadConversation`), no warn/error of the app in `syslog` after the deploy, 0 `sn_cicd` transactions.
+
+**Rehearsal of the candidate path (2026-12-22, approved).** Before the irreversible merge of the Phase 0 sets, the set *Phase 0.8* alone (the 7 Script Includes and the UI Page, the newest entry of each) was exported from `demobcrmeraptor172149` (native `UpdateSetExport`, in-page fetch, console chunks; 429,502 bytes, SHA-256 `42d33f1a…491856` after rebuilding) and **previewed without Commit** on `empgmarongiu1`, which has the published 1.7.2 installed. Result: `previewed`, summary 8, **updated 2** (`PluginUpdaterAjax`, the UI Page), **inserted 6**, **collisions 0, 0 preview problems**: the lineage of dev holds (v1 §12.2). The new `tools/lineage_check.js` (entries bound to the remote set, no platform noise, guid or payload hash of the previous release in the history, code equal to `src/`) passed on the file and fails when the two files are swapped. The Retrieved Update Set was deleted afterwards (entries cascaded, 0 left; the live Script Include and the 1.7.2 set untouched). Measured: the platform captured 6 new *MetricBase* entries in the set at 08:00, one hour after the cleanup — the noise returns every hour, so the cleanup is repeated right before any merge or export (the first export of the rehearsal carried them and was redone).
+
+**Open.**
+- **Platform noise cleaned (approved 2026-12-22).** In the sets 0.3, 0.4, 0.5, 0.7 and 0.8: 35 *MetricBase Dashboard Stats* entries and the *ECC Queue Authorization Policy* of set 0.3 moved to Default (each move read back: 0 ignored); 8 *Task Filter* entries and the 3 *System Property* entries that could not be moved (`sn_awh_config.mcp_registry_updated_since`, `sn_irm_shared_cmn.license_snapshot_job_status`, `sn_irm_shared_cmn.estimated_scores_last_calculated_on`; the move was silently ignored, probably because they belong to other scopes) deleted from the sets — only the `sys_update_xml` rows, never the platform records. The fourth property (`taxonomy.topic_path_translations_job_last_run`) moved to Default. Result: 0.3 = 40 entries, 0.4 = 6, 0.5 = 7, 0.6 = 12 (untouched, it had none), 0.7 = 66, 0.8 = 8, all app metadata. The platform re-captures this noise (Task Filter hourly), so the check is repeated right before the merge.
+- 10 CSS comments of the UI Page and two strings inside the generated one-shot job script of `NPUStoreSync` ("creato da syncStore, v2.0", a `B3` tag) still carry version tags: they are code or CSS, outside the AR2 scope above.
+- Comments in `NPUReconciler` still say `_casRow` and `_opState`; the methods are `casRow` and `opState`.
 - Not committed.
+
+### 5.18 Step 0.10 — reset of `empgmarongiu1` and the Phase 0 exit criterion ✔ (2026-12-22)
+Nothing changed in `src/`. This step produced the candidate update set, rebuilt `empgmarongiu1` from scratch with the published 1.7.2, upgraded it with the candidate and ran the exit criterion of §7 on it. Every instance write was confirmed by the user before it ran.
+
+**Candidate update set.** Right before the merge the noise was cleaned again (the platform re-captures it every hour; 8 *MetricBase* entries had come back) and the sets 0.3–0.8 were completed. The *Merge Completed Sets* page showed exactly the 6 sets (filter on their sys_ids) and merged them into *Now Plugin Updater 2.0.0 - Phase 0 candidate* (`5f4b7539c351935043a2bbaf050131ae`, completed afterwards). Content: **104 entries**, no platform noise (7 Script Include, 1 UI Page, 3 Table, 32 Dictionary, 32 Field Label, 12 Access Control, 12 Access Roles, 2 Auto Flush, 2 Data Management Policy, 1 Choice list). Exported natively (707,609 bytes, SHA-256 `58678e5e…efae0`, equal to the one computed in the browser). The lines `NPUX|i|n|…` of the Playwright console log end with ` @ :11`: it must be removed before the base64 join, otherwise the file is 175 bytes longer and the SHA differs. `tools/lineage_check.js` against `NowPluginUpdater172.xml`: all checks pass (104 entries bound to the remote set, no noise, `PluginUpdaterAjax` and `pgi_plugin_updater` carry the 1.7.2 guid in their history, 2 objects in common, 102 new, 57 only in 1.7.2 and left alone; the code of the 7 Script Includes and the UI Page equals `src/` by length and SHA-256).
+
+**Reset.** Runner `.playwright-mcp/run_fix_09_5.js` (only `execute`, only `empgmarongiu1`). It first checks the session (`g_ck`, `security_admin` elevated, current application Global from `concoursepicker`), repeats the `dryrun` in the same session and stops if the numbers differ from the ones verified on 2026-12-22. They matched: 59 app objects, 12 job/property history names, 0 unexpected, 0 refused, 1 local + 1 remote NPU set. `execute` deleted 1 trigger, 36 app records, 176 `sys_update_xml`, 125 `sys_update_version`, 71 `sys_metadata_delete`, the remote and the local set; no `FAILED` or `STOPPED`. `verify` in a separate run: **`RESULT: CLEAN`**.
+
+**Code on the instance.**
+1. Import of `NowPluginUpdater172.xml` (SHA-256 `44bfd5e5…70d5f`): preview 59 inserted, 0 collisions, 0 problems; committed. State: only `PluginUpdaterAjax`, the UI Page and `u_plugin_updater_install_log`.
+2. Import of the candidate as an upgrade: preview **104 entries, 2 updated, 102 inserted, 0 deleted, 0 collisions, 0 problems**; committed (the runner commits only when the numbers are exactly these). The 7 Script Includes and the UI Page on the instance equal `src/` by length and SHA-256; the 4 tables exist.
+3. **J1 — the Monitor job.** `sysauto_script` has `update_synch=false`, so the candidate does not carry the new script. After the commit it was written by `GlideRecord` (354 characters, equal to the job on the dev instance): `new global.NPUBase()._reconciler().runJob()`. The 1.7.2 script called `PluginUpdaterAjax().monitorBatches()`, which SEC2 removed. The run at 08:36:50 wrote `monitorBatches checked=0 finalized=0` with no error. How the job reaches the release set is still a Phase 7 decision.
+
+**Exit criterion — v1 §16 on `empgmarongiu1`.** Real evidence is marked R, evidence with a simulated server S (browser routes: no row and no install reached the instance).
+
+| # | Result | Evidence |
+|---|---|---|
+| 1 | ✔ R | Apps 544 = Up to Date 491 + Updates 53, Installing 0, equal to independent `GlideAggregate` counts; release "Brazil · Patch 3", DUB101, MySQL, last upgrade 2026-12-21 (the app reads only `to_version` starting with `glide-`), last sync equal to the property. After the installs: 495 + 49, Apps unchanged |
+| 2 | ✔ R | The independent query of the three §8 filters gives 53 apps; `getHomeData` and Step 1 list the same 53 (scope, versions, order by name; compared by eye) |
+| 3 | ✔ R + S | 3 real `POST /api/sn_cicd/app_repo/install` with only `cookie` and `x-usertoken`, 3 new `CICDInstallWorker`; 0 `x_npu*`/`plugin_updater`/`npu.*` properties and 0 credential records. S: the 400 "offering required" is retried once with `{"offering":"…"}`, then `attachWorker`, no `failRow` |
+| 4 | ✔ R + S | R: 3 apps launched in sequence in 5 s. S: two 409 mutex answers retried after ≈2.0 s and ≈2.8 s ("retry n/8"), the second app starts only after the `attachWorker` of the first, never more than one POST in flight; a `claimRow` that never answers is closed as `reserve_failed` after ≈45 s (the GlideAjax timeout) and the queue goes on |
+| 5 | ✔ R + synthetic rows | R: page closed right after the launch, the job finalized all 3 rows, `complete` with installed ≥ target. Synthetic rows (`NPUSYN-*`, created and deleted, 0 batch and 0 audit rows left): no worker + installed ≥ target → `complete`; no worker + installed < target + idle 180 min → `failed` "never launched"; same with 10 min → stays `queued`; worker `complete` but installed 27.2.4 < target → `failed`, never `complete`; unknown worker + idle 180 min → `failed` "did not start"; worker `complete` + installed ≥ target → `complete` |
+| 6 | ✔ R + harness | The dialog lists the 3 selected apps and "1 more" (*Content Publishing*, root-excluded union). Cycles: harness test "cycle back to the root" (208/208). Not shown on the instance: hidden-app badge, empty impact |
+| 7 | ✔ R | The Monitor shows `DEPENDENCY Content Publishing 37.6.3→37.6.4`, "Showing 1–3 of 3 applications · 1 dependency row" |
+| 8 | ✔ R | Step 1 and Step 2: independent page sizes (w1 100 → sel stays 25 → sel 50 → w1 stays 100; the Monitor 50 leaves w1 at 25), Select All = 53 with 25 per page, selection kept across pages and filter, page 3 clamped to "1–10 of 10" by a filter |
+| 9 | ✔ partial | The Complete filter keeps the dependency row under its parent and toggles off. Not shown: a filter on Installing, Queued or Failed (all 0); only the harness golden master covers them |
+| 10 | ✔ R | Home, Wizard 1, Wizard 2, Monitor, Guide: 0 console errors, 0 `pageerror`; `html` and `body` background equal to `--bg` (245,245,247); `#app` as tall as the viewport on the short views |
+| 12 | ✔ R | Offline `lineage_check` + real import of the candidate over the 1.7.2: 0 problems |
+| 13 | ✔ | Not claimed: no mention of Zurich in the UI Page or the Script Includes |
+
+**Real installs.** *Appointment calendar component* and *Export entities* were not among the 53 updatable apps. By the rule of §5.17 the choice came from the Wizard and was confirmed first: *WebRTC Voice* 1.0.7→1.1.0, *Special Handling Instruction* 27.0.3→27.2.4 and *Content Experiences* 33.3.3→33.3.4. The confirm dialog announced "1 more application": *Content Publishing* 37.6.3→37.6.4, the dependency already shown as "1 more" in the Wizard list. One batch (`b_mxygplf0_6816f79c`, 08:49:05), 3 rows plus the observed dependency; all `complete` (the last at 08:52:50) and the installed versions equal to the targets; Home afterwards Up to Date 495, Updates 49, Installing 0.
+
+**Not proven, to be said plainly.**
+- The 120 s launch watchdog (POST accepted, no answer) was not exercised: the simulated lost callback was closed by the 45 s GlideAjax timeout.
+- The comparison of the 53 apps between UI and the independent query is by eye, not an automatic diff.
+- Hidden-app badge and empty impact on the instance (point 6), filters on Installing / Queued / Failed (point 9).
+- Point 11 (from-scratch install of the 2.0 set) and ATF stay in Phase 7, as decided in §5.17.
+
+**Open.**
+- Observation, not investigated: the Monitor shows "Checked 2026-12-22 00:40:11" while the server time is 08:40 (and Home prints the raw sync time); probably the browser time zone, to check in Phase 1.
+- The route for the Monitor job script into the release set (J1 was applied by hand) is a Phase 7 decision.
+- All the work of 0.9b and 0.10 (`tools/lineage_check.js` included) and this spec are not committed.
 
 ---
 
@@ -567,14 +641,14 @@ All new tables/roles/ACLs must be captured with their `sys_security_acl_role` ro
 
 | Phase | Content | Exit criteria |
 |---|---|---|
-| **0 — Foundations** | §5: hygiene, N01–N09, deferred §19.15, PN1–PN4, SEC1–SEC3, AR1–AR7. No new feature. | All existing v1.7.2 acceptance criteria (v1 §16) pass on empgmarongiu1 on the refactored code; offline checks and ATF green. |
+| **0 — Foundations** | §5: hygiene, N01–N09, deferred §19.15, PN1–PN4, SEC1–SEC3, AR1–AR3, AR5, AR7 (ATF of AR6 moved to Phase 7). No new feature. | Points 1–10 and 12 of the v1.7.2 acceptance criteria (v1 §16) pass on empgmarongiu1 on the refactored code (point 12 on the Phase 0 candidate set, as an upgrade of the published 1.7.2); offline checks green. Moved to Phase 7 (decided 2026-12-22, §5.17): point 11 (from-scratch install of the 2.0 set) and the ATF tests. |
 | **1 — Platform validation** | Spikes for §9 V1–V8 on empgmarongiu1 and the two targets. Read-only first; writes only with explicit approval. | Each V item marked verified / rejected with evidence; requirements adjusted. |
 | **2 — Remote** | R1–R11, adapters behind the AR1 interface, Instances view, context bar, target lock. | Discover, impact, install, monitor, sync, queue health work on both targets from empgmarongiu1; outcome rule holds (§8). |
 | **3 — Fleet dashboard + multi-instance** | H1–H7, M1–M5, snapshot job. | Home shows 3 instances with correct data; a fleet run on 2 instances completes and is monitored. |
 | **4 — Scheduling, Suite, Demo data, Sync** | SC1–SC5, SU1–SU4, DD1–DD4, SY1–SY3. | As in each section; A/B sync result documented. |
 | **5 — Pre-flight, Relaunch, Roles** | PF, RF1–RF2, RO1–RO2. | Each pre-flight check demonstrated failing and passing; viewer cannot call any write method. |
 | **6 — UX** | UX-R1–R3. | Layout usable at 768 px and in a Polaris side panel; dark mode on all views. |
-| **7 — Packaging & certification** | Update set built on the published 1.7.2 lineage; spec + README + landing page. | From-scratch install on empgmarongiu1 and 1.7.2 → 2.0 upgrade with 0 preview problems; remote targets verified. |
+| **7 — Packaging & certification** | Update set built on the published 1.7.2 lineage; ATF tests (AR6); spec + README + landing page. | From-scratch install on empgmarongiu1 and 1.7.2 → 2.0 upgrade with 0 preview problems; ATF green; remote targets verified. |
 
 Before each instance-changing step: show the plan (records and files) and wait for explicit approval (CLAUDE.md).
 

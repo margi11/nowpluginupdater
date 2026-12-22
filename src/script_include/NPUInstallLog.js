@@ -6,10 +6,10 @@
 var NPUInstallLog = Class.create();
 NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
 
-    ROW_CAP:           500,   // O3: tetto alle righe restituite da batchStatus
+    ROW_CAP:           500,   // tetto alle righe restituite da batchStatus
 
-    // F05 — claim di lancio. Variante senza modifiche allo schema (decisione v1.7.1,
-    // spec §18.7): la riga resta 'queued' e u_error_message porta questo prefisso
+    // Claim di lancio. Variante senza modifiche allo schema (spec §18.7): la riga
+    // resta 'queued' e u_error_message porta questo prefisso
     // con l'ora UTC del claim. Un claim piu' vecchio di CLAIM_TTL_MS e' considerato
     // abbandonato (tab chiuso durante il lancio): il watchdog del client chiude
     // ogni lancio entro 120 s.
@@ -22,21 +22,20 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
     // =======================================================================
 
     // createBatch(apps) — apps: array [{ sysId, name, depVersions }] gia' decodificato
-    // dal façade. Inserisce una riga 'queued' per app e, dalla 2.0, il record del
+    // dal façade. Inserisce una riga 'queued' per app e il record del
     // batch in u_plugin_updater_batch (spec §6, O1).
     createBatch: function(apps) {
         if (!apps || !apps.length) { return this._err('bad_request', 'No applications to queue.', { skipped: [] }); }
 
-        // v1.7.1 (F15) — le app oltre il tetto non vengono piu' troncate in silenzio:
-        // sono riportate in `skipped` e il client non le lancia. Prima il client
-        // lanciava comunque ogni app selezionata, anche senza riga di log.
+        // Le app oltre il tetto non vengono troncate in silenzio: sono riportate in
+        // `skipped` e il client non le lancia.
         var CAP = 1000, skipped = [];
         for (var c = CAP; c < apps.length; c++) {
             skipped.push({ sysId: this._sysId((apps[c] || {}).sysId), name: '' + ((apps[c] || {}).name || ''), reason: 'over the ' + CAP + '-application limit of one batch' });
         }
         if (apps.length > CAP) { apps = apps.slice(0, CAP); }
 
-        // v1.7.1 (F15) — nome, scope, versione corrente e target vengono dal record
+        // Nome, scope, versione corrente e target vengono dal record
         // sys_store_app validato, non dal client. Una sola query per tutte le app.
         var ids = [];
         for (var k = 0; k < apps.length; k++) { var vid = this._sysId((apps[k] || {}).sysId); if (vid) { ids.push(vid); } }
@@ -56,20 +55,20 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
                 };
             }
         }
-        // v1.7.1 (F03) — un'app con una riga attiva (queued/installing) in un
+        // Un'app con una riga attiva (queued/installing) in un
         // QUALSIASI batch non viene accodata due volte.
         var busy = {};
         if (ids.length) {
-            var bz = new GlideRecord('u_plugin_updater_install_log');
+            var bz = new GlideRecord(this.LOG_TABLE);
             bz.addQuery('u_store_app_id', 'IN', ids.join(','));
             bz.addQuery('u_status', 'IN', this.ACTIVE_STATUSES);
             bz.setLimit(CAP);
             bz.query();
             while (bz.next()) { busy['' + bz.getValue('u_store_app_id')] = true; }
         }
-        // 2.0 (S14) — anche le installazioni avviate fuori dall'app (Application
-        // Manager, CICD, un'altra scheda con un client vecchio): fino alla 1.7.2
-        // bastava che non ci fosse una riga di log attiva.
+        // Un'app non si accoda nemmeno se e' gia' in corso un'installazione avviata
+        // fuori dall'app (Application Manager, CICD, un'altra scheda con un client
+        // vecchio), non solo se ha una riga di log attiva.
         var platformBusy = {};
         if (ids.length) {
             var inFlight = this._catalog().inFlightApps();
@@ -80,7 +79,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
 
         // u_session_id è un campo da 32 char: la chiave va tenuta corta con margine.
         // Timestamp in base36 (~8 char per i prossimi secoli) + 8 char di user id
-        // => 'b_' + 8 + '_' + 8 = 19 char, contro i 28 della v1.3.7.
+        // => 'b_' + 8 + '_' + 8 = 19 char.
         // Number(...) forza il long Java di getNumericValue() a un numero JS prima
         // di toString(36) — su Rhino il metodo nativo del long non è affidabile.
         var batchKey = 'b_' + Number(new GlideDateTime().getNumericValue()).toString(36) +
@@ -98,7 +97,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
             else if (busy.hasOwnProperty(sid) || queuedIds.hasOwnProperty(sid)) { why = 'already queued or installing'; }
             else if (platformBusy.hasOwnProperty(sid)) { why = 'already being installed outside Now Plugin Updater'; }
             if (why) { skipped.push({ sysId: sid, name: label, reason: why }); continue; }
-            var gr = new GlideRecord('u_plugin_updater_install_log');
+            var gr = new GlideRecord(this.LOG_TABLE);
             gr.initialize();
             gr.setValue('u_app_name',         rec.name.substring(0, 255));
             gr.setValue('u_app_scope',        rec.scope.substring(0, 100));
@@ -111,10 +110,9 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
             // the version it started from, so this is the only place that data is
             // available (sys_store_app.version is already the target once the
             // install has run, so it cannot be reconstructed after the fact).
-            // v1.7.2 (S1) — fino alla 1.7.1 il JSON veniva tagliato a 4000 caratteri
-            // con substring: con le suite grandi il risultato non era piu' JSON
-            // valido e il Monitor perdeva TUTTE le versioni correnti della riga.
-            // Ora le voci si aggiungono una alla volta finche' il JSON resta nel campo.
+            // Il JSON non si taglia con substring (con le suite grandi non sarebbe piu'
+            // JSON valido e il Monitor perderebbe TUTTE le versioni correnti della riga):
+            // le voci si aggiungono una alla volta finche' il JSON resta nel campo.
             var depSnapJson = '';
             try { depSnapJson = this._boundedJson(a.depVersions, 4000); } catch (e2) { depSnapJson = ''; }
             gr.setValue('u_dependency_snapshot', depSnapJson);
@@ -139,15 +137,15 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         if (!rows.length) {
             return this._err('conflict', 'None of the selected applications could be queued.', { skipped: skipped });
         }
-        // 2.0 — record del batch. Se l'insert fallisce le righe restano valide: il
-        // batch si legge raggruppando il log, come i batch 1.7.2 (legacy).
+        // Record del batch. Se l'insert fallisce le righe restano valide: il
+        // batch si legge raggruppando il log, come i batch legacy.
         if (!this._insertBatch(batchKey, rows.length, now)) {
             gs.error('[PluginUpdater] createBatch: the batch record of ' + batchKey + ' could not be created; the batch is read from the log');
         }
         return this._ok({ batch: batchKey, total: rows.length, rows: rows, skipped: skipped });
     },
 
-    // v1.7.2 (S1) — serializza un oggetto piatto {chiave: valore} aggiungendo
+    // Serializza un oggetto piatto {chiave: valore} aggiungendo
     // voci finche' il JSON resta entro maxLen. Il risultato e' sempre JSON valido.
     _boundedJson: function(obj, maxLen) {
         var out = {}, json = '{}';
@@ -168,7 +166,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
 
     // getMyLatestBatch — most recent batch key for the current user
     myLatestBatch: function() {
-        var gr = new GlideRecord('u_plugin_updater_install_log');
+        var gr = new GlideRecord(this.LOG_TABLE);
         gr.addQuery('u_triggered_by', gs.getUserID());
         gr.addNotNullQuery('u_session_id');
         gr.orderByDesc('sys_created_on');
@@ -178,10 +176,9 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
     },
 
     // getActiveBatch — il batch che sta installando adesso.
-    // 2.0 (N06) — il KPI Installing della Home conta i worker CICD 'running'
-    // dell'istanza, di qualunque origine; fino alla 1.7.2 il click apriva l'ultimo
-    // batch dell'utente con una riga attiva qualsiasi (anche solo queued), che
-    // spesso non era quello in esecuzione. Ordine:
+    // Il KPI Installing della Home conta i worker CICD 'running' dell'istanza, di
+    // qualunque origine; il click apre il batch in esecuzione quando c'e', non
+    // l'ultimo con una riga attiva qualsiasi (anche solo queued). Ordine:
     //   1) riga di log (di qualsiasi utente) il cui pid e' un worker running;
     //   2) batch dell'utente con una riga installing/in_progress (u_started_at);
     //   3) batch dell'utente con una riga queued;
@@ -215,10 +212,9 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
 
     // listBatches — recent distinct batches for the current user (most recent 20),
     // each with app count and outcome so the selector is readable at a glance.
-    // v1.4.0: una GlideAggregate raggruppata al posto della scansione di 3000 righe.
-    // 2.0 (PN3) — i batch con un record si leggono dalla tabella dei batch (gli
-    // ultimi 20 dell'utente, a qualsiasi data). L'aggregato sul log, che fino alla
-    // 0.5 raggruppava TUTTE le righe dell'utente, serve solo ai batch legacy senza
+    // I batch con un record si leggono dalla tabella dei batch (gli ultimi 20
+    // dell'utente, a qualsiasi data). L'aggregato sul log (una GlideAggregate
+    // raggruppata, non una scansione delle righe) serve solo ai batch legacy senza
     // record ed e' limitato agli ultimi LIST_WINDOW_DAYS giorni.
     LIST_WINDOW_DAYS: 90,
 
@@ -256,7 +252,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
             if (!b || meta.hasOwnProperty(b)) { continue; }
             order.push({ batch: b, when: '' + ag.getAggregate('MAX', 'sys_created_on') });
         }
-        // v1.6.6 — ordinamento esplicito: la direzione di orderByAggregate non e'
+        // Ordinamento esplicito: la direzione di orderByAggregate non e'
         // affidabile (il selettore mostrava i batch dal piu' vecchio), e con piu' di
         // 20 batch lo slice avrebbe tenuto i 20 piu' vecchi. Si ordina per data
         // decrescente (formato interno 'yyyy-MM-dd HH:mm:ss', confrontabile come
@@ -297,7 +293,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
                 total:   m.total,
                 failed:  m.failed,
                 active:  m.active,
-                // 2.0 (N07, §5.7) — stato con la stessa regola del Monitor.
+                // Stato con la stessa regola del Monitor (§5.7).
                 state:   this.batchState({ total: m.total, complete: m.complete, failed: m.failed, cancelled: m.cancelled,
                                            installing: m.active, queued: 0 })
             });
@@ -307,31 +303,31 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
 
     // getBatchStatus — param: batch. Restituisce righe + conteggi.
     //
-    // v1.6.3 — due cambi rispetto alla 1.6.2:
-    //   O2: l'albero delle dipendenze e' risolto UNA VOLTA per tutto il batch
-    //       (_dependencyTreeForBatch), non piu' con una BFS per riga.
-    //   O3: i conteggi sono calcolati con GlideAggregate sull'INTERO batch, e le
-    //       righe restituite sono limitate a ROW_CAP. Prima non c'era setLimit: un
-    //       batch da 1000 app (il cap di createBatch) restituiva 1000 righe piu' i
-    //       loro deps a ogni ciclo di polling, ogni 15s. RENDER_CAP lato client
-    //       limitava solo il rendering, non il payload.
+    // Due vincoli:
+    //   - l'albero delle dipendenze e' risolto UNA VOLTA per tutto il batch
+    //     (_dependencyTreeForBatch), non con una BFS per riga;
+    //   - i conteggi sono calcolati con GlideAggregate sull'INTERO batch, e le
+    //     righe restituite sono limitate a ROW_CAP: senza setLimit un batch da
+    //     1000 app (il cap di createBatch) restituirebbe 1000 righe piu' i loro
+    //     deps a ogni ciclo di polling, ogni 15s. RENDER_CAP lato client limita
+    //     solo il rendering, non il payload.
     // batchStatus(batch, wantReconcile, activeDepsOnly) — parametri Ajax batch,
     // reconcile=1, deps=active (letti dal façade).
     //
-    // 2.0 (N02) — filtro e finestra lato server. Fino alla 1.7.2 il server
-    // restituiva le prime ROW_CAP righe per nome e il client filtrava quelle: in un
-    // batch oltre ROW_CAP, "Show only failures" e i filtri KPI perdevano righe.
-    // opts (tutti facoltativi; senza, la risposta e' quella della 1.7.2 piu' i
-    // campi nuovi):
+    // Filtro e finestra lato server: se il client filtrasse le prime ROW_CAP righe
+    // per nome, in un batch oltre ROW_CAP "Show only failures" e i filtri KPI
+    // perderebbero righe.
+    // opts (tutti facoltativi; senza, la finestra e' quella di default, le prime
+    // ROW_CAP righe per nome):
     //   status — CSV di stati UI (complete, failed, installing, queued, cancelled);
     //   offset — prima riga della finestra (default 0);
     //   limit  — righe della finestra (1..ROW_CAP, default ROW_CAP);
     //   order  — 'name' (default) o 'active' (prima le righe non finali, poi le
     //            finali, ciascun gruppo per nome).
-    // Campi nuovi: rowsMatched (righe che rispettano il filtro), offset, limit,
+    // Campi aggiuntivi della risposta: rowsMatched (righe che rispettano il filtro), offset, limit,
     // maxUpdated (sys_updated_on massimo del batch).
     //
-    // 2.0 (PN1) — delta polling. Ogni risposta completa porta 'token', una stringa
+    // Delta polling. Ogni risposta completa porta 'token', una stringa
     // opaca (_pollState). Se il client rimanda opts.since uguale al token attuale,
     // la risposta e' { unchanged: true, token, counts, status, checkedAt }: senza
     // righe, _statusSegments, nomi da sys_store_app. Mai con reconcile=1 (il
@@ -344,10 +340,10 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         var win = this._statusWindow(opts || {});
         if (win.error) { return this._err('bad_request', win.error); }
 
-        // v1.6.6 — "Refresh now": con reconcile=1 il log viene prima allineato a
+        // "Refresh now": con reconcile=1 il log viene prima allineato a
         // tracker/worker e versione installata (stessa logica del job), cosi' la
         // risposta riflette lo stato reale e non quello dell'ultimo ciclo del job.
-        // v1.7.1 (O2) — deps=active: l'albero delle dipendenze viene risolto solo per
+        // deps=active: l'albero delle dipendenze viene risolto solo per
         // le righe non finali (il polling automatico del Monitor). L'albero di una
         // riga finale non cambia piu': il client tiene quello ricevuto al primo
         // caricamento (deps=all, il default, compatibile con i client precedenti).
@@ -358,14 +354,14 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
             catch (er) { gs.warn('[PluginUpdater] getBatchStatus reconcile failed: ' + er); }
         }
 
-        // ---- Token di polling (PN1) e risposta 'unchanged' ----
+        // ---- Token di polling e risposta 'unchanged' ----
         var poll = this._pollState(batch, win);
         var since = ('' + ((opts && opts.since) || '')).substring(0, 600);
 
         // ---- Conteggi sull'intero batch (una query aggregata) ----
         var counts = this.batchCounts(batch);
-        // 2.0 (S21) — un batch senza righe (chiave sbagliata, righe cancellate) era
-        // 'running' con 0 righe, e il Monitor lo pollava per sempre.
+        // Un batch senza righe (chiave sbagliata, righe cancellate) non e' 'running'
+        // con 0 righe: il Monitor lo pollerebbe per sempre.
         if (counts.total === 0) { return this._err('not_found', 'Batch not found: ' + batch); }
         if (!wantReconcile && since && poll.token && since === poll.token) {
             return this._ok({
@@ -378,7 +374,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
             });
         }
 
-        // ---- Righe: filtro e finestra (N02) ----
+        // ---- Righe: filtro e finestra ----
         var rows = [], progressIds = [];
         var segs = this._statusSegments(batch, win);
         var rowsMatched = 0;
@@ -412,7 +408,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
                     latest:     gr.getValue('u_target_version'),
                     status:     st,
                     pct:        parseInt(gr.getValue('u_percent_complete'), 10) || 0,
-                    // v1.7.1 (F05) — il claim di lancio e' un marcatore interno: in UI
+                    // Il claim di lancio e' un marcatore interno: in UI
                     // diventa una frase leggibile.
                     message:    this.isClaim(gr.getValue('u_error_message')) ? 'Being launched from the browser.' : ('' + (gr.getValue('u_error_message') || '')),
                     startedAt:  gr.getDisplayValue('u_started_at'),
@@ -425,7 +421,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
             skip = 0;
         }
 
-        // ---- Dipendenze: un albero per tutto il batch (O2) ----
+        // ---- Dipendenze: un albero per tutto il batch ----
         var tree = this._dependencyTreeForBatch(progressIds);
         var depScopeSet = {};
         for (var ri = 0; ri < rows.length; ri++) {
@@ -467,22 +463,20 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
             maxUpdated: poll.max,
             token:    poll.token,
             depsTruncated: tree.truncated,
-            // v1.7.1 (N3) — ora del server nel fuso e formato dell'utente, come
+            // Ora del server nel fuso e formato dell'utente, come
             // "Checked" della scheda della coda: una sola convenzione per schermata.
             checkedAt: '' + new GlideDateTime().getDisplayValue()
         });
     },
 
-    // _dependencyTreeForBatch — v1.6.3 (O2). Risolve in UNA PASSATA l'albero dei
+    // _dependencyTreeForBatch — risolve in UNA PASSATA l'albero dei
     // tracker per TUTTE le righe del batch, e restituisce
     // { progressId -> { scope -> nodo } }.
     //
-    // Fino alla v1.6.2 _dependencyRowsFromTracker era chiamata dentro il while su
-    // ogni riga di getBatchStatus, e ciascuna chiamata faceva una BFS con una
-    // GlideRecord per ogni nodo visitato (fino a 500). Un batch di 50 app con
-    // alberi di profondita' 3 produceva centinaia di query per singolo polling —
-    // e il Monitor polla ogni 15s. Ora si fa una query per LIVELLO dell'albero,
-    // condivisa da tutte le righe: tipicamente 3-4 query in totale.
+    // Si fa una query per LIVELLO dell'albero, condivisa da tutte le righe:
+    // tipicamente 3-4 query in totale. Una BFS per riga, con una GlideRecord per
+    // ogni nodo visitato, su un batch di 50 app con alberi di profondita' 3
+    // produrrebbe centinaia di query per singolo polling, e il Monitor polla ogni 15s.
     //
     // sys_progress_worker e sys_execution_tracker condividono il sys_id del nodo
     // radice (misurato). Ogni app che GlideAppLoader installa sotto quella radice
@@ -490,8 +484,8 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
     // discendente "Installing application <scope>:<version>". Le dipendenze gia'
     // soddisfatte non producono nodi (§6.1): questo mostra cio' che e' realmente
     // avvenuto, non cio' che avevamo previsto con getUpdateImpact.
-    // v1.7.1 (O2) — restituisce { byRoot, truncated }: truncated=true se un livello
-    // ha raggiunto il tetto di 5000 nodi (prima il taglio era silenzioso).
+    // Restituisce { byRoot, truncated }: truncated=true se un livello ha raggiunto
+    // il tetto di 5000 nodi (il taglio non e' silenzioso).
     _dependencyTreeForBatch: function(rootIds) {
         var byRoot = {};   // progressId -> { scope -> nodo }
         var res = { byRoot: byRoot, truncated: false };
@@ -507,12 +501,15 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         if (!roots.length) { return res; }
 
         var re = /^Installing application ([A-Za-z0-9_.]+):(.+)$/;
-        var stMap = { 0: 'queued', 1: 'installing', 2: 'complete', 3: 'failed', 4: 'cancelled' };
+        // Gli stati del tracker si leggono da sys_choice (_trackerStates), come negli
+        // altri moduli: un valore diverso dai default osservati su Brazil non va perso.
+        var ts = this._trackerStates();
+        var statusOf = { pending: 'queued', running: 'installing', successful: 'complete', failed: 'failed', cancelled: 'cancelled' };
 
         // Una query per livello: parent IN (tutti i nodi del livello precedente).
-        // 2.0 (P7) — la lista e' spezzata in blocchi da IN_CHUNK (NPUBase._trackerLevels):
-        // fino alla 0.5 un livello poteva produrre un unico IN fino a 5000 id. Il
-        // tetto di 5000 nodi vale per livello, sommato sui blocchi.
+        // La lista e' spezzata in blocchi da IN_CHUNK (NPUBase._trackerLevels), per non
+        // produrre un unico IN fino a 5000 id. Il tetto di 5000 nodi vale per livello,
+        // sommato sui blocchi.
         var lv = this._trackerLevels(roots, { depth: 8, levelCap: 5000, onNode: function(gr, rootOf) {
             var m = re.exec(gr.getValue('name') || '');
             if (!m) { return; }
@@ -521,8 +518,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
             byRoot[rootOf][depScope] = {
                 scope:   depScope,
                 version: m[2],
-                status:  stMap.hasOwnProperty(parseInt(gr.getValue('state'), 10))
-                            ? stMap[parseInt(gr.getValue('state'), 10)] : 'queued',
+                status:  statusOf[ts.name['' + parseInt(gr.getValue('state'), 10)]] || 'queued',
                 pct:     parseInt(gr.getValue('percent_complete'), 10) || 0
             };
         } });
@@ -534,7 +530,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
     // dell'app richiesta (non e' una sua dipendenza) e applica lo snapshot delle
     // versioni di partenza.
     //
-    // depSnapshotJson (v1.6.1): il nome del nodo tracker porta solo la versione
+    // depSnapshotJson: il nome del nodo tracker porta solo la versione
     // TARGET, mai quella di partenza — e quando questo codice gira,
     // sys_store_app.version e' gia' il target, quindi "current" non e'
     // ricostruibile a posteriori. createBatch ne salva uno snapshot pre-install in
@@ -574,7 +570,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
             batch:   '' + (gr.getValue('u_session_id') || ''),
             started: '' + (gr.getValue('u_started_at') || ''),
             pct:     parseInt(gr.getValue('u_percent_complete'), 10) || 0,
-            // 2.0 (N08) — token dell'ultima scrittura condizionata (casRow).
+            // Token dell'ultima scrittura condizionata (casRow).
             token:   '' + (gr.getValue('u_cas_token') || '')
         };
     },
@@ -585,13 +581,13 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
     },
 
     // Righe di un batch (o di tutti, batch='') negli stati indicati.
-    // 2.0 (S16) — fino alla 1.7.2: ordinate per sys_updated_on con setLimit(2000)
-    // (F26). Ma una riga che non cambia non viene riscritta (O1) e tiene il
-    // sys_updated_on piu' vecchio: oltre 2000 righe attive le stesse restavano in
-    // testa e le piu' recenti non venivano mai riconciliate. Ora si leggono TUTTE,
-    // a pagine da ACTIVE_PAGE per sys_id (ordine stabile anche se le righe vengono
-    // scritte durante il giro), fino a ACTIVE_SCAN_CAP con un avviso. Il tetto in
-    // pratica non si raggiunge: createBatch ammette una sola riga attiva per app.
+    // Si leggono TUTTE, a pagine da ACTIVE_PAGE per sys_id (ordine stabile anche se
+    // le righe vengono scritte durante il giro), fino a ACTIVE_SCAN_CAP con un
+    // avviso. Non si ordina per sys_updated_on con un limite: una riga che non
+    // cambia non viene riscritta e tiene il sys_updated_on piu' vecchio, quindi
+    // oltre il limite le stesse resterebbero in testa e le piu' recenti non
+    // verrebbero mai riconciliate. Il tetto in pratica non si raggiunge:
+    // createBatch ammette una sola riga attiva per app.
     ACTIVE_PAGE:     500,
     ACTIVE_SCAN_CAP: 10000,
 
@@ -623,25 +619,25 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
 
     appIdsOf: function(rows) { var o = []; for (var i = 0; i < rows.length; i++) { if (rows[i].appId) { o.push(rows[i].appId); } } return o; },
 
-    // Scrittura condizionata (F05, F08, F25): aggiorna la riga SOLO se stato e
+    // Scrittura condizionata: aggiorna la riga SOLO se stato e
     // messaggio sono ancora quelli letti nell'istantanea. updateMultiple esegue un
     // unico UPDATE con quella condizione, quindi due scrittori concorrenti (job,
     // Refresh now, Cancel queued, browser) non si sovrascrivono a vicenda.
     // Restituisce true solo se e' QUESTA scrittura ad aver aggiornato la riga.
-    // 2.0 (N08) — fino alla 1.7.2 bastava che la riga riletta portasse i valori
-    // scritti: se un altro scrittore partito dalla stessa istantanea aveva gia'
-    // scritto lo stesso esito, l'updateMultiple non toccava nulla ma entrambi
-    // rispondevano true e contavano la riga due volte. Ora ogni scrittura porta un
-    // token unico (u_cas_token) e vince solo chi rilegge il proprio. sys_mod_count
-    // non basta: il perdente rilegge lo stesso +1 scritto dal vincitore.
-    // Senza il campo (update set parziale) la regola torna quella della 1.7.2:
+    // Ogni scrittura porta un token unico (u_cas_token) e vince solo chi rilegge il
+    // proprio: non basta che la riga riletta porti i valori scritti (se un altro
+    // scrittore partito dalla stessa istantanea ha gia' scritto lo stesso esito,
+    // l'updateMultiple non tocca nulla ma entrambi risponderebbero true e
+    // conterebbero la riga due volte) e non basta sys_mod_count: il perdente
+    // rilegge lo stesso +1 scritto dal vincitore.
+    // Senza il campo (update set parziale) vale il confronto dei valori scritti:
     // un token scritto su un campo inesistente farebbe fallire ogni scrittura.
     _casTokenOk: function() {
         if (this._casTok === undefined) { this._casTok = new GlideRecord(this.LOG_TABLE).isValidField('u_cas_token'); }
         return this._casTok;
     },
 
-    // 2.0 (PN1) — _newCasToken e' in NPUBase (condiviso con lo stato della sync, S13).
+    // _newCasToken e' in NPUBase (condiviso con lo stato della sync).
     // updateMultiple NON aggiorna sys_mod_count ne' sys_updated_on (misurato 2026-12-21):
     // MAX(u_cas_token) e' l'unico aggregato che vede le scritture di casRow e failRows;
     // _pollState lo usa.
@@ -664,7 +660,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         return true;
     },
 
-    // La scrittura cambierebbe qualcosa? (O1: niente update a vuoto ogni minuto)
+    // La scrittura cambierebbe qualcosa? (niente update a vuoto ogni minuto)
     differs: function(r, set) {
         for (var k in set) {
             if (!set.hasOwnProperty(k)) { continue; }
@@ -690,7 +686,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
     },
 
     // -----------------------------------------------------------------------
-    // claimRow — param: log_sys_id. v1.7.1 (F05). Il browser lo chiama subito
+    // claimRow — param: log_sys_id. Il browser lo chiama subito
     // prima di ogni POST CICD: porta la riga da "in attesa" a "in lancio" in modo
     // atomico e rifiuta se la riga non e' piu' lanciabile (annullata da Cancel
     // queued, gia' lanciata, gia' finale). Il client salta le righe rifiutate.
@@ -712,7 +708,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
     },
 
     // -----------------------------------------------------------------------
-    // findLaunch — param: log_sys_id. v1.7.1 (F07). Dopo un errore di rete sulla
+    // findLaunch — param: log_sys_id. Dopo un errore di rete sulla
     // POST il browser non sa se la piattaforma ha accodato l'install (risposta
     // persa). Prima di riprovare chiede qui: se la riga ha gia' un progress id, o
     // se esiste un'operazione di install radice per la stessa app creata dopo il
@@ -727,20 +723,20 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         if (!r) { return this._err('not_found', 'log row not found'); }
         if (r.pid) { return this._ok({ found: true, progressId: r.pid, status: r.status }); }
         if (!r.appId) { return this._ok({ found: false }); }
-        // 2.0 (S17) — senza claim la ricerca ripiegava su u_started_at e poteva
+        // Senza claim non si cerca: una ricerca basata su u_started_at potrebbe
         // agganciare l'install di un altro admin (Application Manager). Ogni POST del
         // browser e' preceduta da claimRow: una riga senza claim e senza pid non e'
         // in lancio da questo browser. unknown:true, non found:false: con found:false
         // il client ripeterebbe la POST (afterLostResponse -> retryOrFail).
         var claimMs = this.claimTimeMs(r.msg);
         if (!claimMs) { return this._ok({ found: false, unknown: true, reason: 'not claimed' }); }
-        // AR7 — stessa ricerca di NPUReconciler._ownsInstall (NPUBase._findRootOperation).
+        // Stessa ricerca di NPUReconciler._ownsInstall (NPUBase._findRootOperation).
         var op = this._findRootOperation(r.appId, claimMs);
         if (!op.available) { return this._ok({ found: false, unknown: true }); }
         if (!op.id) { return this._ok({ found: false }); }
-        // S17 — l'esito della scrittura conta: fino alla 1.7.2 la risposta era
-        // found:true anche se il CAS falliva. L'operazione esiste comunque (la POST
-        // non va ripetuta), ma la riga e' collegata solo se rileggendola porta quel pid.
+        // L'esito della scrittura conta: la risposta e' found:true anche se il CAS
+        // fallisce, perche' l'operazione esiste comunque (la POST non va ripetuta),
+        // ma la riga e' collegata solo se rileggendola porta quel pid.
         var attached = false, now = r;
         if (r.status === 'queued') {
             attached = this.casRow(r, { u_progress_id: op.id, u_error_message: '' });
@@ -760,19 +756,18 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
 
     // attachWorker — UPDATE ONLY: registra il worker sulla riga di log.
     //
-    // v1.6.3 (B1) — lo stato viene riportato a 'queued' SOLO se la riga e' ancora
-    // in attesa. Fino alla v1.6.2 la scrittura era incondizionata: se il monitor
-    // job (che gira ogni minuto) girava fra la POST CICD e questa chiamata, una
-    // riga gia' 'complete' o 'failed' tornava 'queued', il batch non chiudeva mai
-    // e la riga riappariva in coda dopo essere finita.
-    // v1.7.1 — toglie anche il claim di lancio (F05): la riga ora ha un worker.
+    // Lo stato viene riportato a 'queued' SOLO se la riga e' ancora in attesa: se il
+    // monitor job (che gira ogni minuto) girasse fra la POST CICD e questa chiamata,
+    // una riga gia' 'complete' o 'failed' tornerebbe 'queued', il batch non
+    // chiuderebbe mai e la riga riapparirebbe in coda dopo essere finita.
+    // Toglie anche il claim di lancio: la riga ora ha un worker.
     attachWorker: function(logSysIdIn, progressIdIn) {
         var logSysId = this._sysId(logSysIdIn);
         var pid      = this._sysId(progressIdIn);
         if (!logSysId) { return this._err('bad_request', 'valid log_sys_id required'); }
-        // v1.7.2 (S4) — un pid vuoto o non valido non viene scritto: fino alla 1.7.1
-        // cancellava un pid gia' presente (per esempio trovato da findLaunch) e
-        // toglieva il claim, e dopo 60 minuti la riga falliva come "never launched".
+        // Un pid vuoto o non valido non viene scritto: cancellerebbe un pid gia'
+        // presente (per esempio trovato da findLaunch) e toglierebbe il claim, e dopo
+        // 60 minuti la riga fallirebbe come "never launched".
         if (!pid) { return this._err('bad_request', 'valid progress_id required'); }
         var r = this.rowSnap(logSysId);
         if (!r) { return this._err('not_found', 'log row not found'); }
@@ -801,7 +796,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         return this._ok({ status: '' + (set.u_status || r.status) });
     },
 
-    // 2.0 (SEC3) — il client invia un codice motivo (e lo stato HTTP) e il server compone il
+    // Il client invia un codice motivo (e lo stato HTTP) e il server compone il
     // testo che finisce nel log persistente: nessun testo del browser (ne' della risposta
     // della piattaforma) viene salvato. Codice sconosciuto = '' (il chiamante risponde
     // bad_request). Lo stato HTTP e' accettato solo come intero 100-599.
@@ -827,8 +822,8 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
     },
 
     // failRow — UPDATE ONLY: segna 'failed' una riga il cui lancio e' fallito.
-    // v1.7.1 (F08) — scrive SOLO se la riga e' ancora 'queued' (anche con il claim
-    // di lancio). Fino alla v1.7.0 sovrascriveva qualsiasi stato, anche 'complete'.
+    // Scrive SOLO se la riga e' ancora 'queued' (anche con il claim di lancio): non
+    // sovrascrive uno stato finale, per esempio 'complete'.
     failRow: function(logSysIdIn, reason, httpStatus) {
         var logSysId = this._sysId(logSysIdIn);
         var msg = this.failMessage(reason, httpStatus);
@@ -845,7 +840,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         return this._ok({ failed: true });
     },
 
-    // failRows — log_sys_ids (CSV), message. v1.7.1 (D6). Sessione scaduta
+    // failRows — log_sys_ids (CSV), message. Sessione scaduta
     // durante il lancio: il browser si ferma e segna in UNA chiamata le righe non
     // lanciate. Tocca solo righe 'queued' senza progress id.
     failRows: function(idsCsv, reason, httpStatus) {
@@ -862,10 +857,9 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         var rows = [];
         while (gr.next()) { rows.push(this.snap(gr)); }
         var failed = 0, skipped = ids.length - rows.length, touched = {};
-        // 2.0 (P8) — fino alla 0.5 ogni riga costava un updateMultiple e una
-        // rilettura (casRow), fino a 1000 righe. Ora le righe in attesa SENZA
-        // messaggio (il caso normale: sessione scaduta prima del claim) sono scritte
-        // in un solo updateMultiple per blocco, con la stessa condizione del CAS per
+        // Le righe in attesa SENZA messaggio (il caso normale: sessione scaduta prima
+        // del claim) sono scritte in un solo updateMultiple per blocco (non uno e una
+        // rilettura per riga, fino a 1000 righe), con la stessa condizione del CAS per
         // riga (queued, nessun pid, messaggio vuoto) e un unico token: i vincitori
         // sono le righe che rileggono quel token. Le righe con un messaggio (claim
         // di lancio) restano sul CAS per riga, perche' un claim scritto dopo
@@ -910,14 +904,14 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
     },
 
     // =======================================================================
-    // 2.0 — tabella dei batch u_plugin_updater_batch (spec v2 §6, decisione O1)
+    // Tabella dei batch u_plugin_updater_batch (spec v2 §6, decisione O1)
     //
     // Un record per batch, chiave u_batch_id = u_session_id delle righe di log.
     // Il log resta la fonte di verita' delle righe: i contatori e lo stato del
     // record sono un riassunto, ricalcolato da refreshBatch dopo ogni scrittura
     // che cambia l'esito di una riga (reconcile, cancel queued, failRow/failRows).
-    // I batch 1.7.2 non hanno un record: si leggono raggruppando il log (nessun
-    // back-fill). Se la tabella non esiste (pagina 2.0 su un'istanza senza lo
+    // I batch legacy non hanno un record: si leggono raggruppando il log (nessun
+    // back-fill). Se la tabella non esiste (UI Page su un'istanza senza lo
     // schema) le funzioni non fanno nulla e tutto si legge dal log.
     // =======================================================================
 
@@ -961,7 +955,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         return counts;
     },
 
-    // N02 — stati UI -> valori di u_status. 'installing' copre anche il legacy
+    // Stati UI -> valori di u_status. 'installing' copre anche il legacy
     // 'in_progress' (come batchCounts).
     UI_STATUS_RAW: {
         queued:     ['queued'],
@@ -971,7 +965,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         cancelled:  ['cancelled']
     },
 
-    // N02 — valida i parametri della finestra. { status:[...], offset, limit, order } o { error }.
+    // Valida i parametri della finestra. { status:[...], offset, limit, order } o { error }.
     _statusWindow: function(opts) {
         var out = { status: [], offset: 0, limit: this.ROW_CAP, order: 'name' };
         var csv = ('' + (opts.status || '')).trim();
@@ -1002,7 +996,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         return out;
     },
 
-    // N02 — gruppi di righe nell'ordine della risposta, ciascuno con i valori
+    // Gruppi di righe nell'ordine della risposta, ciascuno con i valori
     // grezzi di u_status e il numero di righe (una query aggregata).
     _statusSegments: function(batch, win) {
         var wanted = win.status.length ? win.status : ['queued', 'installing', 'complete', 'failed', 'cancelled'];
@@ -1033,7 +1027,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         return segs;
     },
 
-    // 2.0 (PN1) — stato di polling del batch: { token, max }.
+    // Stato di polling del batch: { token, max }.
     // sys_updated_on ha risoluzione al secondo e le dipendenze delle righe attive
     // cambiano sui tracker senza toccare il log, quindi il token somma:
     //   - COUNT + SUM(sys_mod_count) + MAX(sys_updated_on) + MAX(u_cas_token) del
@@ -1069,7 +1063,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         var roots = [];
         var ar = new GlideRecord(this.LOG_TABLE);
         ar.addQuery('u_session_id', batch);
-        ar.addQuery('u_status', 'IN', 'queued,installing,in_progress');
+        ar.addQuery('u_status', 'IN', this.ACTIVE_STATUSES);
         ar.addNotNullQuery('u_progress_id');
         ar.setLimit(2000);
         ar.query();
@@ -1090,8 +1084,8 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
     },
 
     // Stato del batch dai conteggi: stessa regola per Monitor, record e selettore.
-    // 2.0 (N07) — un batch con righe complete e cancellate (nessuna fallita) era
-    // 'complete' e il Monitor diceva "All updates installed". Ora:
+    // Un batch con righe complete e cancellate (nessuna fallita) non e' 'complete'
+    // (il Monitor direbbe "All updates installed"). Regola:
     //   complete>0 e (failed>0 o cancelled>0)  -> partial
     //   complete=0 e failed>0                  -> failed
     //   complete=0, failed=0, cancelled>0      -> cancelled
