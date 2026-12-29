@@ -85,7 +85,7 @@ A scoped (`x_snc_now_plugin_u`) Fluent SDK 4.15 + React 19 rewrite of NPU (git h
 
 ### 4.1 Remote instances (R)
 
-**R1 — Instance registry.** New Global table `u_plugin_updater_instance` (name TBD at build):
+**R1 — Instance registry.** New Global table `u_plugin_updater_instance` (✔ created in step 2.1, §7.1):
 
 | Field | Type | Notes |
 |---|---|---|
@@ -96,7 +96,7 @@ A scoped (`x_snc_now_plugin_u`) Fluent SDK 4.15 + React 19 rewrite of NPU (git h
 | `u_last_test_status`, `u_last_test_message`, `u_last_tested_on` | | Result of the connection test |
 | `u_family`, `u_build` | String | Filled by the test / snapshot |
 
-ACLs: CRUD admin only; read for the viewer role without the alias reference. No web service access.
+ACLs: CRUD admin only; read for the viewer role without the alias reference (viewer part with RO1, Phase 5). No web service access. ✔ Admin CRUD and `ws_access=false` in step 2.1 (§7.1).
 
 **R2 — Host allow-list.** Property (e.g. `npu.remote.allowed_hosts`, default `*.service-now.com`). A URL that does not match is refused at save time and at every call.
 
@@ -106,7 +106,7 @@ ACLs: CRUD admin only; read for the viewer role without the alias reference. No 
 
 **R5 — Proxy transport.** The browser talks only to the console. Every NPU Ajax method accepts an optional instance id; the server routes to the local implementation or to a remote adapter built on `sn_ws.RESTMessageV2` with the alias (✔ §9 V1: resolve the alias with `new sn_cc.ConnectionInfoProvider().getConnectionInfo(<alias sys_id>)` and pass `connection_url`, `user_name` and `password` to `RESTMessageV2.setEndpoint` / `setBasicAuth`; `setAuthenticationProfile` takes no alias. `ConnectionInfoProvider` is verified by measurement, not found in the official documentation; OAuth 2.0 client credentials is proven both as an inbound grant from a client outside the instance (PG1) and from the console through an alias with `ConnectionInfoProvider` (`getCredentialAttribute('access_token')`) and a Bearer header (PG1b, a script of the platform uses the same call; not in the documentation); an expired token is renewed by the platform inside the same call, T5: measured once, 2 min 30 s after expiry). All remote calls go through one function with: an allow-list of endpoints (as the fork), timeout, body size cap, one uniform outcome `{ok, code, status, data, error}`. The allow-list marks each endpoint as documented (Table API, Aggregate API, `/api/sn_cicd/*`) or not documented (`/api/sn_appclient/v1/appmanager/*`, and the tables `sys_installation_schedule*`, `sys_batch_install_*`, `sys_app_version`, `sys_suite_config*`); the latter are used only behind the R4 probe and inside the single adapter, so a contract change in a family has one place to fix.
 
-**R6 — Remote data access.** `sys_store_app` is 403 via Table API (✔ v1 lesson §15.13): read it through the App Manager apps endpoint (~ §9 V5), other tables through Table API / Aggregate API. Rewrite the shim idea under our Rhino rules (no array truthiness §15.17, `'' +` on Java strings §15.18, ES3 reserved words §15.20).
+**R6 — Remote data access.** `sys_store_app` is 403 via Table API (✔ v1 lesson §15.13): read it through the App Manager apps endpoint (~ §9 V5), other tables through Table API / Aggregate API. Rewrite the shim idea under our Rhino rules (no array truthiness §15.17, `'' +` on Java strings §15.18, ES3 reserved words §15.20). **Step 2.0 (2026-12-29, measured):** the apps endpoint returns 18 fields and no `active`, `hide_on_ui` or `demo_data`; its `installed` (542 on the console) is not the active set (1108 active, 918 visible), so the local "up to date" KPI cannot be rebuilt remotely: the remote view shows the installed count under another label. `sys_scope?sys_class_name=sys_store_app` is readable through the documented Table API (1108 rows on the console, 1525 on Australia) and its `version` equals the apps endpoint's installed version (542/542, 870/870): it is the remote impact index and the remote arbiter (R8). Child-class fields are not returned through the parent table.
 
 **R7 — Remote install.** Same sequential, single-flight launch as local (§7.3 of v1 spec), via `POST /api/sn_cicd/app/batch/install` on the target with **one package per call** (D15), retries and backoff included. Each call carries `name`, `notes` ("Launched by <user> from <console> via Now Plugin Updater", R11) and `packages[]` (`id`, `type`, `requested_version`, `load_demo_data`); progress through `links.results` / `batch/results`, outcome only by the installed version. Measured on Australia with one package (✔ §9 V7): 200 `Pending`, plan `installed` after 42 s. **Gate PG3 passed 2026-12-29 (§9.1)** with the service user as requester, on the console (Brazil family) and on Australia: three calls in sequence each, every one verified by the installed version. **A second call while one runs is not rejected: the documentation says that since Tokyo the CI/CD endpoints that need the instance-wide mutex queue the request, and both instances answered 200 and ran the second plan only after the first had ended (measured, one pair of calls per instance); there was no 409, and `batch/install` documents only 200, 401, 403 and 405.** NPU therefore does not need to handle a 409 from this endpoint (an unexpected 409 or other error is reported, not retried blindly); the single-flight rule below is NPU's own (CAS claim) and the platform queue is only a safety net, because a queued call keeps running even if NPU stops waiting (inferred from the queue behaviour, not tested). **A package the platform rejects is not an HTTP error:** the call answers 200 and the plan becomes `Invalid` 25–40 s later (`batch/results` item `status_message`: "Specified version not valid for application …", "Application unavailable for installation on this instance, app id: …"; tracker state 3 "Unable to successfully install batch package"). The adapter must therefore never treat the 200 as a start: it follows the plan and decides by the installed version; a plan `Invalid` or `Failed` is a failed row. `batch/results` returns states with a capital (`Installed`, `In progress`, `Ready`, `Invalid`), the table returns them in lower case: compare case-insensitively. The plan can stay `Ready` for up to ~75 s before its item starts (Australia). Fallback `app_repo/install` per app was not needed. Different instances may launch in parallel; one instance never runs two launches at once. CAS claim (`claimRow`/`findLaunch`) applies to remote rows too.
 
@@ -623,15 +623,15 @@ Nothing changed in `src/`. This step produced the candidate update set, rebuilt 
 
 | Object | Change |
 |---|---|
-| `u_plugin_updater_instance` | New (R1) |
+| `u_plugin_updater_instance` | ✔ New (R1), step 2.1 (§7.1) |
 | `u_plugin_updater_fleet_snapshot` | New (H3) |
-| `u_plugin_updater_install_log` | + `u_target_instance`, `u_fleet_run`, `u_load_demo_data`, `u_schedule` (native schedule id), `u_relaunch_of`; choices + `scheduled`, `partial` batch state if O1 keeps batches implicit |
+| `u_plugin_updater_install_log` | + `u_target_instance` (✔ step 2.1, with `u_remote_plan` = remote `results.id`; `u_plugin_updater_batch` got `u_target_instance` too), `u_fleet_run`, `u_load_demo_data`, `u_schedule` (native schedule id), `u_relaunch_of`; choices + `scheduled`, `partial` batch state if O1 keeps batches implicit |
 | `u_plugin_updater_batch` | ✔ Created in step 0.3 (§5.7). New in Phase 0 (O1, schema confirmed 2026-12-21): `u_batch_id` (String, unique, = log `u_session_id`), `u_owner` (ref `sys_user`), `u_state` (choice `scheduled`/`running`/`complete`/`partial`/`failed`/`cancelled`), `u_started_on`, `u_ended_on`, counters `u_total`/`u_complete`/`u_failed`/`u_cancelled` (updated by every reconciliation), `u_relaunch_of` (ref batch). Phases 2–5 add `u_target_instance`, `u_fleet_run`, `u_schedule`, `u_preflight`. Legacy 1.7.2 batches without a record are read by grouping the log (no back-fill script). |
 | `u_plugin_updater_audit` | ✔ New in step 0.7 (SEC1, §5.13): `u_action`, `u_user` (ref `sys_user`), `u_instance`, `u_tracker`, `u_app`, `u_app_version`, `u_locks`, `u_locks_released`, `u_backup_id`, `u_result` (`attempt`/`released`/`partial`/`refused`/`error`), `u_detail`. No Table Cleaner rule (audit trail). |
 | `u_plugin_updater_state` | ✔ New in step 0.7 (S13, §5.13): `u_key`, `u_state`, `u_started_at`, `u_finished_at`, `u_message`, `u_by`, `u_cas_token`. One row (fixed sys_id) per state key; today only `store_sync`. |
 | Viewer role + ACLs | New (RO1) |
 | Table Cleaner | ✔ 2 `sys_auto_flush` rules (+ the 2 `sys_dm_policy` the platform creates with them), step 0.6b (§5.12) |
-| Properties | `npu.remote.allowed_hosts`, `npu.fleet.snapshot_minutes`, `npu.fleet.live_refresh_seconds`, `npu.preflight.max_sync_age_hours`, names TBD; no retention property (PN3, decided 2026-12-21) |
+| Properties | `npu.remote.allowed_hosts` (✔ step 2.1), `npu.fleet.snapshot_minutes`, `npu.fleet.live_refresh_seconds`, `npu.preflight.max_sync_age_hours`, names TBD; no retention property (PN3, decided 2026-12-21) |
 | Scheduled Jobs | Fleet snapshot job (new); monitor job extended to remote rows |
 | Script Includes | ✔ Split per AR1 (step 0.3, §5.7) |
 
@@ -653,6 +653,13 @@ All new tables/roles/ACLs must be captured with their `sys_security_acl_role` ro
 | **7 — Packaging & certification** | Update set built on the published 1.7.2 lineage; ATF tests (AR6); spec + README + landing page. | From-scratch install on empgmarongiu1 and 1.7.2 → 2.0 upgrade with 0 preview problems; ATF green; remote targets verified. |
 
 Before each instance-changing step: show the plan (records and files) and wait for explicit approval (CLAUDE.md).
+
+### 7.1 Phase 2 — progress
+
+Plan of 2026-12-29 (decisions 3.a–3.j accepted the same day): 2.0 read-only probes, 2.1 instance registry, 2.2 `NPURemote` transport, 2.3 Australia and loopback aliases, 2.4 connection test and service-user check script, 2.5 AR1 port + `NPULocalAdapter` (golden master 44/44 identical), 2.6 remote reads, 2.7 remote install, 2.8 remote monitor (`sys_scope.version` arbiter) with live installs, 2.9 remote sync and queue health, 2.10 target lock, 2.11 Instances view and context bar, 2.12 exit. One update set per step on the console, merged in Phase 7.
+
+- **2.0 ✔ (2026-12-29)** — read-only probes on the three instances; facts in R6. On the console the 239 apps-endpoint `updates` are exactly the NPU Wizard set. Remote queue health without NowMQ (403): padlocks plus trackers, `queue: null`, `source: 'trackers'`.
+- **2.1 ✔ (2026-12-29)** — instance registry on `empgmarongiu1`, update set "Now Plugin Updater 2.0.0 - Phase 2.1" (`37609c10…`, in progress, 39 entries: Table 1, Dictionary 13, Field Label 13, Access Control 4, Access Roles 4, Business Rule 2, Script Include 1, System Property 1; no platform noise, 0 entries in Default). Records: table `u_plugin_updater_instance` (9 fields of R1); `u_target_instance` on log and batch (reference, cascade `none`); `u_remote_plan` on the log; 4 admin ACLs each with its `sys_security_acl_role`; property `npu.remote.allowed_hosts = *.service-now.com`; Script Include `NPUInstances` (URL normalization: `https` only, no path, query, userinfo, IP or port other than 443; allow-list with `*.domain` suffix entries, an empty value refuses every host; alias check without reading secrets; open-work count); Business Rules "NPU - Validate instance" (before insert/update) and "NPU - Protect instance delete" (before delete, refused while install rows or batches are open on that instance). Verified: SHA-256 of the three scripts equal to the repository, live `NPUInstances` smoke, independent re-check as a system job. Offline: harness 225/225; the reset fix script covers the new table, property and Business Rules. Code commit `890fe6d`.
 
 ---
 
