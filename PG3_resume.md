@@ -1,5 +1,8 @@
 # NPU 2.0 — Gate PG3: status and how to resume
 
+> **SUPERSEDED 2026-12-29:** gate PG3 was run and passed (console and Australia); the outcome is in `v200_spec.md` (§9.1 PG3, V3, V7, R7, D15, R11). This file is kept as the record of the plan; do not resume from it.
+
+
 **Written:** 2026-12-22 (project suspended by the product owner).
 **Branch:** `release/2.0`, last commit `f7c92a2` ("PG2 passed: service user PATCH, padlock, attachment"), pushed, working tree clean before this file was added.
 **Phase:** 2 (Remote). PG1, PG1b, T5 and PG2 passed and are committed. **PG3 is planned but not started: no instance write has been made for it.**
