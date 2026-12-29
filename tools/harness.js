@@ -225,7 +225,7 @@ var ctx = vm.createContext({ GlideRecord: GlideRecord, GlideAggregate: GlideAggr
 ctx.GlideSysAttachment = function() {
     this.write = function(gr, name, type, content) { return put('sys_attachment', { file_name: name, table_sys_id: gr.getUniqueValue(), content: content }).sys_id; };
 };
-['NPUBase', 'NPUCatalog', 'NPUStoreSync', 'NPUInstallLog', 'NPUReconciler', 'NPUQueueHealth'].forEach(function(n) {
+['NPUBase', 'NPUCatalog', 'NPUStoreSync', 'NPUInstallLog', 'NPUReconciler', 'NPUQueueHealth', 'NPUInstances'].forEach(function(n) {
     vm.runInContext(fs.readFileSync(path.join(SI, n + '.js'), 'utf8') + '\nthis.' + n + ' = ' + n + ';', ctx, { filename: n + '.js' });
 });
 var NPUReconciler = ctx.NPUReconciler, NPUInstallLog = ctx.NPUInstallLog;
@@ -1821,7 +1821,7 @@ var FIXDIR = path.join(ROOT, 'src', 'fix_scripts');
 var FX_SYSF = ['sys_id', 'sys_created_on', 'sys_updated_on', 'sys_mod_count', 'sys_class_name', 'sys_update_name',
                'sys_created_by', 'sys_updated_by', 'sys_name'];
 var FX_META = ['sys_security_acl', 'sys_security_acl_role', 'sys_app_module', 'sys_app_application', 'sys_ui_page',
-               'sys_script_include', 'sysauto_script', 'sys_auto_flush', 'sys_dm_policy', 'sys_documentation', 'sys_choice',
+               'sys_script', 'sys_script_include', 'sysauto_script', 'sys_auto_flush', 'sys_dm_policy', 'sys_documentation', 'sys_choice',
                'sys_choice_set', 'sys_db_object', 'sys_dictionary', 'sys_properties', 'mb_dashboard_stats', 'dynamic_schedule_task_filter'];
 var FX_BASE = {
     sys_metadata: [],
@@ -1830,7 +1830,7 @@ var FX_BASE = {
     sys_update_version: ['name', 'state'],
     sys_metadata_delete: ['sys_db_object'],
     sys_security_acl: ['name', 'operation'], sys_security_acl_role: ['sys_security_acl', 'sys_user_role'],
-    sys_app_module: ['title'], sys_app_application: ['title'], sys_ui_page: ['name'], sys_script_include: ['name'],
+    sys_app_module: ['title'], sys_app_application: ['title'], sys_ui_page: ['name'], sys_script: ['name', 'collection'], sys_script_include: ['name'],
     sysauto_script: ['name'], sys_trigger: ['name'], sys_auto_flush: ['tablename', 'name'], sys_dm_policy: ['tablename', 'name'],
     sys_documentation: ['name', 'element', 'language'],
     sys_choice: ['name', 'element', 'value', 'label', 'language', 'inactive', 'sequence'],
@@ -1839,7 +1839,7 @@ var FX_BASE = {
     mb_dashboard_stats: ['name'], dynamic_schedule_task_filter: ['name'],
     sys_store_app: ['name', 'scope', 'version'], sys_progress_worker: ['state', 'state_code', 'error_message', 'message'],
     u_plugin_updater_install_log: ['u_status', 'u_store_app_id', 'u_target_version', 'u_app_name', 'u_progress_id', 'u_session_id', 'u_error_message'],
-    u_plugin_updater_batch: ['u_batch_id'], u_plugin_updater_state: ['u_key'],
+    u_plugin_updater_batch: ['u_batch_id'], u_plugin_updater_state: ['u_key'], u_plugin_updater_instance: ['u_name', 'u_url'],
     u_plugin_updater_audit: ['u_action', 'u_user', 'u_instance', 'u_tracker', 'u_app', 'u_app_version', 'u_locks', 'u_locks_released',
                              'u_backup_id', 'u_result', 'u_detail'],
     sys_padlock: ['resource_type', 'resource_id', 'lock_key'],
@@ -2226,7 +2226,7 @@ test('FIX 0.9 release (regression): DRY_RUN writes nothing, not even an audit ro
 
 // ---- reset_npu_instance.js -------------------------------------------------
 var RESET = 'reset_npu_instance.js';
-var FX_TABLES = [LOG, 'u_plugin_updater_batch', 'u_plugin_updater_state', 'u_plugin_updater_audit'];
+var FX_TABLES = [LOG, 'u_plugin_updater_batch', 'u_plugin_updater_state', 'u_plugin_updater_audit', 'u_plugin_updater_instance'];
 function fxMeta(us, t, fields, updName) {
     var rec = fxPut(t, fields);
     rec.sys_update_name = updName || (t + '_' + rec.sys_id);
@@ -2250,6 +2250,10 @@ function fxInstalled() {
     fxMeta(us, 'sys_security_acl_role', { sys_security_acl: acl.sys_id, sys_user_role: 'admin' });
     fxMeta(us, 'sys_ui_page', { name: 'pgi_plugin_updater' });
     fxMeta(us, 'sys_script_include', { name: 'PluginUpdaterAjax' });
+    // 2.0 Fase 2.1: Business Rule della tabella delle istanze e property di configurazione nel set
+    f.br = fxMeta(us, 'sys_script', { name: 'NPU - Validate instance', collection: 'u_plugin_updater_instance' });
+    f.appProp = fxMeta(us, 'sys_properties', { name: 'npu.remote.allowed_hosts', value: '*.service-now.com' });
+    f.keepBr = fxPut('sys_script', { name: 'Other rule', collection: 'incident' });
     fxMeta(us, 'sys_app_application', { title: 'Now Plugin Updater' });
     fxMeta(us, 'sys_app_module', { title: 'Plugin Updater' });
     fxMeta(us, 'sysauto_script', { name: 'Plugin Updater - Monitor' });
@@ -2424,6 +2428,17 @@ test('FIX 0.9 reset (regression): dryrun and verify write nothing', function() {
     eq(FX.trace.length, 0);
 });
 
+test('FIX 2.1 reset: the Business Rules of the instance table and npu.remote.allowed_hosts are removed; other rules stay', function() {
+    fxReset();
+    var f = fxInstalled();
+    var r = fxRun(RESET, { MODE: 'execute' });
+    ok(!fxHas('sys_script', f.br), 'NPU business rule\n' + r.info);
+    ok(!fxHas('sys_properties', f.appProp), 'npu.remote.allowed_hosts');
+    ok(fxHas('sys_script', f.keepBr), 'a rule of another table is kept');
+    var v = fxRun(RESET, { MODE: 'verify' });
+    ok(/sys_script \(Business Rules\) on app tables: 0\b/.test(v.info), v.info);
+});
+
 console.log('\n0.9b — C2 literals, C3 dead code, C4 tracker states');
 function siSource(n) { return fs.readFileSync(path.join(SI, n + '.js'), 'utf8'); }
 function fnBody(src, name) {
@@ -2500,6 +2515,175 @@ test('C4: with the default states the result is the one of 0.9 (and an unknown s
     var t = new NPUInstallLog()._dependencyTreeForBatch([r.sys_id]).byRoot[r.sys_id];
     eq(t.x_a.status, 'queued'); eq(t.x_b.status, 'installing'); eq(t.x_c.status, 'complete');
     eq(t.x_d.status, 'failed'); eq(t.x_e.status, 'cancelled'); eq(t.x_g.status, 'queued');
+});
+
+console.log('\n2.1 — instance registry: URL, allow-list, alias, delete guard (R1-R3, R11)');
+var NPUInstances = ctx.NPUInstances;
+var INST = 'u_plugin_updater_instance';
+function inst() { return new NPUInstances(); }
+// Record finto per validateRecord: getValue/setValue/getUniqueValue come un GlideRecord.
+function fakeRec(vals, id) {
+    return { v: vals, id: id || '',
+        getValue: function(f) { var x = this.v[f]; return (x === undefined || x === '') ? null : '' + x; },
+        setValue: function(f, x) { this.v[f] = '' + x; },
+        getUniqueValue: function() { return this.id; } };
+}
+function aliasFixture(url, opt) {
+    opt = opt || {};
+    var a = put('sys_alias', { id: 'NPU_T', type: opt.type || 'connection', connection_type: opt.ctype || 'http_connection' });
+    if (!opt.noConn) {
+        put('http_connection', { connection_alias: a.sys_id, active: 'true', connection_url: url, credential: opt.noCred ? '' : 'cccc0000000000000000000000000001' });
+    }
+    if (opt.second) { put('http_connection', { connection_alias: a.sys_id, active: 'true', connection_url: url, credential: 'cccc0000000000000000000000000002' }); }
+    if (opt.inactiveExtra) { put('http_connection', { connection_alias: a.sys_id, active: 'false', connection_url: 'https://other.service-now.com', credential: 'cccc0000000000000000000000000003' }); }
+    return a.sys_id;
+}
+
+test('2.1 normalizeUrl: valid forms become https://<host> in lower case', function() {
+    var m = inst();
+    eq(m.normalizeUrl('https://Demo.Service-Now.com').url, 'https://demo.service-now.com');
+    eq(m.normalizeUrl('  https://demo.service-now.com/  ').url, 'https://demo.service-now.com');
+    eq(m.normalizeUrl('HTTPS://demo.service-now.com:443').url, 'https://demo.service-now.com');
+    eq(m.normalizeUrl('https://demo.service-now.com.').url, 'https://demo.service-now.com');
+});
+test('2.1 normalizeUrl: refuses http, path, query, fragment, userinfo, other ports, IPs, single labels, empty', function() {
+    var m = inst();
+    [['http://demo.service-now.com', 'Only https'],
+     ['https://demo.service-now.com/now/nav', 'path'],
+     ['https://demo.service-now.com?x=1', 'path'],
+     ['https://demo.service-now.com#a', 'path'],
+     ['https://user:pw@demo.service-now.com', 'user name'],
+     ['https://demo.service-now.com:8443', 'port'],
+     ['https://10.0.0.1', 'IP'],
+     ['https://[::1]', 'IP'],
+     ['https://localhost', 'not valid'],
+     ['https://-bad.service-now.com', 'not valid'],
+     ['ftp://demo.service-now.com', 'must look like'],
+     ['', 'required'],
+     [null, 'required']].forEach(function(c) {
+        var r = m.normalizeUrl(c[0]);
+        ok(!r.ok && r.error.indexOf(c[1]) >= 0, JSON.stringify(c[0]) + ' -> ' + r.error);
+    });
+});
+test('2.1 allowedPatterns: no property = the default *.service-now.com', function() {
+    var a = inst().allowedPatterns();
+    eq(a.source, 'default'); eq(J(a.patterns), J([{ suffix: 'service-now.com' }]));
+});
+test('2.1 allowedPatterns: an empty property allows nothing (fail closed)', function() {
+    put('sys_properties', { name: 'npu.remote.allowed_hosts', value: '' });
+    var a = inst().allowedPatterns();
+    eq(a.source, 'property'); eq(a.patterns.length, 0);
+    ok(!inst().hostAllowed('demo.service-now.com', a));
+});
+test('2.1 allowedPatterns: exact hosts and *.domain; *, *.com and IPs are ignored with a warning', function() {
+    put('sys_properties', { name: 'npu.remote.allowed_hosts', value: ' *.Service-Now.com, example.org, *, *.com, 10.0.0.1 ,' });
+    var a = inst().allowedPatterns();
+    eq(J(a.patterns), J([{ suffix: 'service-now.com' }, { exact: 'example.org' }]));
+    eq(J(a.invalid), J(['*', '*.com', '10.0.0.1']));
+    ok(logLines.some(function(l) { return l.indexOf('W ') === 0 && l.indexOf('ignored invalid entries') >= 0; }), 'warning logged');
+});
+test('2.1 hostAllowed: *.domain matches one or more labels below it, never the bare domain or a look-alike', function() {
+    var m = inst(), a = m.allowedPatterns();
+    ok(m.hostAllowed('demo.service-now.com', a));
+    ok(m.hostAllowed('a.b.service-now.com', a));
+    ok(!m.hostAllowed('service-now.com', a), 'bare domain');
+    ok(!m.hostAllowed('evilservice-now.com', a), 'look-alike');
+    ok(!m.hostAllowed('demo.service-now.com.evil.io', a), 'suffix trick');
+    ok(!m.hostAllowed('', a));
+});
+test('2.1 aliasProblem: a connection alias with one active HTTP(s) connection, a credential and the same URL is accepted', function() {
+    var id = aliasFixture('https://demo.service-now.com/', { inactiveExtra: true });
+    eq(inst().aliasProblem(id, 'https://demo.service-now.com'), '');
+});
+test('2.1 aliasProblem: each defect has its own message', function() {
+    var u = 'https://demo.service-now.com';
+    ok(inst().aliasProblem('', u).indexOf('Select') === 0);
+    ok(inst().aliasProblem('not-a-sys-id', u).indexOf('Select') === 0);
+    ok(inst().aliasProblem('aaaa0000000000000000000000000099', u).indexOf('does not exist') >= 0);
+    reset(); ok(inst().aliasProblem(aliasFixture(u, { type: 'credential' }), u).indexOf('Connection alias') >= 0);
+    reset(); ok(inst().aliasProblem(aliasFixture(u, { noConn: true }), u).indexOf('no active') >= 0);
+    reset(); ok(inst().aliasProblem(aliasFixture(u, { second: true }), u).indexOf('more than one') >= 0);
+    reset(); ok(inst().aliasProblem(aliasFixture(u, { noCred: true }), u).indexOf('no credential') >= 0);
+    reset(); ok(inst().aliasProblem(aliasFixture('https://other.service-now.com', {}), u).indexOf('does not match') >= 0);
+});
+test('2.1 validateRecord: a valid record is accepted and stored normalized', function() {
+    var id = aliasFixture('https://demo.service-now.com');
+    var r = fakeRec({ u_name: '  Demo  ', u_url: 'HTTPS://Demo.service-now.com/', u_alias: id });
+    eq(inst().validateRecord(r), '');
+    eq(r.v.u_name, 'Demo'); eq(r.v.u_url, 'https://demo.service-now.com');
+});
+test('2.1 validateRecord: host outside the allow-list, empty allow-list, duplicate URL, missing name', function() {
+    var id = aliasFixture('https://demo.example.net');
+    ok(inst().validateRecord(fakeRec({ u_name: 'X', u_url: 'https://demo.example.net', u_alias: id })).indexOf('not in the allow-list') >= 0);
+    reset(); id = aliasFixture('https://demo.service-now.com');
+    put('sys_properties', { name: 'npu.remote.allowed_hosts', value: '' });
+    ok(inst().validateRecord(fakeRec({ u_name: 'X', u_url: 'https://demo.service-now.com', u_alias: id })).indexOf('is empty') >= 0);
+    reset(); id = aliasFixture('https://demo.service-now.com');
+    var other = put(INST, { u_name: 'Old', u_url: 'https://demo.service-now.com' });
+    ok(inst().validateRecord(fakeRec({ u_name: 'X', u_url: 'https://demo.service-now.com', u_alias: id })).indexOf('already uses') >= 0);
+    eq(inst().validateRecord(fakeRec({ u_name: 'Old', u_url: 'https://demo.service-now.com', u_alias: id }, other.sys_id)), '', 'the record itself is not a duplicate');
+    ok(inst().validateRecord(fakeRec({ u_name: ' ', u_url: 'https://demo.service-now.com', u_alias: id }, other.sys_id)).indexOf('name is required') >= 0);
+});
+test('2.1 deleteProblem: open rows or batches of THIS instance block the delete; final rows and other instances do not', function() {
+    var A = 'ab000000000000000000000000000001', B = 'ab000000000000000000000000000002';
+    eq(inst().deleteProblem(A), '');
+    put(LOG, { u_target_instance: A, u_status: 'complete' });
+    put(LOG, { u_target_instance: B, u_status: 'queued' });
+    put('u_plugin_updater_batch', { u_target_instance: A, u_state: 'failed' });
+    eq(inst().deleteProblem(A), '', 'only final rows');
+    put(LOG, { u_target_instance: A, u_status: 'installing' });
+    put('u_plugin_updater_batch', { u_target_instance: A, u_state: 'running' });
+    var p = inst().deleteProblem(A);
+    ok(p.indexOf('1 install still open') >= 0 && p.indexOf('1 batch still open') >= 0, p);
+    eq(J(inst().openWork(B)), J({ rows: 1, batches: 0 }));
+    eq(J(inst().openWork('bad')), J({ rows: 0, batches: 0 }));
+});
+test('2.1 R3: NPUInstances never reads a credential', function() {
+    var src = siSource('NPUInstances');
+    ["'password'", 'getCredentialAttribute', 'getDecryptedValue', 'ConnectionInfoProvider', 'basic_auth_credentials', 'user_password'].forEach(function(w) {
+        ok(src.indexOf(w) < 0, 'NPUInstances mentions ' + w);
+    });
+});
+function runBr(file, current, stub) {
+    var calls = [], msgs = [];
+    var g = { NPUInstances: function() { this.validateRecord = function(c) { calls.push('validate'); return stub(c); };
+                                            this.deleteProblem = function(id) { calls.push('delete:' + id); return stub(id); }; } };
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'src', 'business_rule', file), 'utf8'),
+        { current: current, previous: null, global: g, gs: { addErrorMessage: function(m) { msgs.push(m); } } });
+    return { calls: calls, msgs: msgs };
+}
+function brCurrent(op, changed, active) {
+    var c = { op: op, aborted: false, operation: function() { return this.op; },
+        getValue: function(f) { return f === 'u_active' ? active : ''; },
+        getUniqueValue: function() { return 'ab000000000000000000000000000001'; },
+        setAbortAction: function(b) { this.aborted = b; } };
+    ['u_url', 'u_alias', 'u_name', 'u_active'].forEach(function(f) { c[f] = { changes: function() { return changed.indexOf(f) >= 0; } }; });
+    return c;
+}
+test('2.1 BR validate: insert always validates; a refusal aborts with the message', function() {
+    var c = brCurrent('insert', [], '1');
+    var r = runBr('npu_validate_instance.js', c, function() { return 'Bad URL.'; });
+    eq(J(r.calls), J(['validate'])); eq(J(r.msgs), J(['Bad URL.'])); ok(c.aborted);
+});
+test('2.1 BR validate: an update of other fields (connection test result) is not revalidated', function() {
+    var c = brCurrent('update', [], '1');
+    var r = runBr('npu_validate_instance.js', c, function() { return 'should not run'; });
+    eq(r.calls.length, 0); ok(!c.aborted);
+});
+test('2.1 BR validate: a change of URL, alias or name, or a reactivation, is revalidated; a deactivation is not', function() {
+    ['u_url', 'u_alias', 'u_name'].forEach(function(f) {
+        eq(runBr('npu_validate_instance.js', brCurrent('update', [f], '0'), function() { return ''; }).calls.length, 1, f);
+    });
+    eq(runBr('npu_validate_instance.js', brCurrent('update', ['u_active'], '1'), function() { return ''; }).calls.length, 1, 'reactivation');
+    eq(runBr('npu_validate_instance.js', brCurrent('update', ['u_active'], '0'), function() { return ''; }).calls.length, 0, 'deactivation');
+});
+test('2.1 BR delete: a problem aborts the delete, no problem lets it through', function() {
+    var c = brCurrent('delete', [], '1');
+    var r = runBr('npu_protect_instance_delete.js', c, function() { return 'Open installs.'; });
+    eq(J(r.calls), J(['delete:ab000000000000000000000000000001'])); ok(c.aborted);
+    var c2 = brCurrent('delete', [], '1');
+    runBr('npu_protect_instance_delete.js', c2, function() { return ''; });
+    ok(!c2.aborted);
 });
 
 console.log('\n' + (count - failures) + '/' + count + ' passed');
