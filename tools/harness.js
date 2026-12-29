@@ -225,7 +225,42 @@ var ctx = vm.createContext({ GlideRecord: GlideRecord, GlideAggregate: GlideAggr
 ctx.GlideSysAttachment = function() {
     this.write = function(gr, name, type, content) { return put('sys_attachment', { file_name: name, table_sys_id: gr.getUniqueValue(), content: content }).sys_id; };
 };
-['NPUBase', 'NPUCatalog', 'NPUStoreSync', 'NPUInstallLog', 'NPUReconciler', 'NPUQueueHealth', 'NPUInstances'].forEach(function(n) {
+// Trasporto remoto (2.2): RESTMessageV2 e ConnectionInfoProvider finti, guidati da REST e CONN.
+var REST = { calls: [], script: [] }, CONN = { aliases: {}, reads: 0 };
+function FakeResp(r) { this.r = r; }
+FakeResp.prototype.getStatusCode = function() { return this.r.status; };
+FakeResp.prototype.getBody = function() { return this.r.body === undefined ? '' : this.r.body; };
+FakeResp.prototype.getHeader = function(n) { var h = this.r.headers || {}; return h.hasOwnProperty(n) ? h[n] : null; };
+FakeResp.prototype.getErrorMessage = function() { return this.r.err || ''; };
+FakeResp.prototype.haveError = function() { return !!this.r.err; };
+function FakeRM() { this.req = { endpoint: '', method: '', timeout: 0, headers: {}, query: [], body: null, basic: null }; }
+FakeRM.prototype.setEndpoint = function(u) { this.req.endpoint = u; };
+FakeRM.prototype.setHttpMethod = function(m) { this.req.method = m; };
+FakeRM.prototype.setHttpTimeout = function(t) { this.req.timeout = t; };
+FakeRM.prototype.setRequestHeader = function(n, v) { this.req.headers[n] = v; };
+FakeRM.prototype.setQueryParameter = function(n, v) { this.req.query.push([n, v]); };
+FakeRM.prototype.setRequestBody = function(b) { this.req.body = b; };
+FakeRM.prototype.setBasicAuth = function(u, p) { this.req.basic = [u, p]; };
+FakeRM.prototype.execute = function() {
+    REST.calls.push(this.req);
+    var r = REST.script.length ? REST.script.shift() : { status: 200, body: '{"result":[]}' };
+    if (typeof r === 'function') { r = r(this.req); }
+    if (r.thrown) { throw new Error(r.thrown); }
+    return new FakeResp(r);
+};
+ctx.sn_ws = { RESTMessageV2: FakeRM };
+ctx.sn_cc = { ConnectionInfoProvider: function() {
+    this.getConnectionInfo = function(id) {
+        CONN.reads++;
+        var a = CONN.aliases[id];
+        if (!a) { return null; }
+        var tok = a.tokens && a.tokens.length ? (a.tokens.length > 1 ? a.tokens.shift() : a.tokens[0]) : '';
+        return { getAttribute: function(n) { return n === 'connection_url' ? a.url : null; },
+                 getCredentialAttribute: function(n) { return n === 'user_name' ? a.user : n === 'password' ? a.password : n === 'access_token' ? tok : null; } };
+    };
+} };
+ctx.Date = Date;
+['NPUBase', 'NPUCatalog', 'NPUStoreSync', 'NPUInstallLog', 'NPUReconciler', 'NPUQueueHealth', 'NPUInstances', 'NPURemote'].forEach(function(n) {
     vm.runInContext(fs.readFileSync(path.join(SI, n + '.js'), 'utf8') + '\nthis.' + n + ' = ' + n + ';', ctx, { filename: n + '.js' });
 });
 var NPUReconciler = ctx.NPUReconciler, NPUInstallLog = ctx.NPUInstallLog;
@@ -2684,6 +2719,190 @@ test('2.1 BR delete: a problem aborts the delete, no problem lets it through', f
     var c2 = brCurrent('delete', [], '1');
     runBr('npu_protect_instance_delete.js', c2, function() { return ''; });
     ok(!c2.aborted);
+});
+
+console.log('\n2.2 — remote transport: allow-list, target checks, auth, outcome, secrets (R5, R2, R3)');
+var NPURemote = ctx.NPURemote;
+var CANARY_PW = 'CANARY-pw-7Qx#9_kz', CANARY_TOK = 'CANARY-tok-A1b2C3', CANARY_TOK2 = 'CANARY-tok-D4e5F6';
+var T_URL = 'https://demo.service-now.com';
+var ALL_OUT = [];   // ogni esito di call(), per la canary finale
+function rem() { return new NPURemote(); }
+var ALL_LOGS = [];  // righe di log scritte durante ogni chiamata
+function rcall(id, key, opts) { var n = logLines.length; var o = rem().call(id, key, opts); ALL_OUT.push(o); ALL_LOGS = ALL_LOGS.concat(logLines.slice(n)); return o; }
+// Istanza remota completa: record, alias, connessione, credenziale (classe), provider finto.
+function remoteFixture(opt) {
+    opt = opt || {};
+    REST = { calls: [], script: opt.script || [] }; CONN = { aliases: {}, reads: 0 };
+    var aliasId = aliasFixture(opt.connUrl || T_URL, {});
+    put('discovery_credentials', { sys_id: 'cccc0000000000000000000000000001',
+        sys_class_name: opt.cls || (opt.oauth ? 'oauth_2_0_credentials' : 'basic_auth_credentials') });
+    var i = put(INST, { u_name: 'Target', u_url: opt.url || T_URL, u_alias: aliasId, u_active: opt.inactive ? 'false' : 'true' });
+    CONN.aliases[aliasId] = { url: opt.infoUrl || T_URL, user: opt.user === undefined ? 'svc_npu' : opt.user,
+        password: opt.pw === undefined ? CANARY_PW : opt.pw, tokens: opt.tokens || [CANARY_TOK] };
+    if (opt.noInfo) { delete CONN.aliases[aliasId]; }
+    return i.sys_id;
+}
+function lastReq() { return REST.calls[REST.calls.length - 1]; }
+
+test('2.2 Basic GET on the Table API: URL, method, query, default limit, headers, credential, outcome', function() {
+    var id = remoteFixture({ script: [{ status: 200, body: '{"result":[{"version":"1.2.3"}]}', headers: { 'x-total-count': '1108' } }] });
+    var o = rcall(id, 'table.read', { args: { table: 'sys_scope' }, query: { sysparm_query: 'sys_class_name=sys_store_app', sysparm_fields: 'version' } });
+    eq(J(Object.keys(o)), J(['ok', 'code', 'status', 'data', 'error', 'meta']), 'outcome keys');
+    ok(o.ok, o.error); eq(o.code, 'ok'); eq(o.status, 200); eq(o.data.result[0].version, '1.2.3');
+    eq(o.meta.total, 1108); eq(o.meta.documented, true); eq(o.meta.write, false); eq(o.meta.attempts, 1);
+    var r = lastReq();
+    eq(r.endpoint, T_URL + '/api/now/table/sys_scope'); eq(r.method, 'GET'); eq(r.timeout, 30000);
+    eq(J(r.query), J([['sysparm_query', 'sys_class_name=sys_store_app'], ['sysparm_fields', 'version'], ['sysparm_limit', '100']]));
+    eq(r.headers.Accept, 'application/json'); ok(!r.headers.Authorization, 'no Bearer on Basic');
+    eq(J(r.basic), J(['svc_npu', CANARY_PW]), 'the alias credential is used');
+    eq(r.body, null, 'no body on GET');
+});
+test('2.2 documented flag: undocumented tables and App Manager endpoints are marked', function() {
+    var id = remoteFixture();
+    eq(rcall(id, 'table.read', { args: { table: 'sys_app_version' } }).meta.documented, false);
+    eq(rcall(id, 'stats.read', { args: { table: 'sys_batch_install_plan' } }).meta.documented, false);
+    eq(rcall(id, 'stats.read', { args: { table: 'sys_padlock' } }).meta.documented, true);
+    eq(rcall(id, 'appmanager.apps', { query: { tab_context: 'installed' } }).meta.documented, false);
+    var e = rem().endpoints(), by = {};
+    e.forEach(function(x) { by[x.key] = x; });
+    eq(by['appmanager.apps'].documented, false); eq(by['cicd.batch_results'].documented, true);
+    eq(by['cicd.batch_install'].write, true); eq(by['appmanager.sync_trigger'].write, true);
+});
+test('2.2 allow-list: unknown endpoint, table, parameter, value, fixed parameter, limit, id and writes are refused before any call', function() {
+    var id = remoteFixture();
+    [[ 'nope', {}, 'Unknown remote endpoint' ],
+     [ 'table.read', { args: { table: 'sys_store_app' } }, 'not in the remote allow-list' ],
+     [ 'table.read', { args: { table: 'sys_user' }, query: { sysparm_view: 'x' } }, 'not allowed' ],
+     [ 'appmanager.apps', { query: { tab_context: 'available' } }, 'value available' ],
+     [ 'appmanager.sync_status', { query: { request_type: 'trigger_apps_sync' } }, 'request_type is not allowed' ],
+     [ 'table.read', { args: { table: 'sys_user' }, query: { sysparm_limit: 10001 } }, 'sysparm_limit' ],
+     [ 'table.read', { args: { table: 'sys_user' }, query: { sysparm_limit: 'all' } }, 'sysparm_limit' ],
+     [ 'cicd.batch_results', { args: { id: '../../now/table/sys_user' } }, 'must be a sys_id' ],
+     [ 'cicd.batch_install', { body: {} }, 'writes on the target' ],
+     [ 'appmanager.sync_trigger', {}, 'writes on the target' ]].forEach(function(c) {
+        var o = rcall(id, c[0], c[1]);
+        ok(!o.ok && o.code === 'bad_request' && o.error.indexOf(c[2]) >= 0, c[0] + ' -> ' + o.code + ' ' + o.error);
+    });
+    eq(REST.calls.length, 0, 'no HTTP call'); eq(CONN.reads, 0, 'the credential was never read');
+});
+test('2.2 target checks at every call: id, missing, inactive, host allow-list, alias, credential class', function() {
+    var id = remoteFixture();
+    eq(rcall('', 'table.read', { args: { table: 'sys_user' } }).code, 'bad_request');
+    eq(rcall('ab000000000000000000000000000099', 'table.read', { args: { table: 'sys_user' } }).code, 'not_found');
+    put('sys_properties', { name: 'npu.remote.allowed_hosts', value: '*.example.org' });
+    var o = rcall(id, 'table.read', { args: { table: 'sys_user' } });
+    ok(o.code === 'refused' && o.error.indexOf('allow-list') >= 0, 'allow-list re-checked: ' + o.error);
+    reset(); id = remoteFixture({ inactive: true });
+    ok(rcall(id, 'table.read', { args: { table: 'sys_user' } }).error.indexOf('not active') >= 0);
+    reset(); id = remoteFixture({ connUrl: 'https://other.service-now.com' });
+    ok(rcall(id, 'table.read', { args: { table: 'sys_user' } }).error.indexOf('does not match') >= 0, 'alias URL');
+    reset(); id = remoteFixture({ cls: 'ssh_credentials' });
+    ok(rcall(id, 'table.read', { args: { table: 'sys_user' } }).error.indexOf('Basic Auth or an OAuth 2.0') >= 0, 'credential class');
+    eq(REST.calls.length, 0); eq(CONN.reads, 0);
+});
+test('2.2 provider checks: no connection info = auth; info pointing elsewhere = refused; no user or password = auth', function() {
+    var id = remoteFixture({ noInfo: true });
+    var o = rcall(id, 'table.read', { args: { table: 'sys_user' } });
+    ok(o.code === 'auth' && o.error.indexOf('ConnectionInfoProvider') >= 0, o.error);
+    reset(); id = remoteFixture({ infoUrl: 'https://evil.service-now.com' });
+    eq(rcall(id, 'table.read', { args: { table: 'sys_user' } }).code, 'refused');
+    reset(); id = remoteFixture({ pw: '' });
+    o = rcall(id, 'table.read', { args: { table: 'sys_user' } });
+    ok(o.code === 'auth' && o.error.indexOf('no password') >= 0, o.error);
+    eq(REST.calls.length, 0);
+});
+test('2.2 POST: JSON body and Content-Type; writes only with allowWrite; oversized body refused', function() {
+    var id = remoteFixture({ script: [{ status: 200, body: '{"result":{"links":{"results":{"id":"x"}}}}' }] });
+    var o = rcall(id, 'cicd.batch_install', { allowWrite: true, body: { name: 'NPU', packages: [{ id: 'a', type: 'application', requested_version: '1.0.0' }] } });
+    ok(o.ok, o.error); eq(o.meta.write, true);
+    var r = lastReq();
+    eq(r.method, 'POST'); eq(r.endpoint, T_URL + '/api/sn_cicd/app/batch/install');
+    eq(r.headers['Content-Type'], 'application/json'); eq(JSON.parse(r.body).packages[0].requested_version, '1.0.0');
+    var big = []; for (var i = 0; i < 3000; i++) { big.push({ id: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', type: 'application' }); }
+    eq(rcall(id, 'cicd.batch_install', { allowWrite: true, body: { packages: big } }).code, 'bad_request');
+    o = rcall(id, 'appmanager.apps', { query: { tab_context: 'updates', sysparm_limit: 2000 } });
+    eq(lastReq().body, '{}', 'POST without body sends {}');
+    eq(J(lastReq().query), J([['tab_context', 'updates'], ['sysparm_limit', '2000']]));
+});
+test('2.2 fixed parameters come first and cannot be changed (sync status / trigger)', function() {
+    var id = remoteFixture();
+    rcall(id, 'appmanager.sync_status', { query: { tracker_id: 'abc' } });
+    eq(J(lastReq().query), J([['request_type', 'get_apps_sync_status'], ['tracker_id', 'abc']]));
+    rcall(id, 'appmanager.sync_trigger', { allowWrite: true });
+    eq(J(lastReq().query), J([['request_type', 'trigger_apps_sync']]));
+    rcall(id, 'cicd.batch_results', { args: { id: 'ABCDEF0123456789abcdef0123456789' } });
+    eq(lastReq().endpoint, T_URL + '/api/sn_cicd/app/batch/results/ABCDEF0123456789abcdef0123456789');
+});
+test('2.2 OAuth: Bearer token from the alias; on 401 the alias is read once more and the call retried once', function() {
+    var id = remoteFixture({ oauth: true, tokens: [CANARY_TOK, CANARY_TOK2], script: [{ status: 401, body: '{"error":{"message":"User Not Authenticated"}}' }, { status: 200, body: '{"result":[]}' }] });
+    var o = rcall(id, 'table.read', { args: { table: 'sys_user' } });
+    ok(o.ok, o.error); eq(o.meta.attempts, 2); eq(REST.calls.length, 2); eq(CONN.reads, 2);
+    eq(REST.calls[0].headers.Authorization, 'Bearer ' + CANARY_TOK); eq(REST.calls[1].headers.Authorization, 'Bearer ' + CANARY_TOK2);
+    eq(REST.calls[0].basic, null, 'no Basic on OAuth');
+    reset(); id = remoteFixture({ oauth: true, script: [{ status: 401, body: '' }, { status: 401, body: '' }, { status: 200, body: '{}' }] });
+    o = rcall(id, 'table.read', { args: { table: 'sys_user' } });
+    eq(o.code, 'auth'); eq(REST.calls.length, 2, 'only one retry');
+});
+test('2.2 OAuth: an empty token is re-read once; still empty = auth without any call', function() {
+    var id = remoteFixture({ oauth: true, tokens: ['', CANARY_TOK] });
+    var o = rcall(id, 'table.read', { args: { table: 'sys_user' } });
+    ok(o.ok, o.error); eq(REST.calls.length, 1); eq(CONN.reads, 2);
+    reset(); id = remoteFixture({ oauth: true, tokens: [''] });
+    o = rcall(id, 'table.read', { args: { table: 'sys_user' } });
+    ok(o.code === 'auth' && o.error.indexOf('no access token') >= 0, o.error); eq(REST.calls.length, 0);
+});
+test('2.2 Basic 401 is not retried (every retry raises failed_attempts on the target)', function() {
+    var id = remoteFixture({ script: [{ status: 401, body: '{"error":{"message":"User Not Authenticated","detail":"Required to provide Auth information"}}' }] });
+    var o = rcall(id, 'table.read', { args: { table: 'sys_user' } });
+    eq(o.code, 'auth'); eq(o.status, 401); eq(REST.calls.length, 1);
+    ok(o.error.indexOf('User Not Authenticated - Required to provide Auth information') >= 0, o.error);
+});
+test('2.2 outcome classes: 403, 500, timeout, network, not JSON, too large, empty 2xx, HTML error page', function() {
+    var id = remoteFixture({ script: [
+        { status: 403, body: '{"error":{"message":"Access to unscoped api is not allowed"}}' },
+        { status: 500, body: '{"error":"boom"}' },
+        { status: 0, err: 'Request timed out' },
+        { status: 0, err: 'Connection refused' },
+        { status: 200, body: '<html>login</html>' },
+        { status: 200, body: '{"result":"' + new Array(200).join('x') + '"}' },
+        { status: 204, body: '' },
+        { status: 502, body: '<html><body><h1>Bad Gateway</h1></body></html>' }] });
+    var q = { args: { table: 'sys_user' } };
+    var o = rcall(id, 'table.read', q); ok(o.code === 'forbidden' && o.error.indexOf('unscoped api') >= 0, o.error);
+    o = rcall(id, 'table.read', q); ok(o.code === 'http' && o.status === 500 && o.error.indexOf('boom') >= 0, o.error);
+    o = rcall(id, 'table.read', q); ok(o.code === 'timeout' && o.error.indexOf('did not answer in time') >= 0, o.error);
+    o = rcall(id, 'table.read', q); ok(o.code === 'network' && o.error.indexOf('Connection refused') >= 0, o.error);
+    eq(rcall(id, 'table.read', q).code, 'bad_response');
+    eq(rcall(id, 'table.read', { args: { table: 'sys_user' }, maxChars: 100 }).code, 'too_large');
+    o = rcall(id, 'table.read', q); ok(o.ok && o.data === null && o.status === 204, 'empty 2xx');
+    o = rcall(id, 'table.read', q); ok(o.code === 'http' && o.error.indexOf('Bad Gateway') >= 0 && o.error.indexOf('<') < 0, o.error);
+    ok(logLines.filter(function(l) { return l.indexOf('W [PluginUpdater] remote table.read on Target: ') === 0; }).length >= 6, 'warnings logged');
+});
+test('2.2 timeout is clamped to 1-120 s', function() {
+    var id = remoteFixture();
+    rcall(id, 'table.read', { args: { table: 'sys_user' }, timeoutMs: 50 }); eq(lastReq().timeout, 1000);
+    rcall(id, 'table.read', { args: { table: 'sys_user' }, timeoutMs: 999999 }); eq(lastReq().timeout, 120000);
+    rcall(id, 'table.read', { args: { table: 'sys_user' }, timeoutMs: 'x' }); eq(lastReq().timeout, 30000);
+});
+test('2.2 R3 canary: a target that echoes the secret, and an exception that carries it, are scrubbed', function() {
+    var id = remoteFixture({ script: [{ status: 400, body: '{"error":{"message":"bad password ' + CANARY_PW + '"}}' }, { thrown: 'socket closed for ' + CANARY_PW }] });
+    var o = rcall(id, 'table.read', { args: { table: 'sys_user' } });
+    ok(o.error.indexOf('***') >= 0 && o.error.indexOf(CANARY_PW) < 0, o.error);
+    o = rcall(id, 'table.read', { args: { table: 'sys_user' } });
+    ok(o.code === 'error' && o.error.indexOf('***') >= 0 && o.error.indexOf(CANARY_PW) < 0, o.error);
+    reset(); id = remoteFixture({ oauth: true, script: [{ status: 400, body: '{"error":{"message":"token ' + CANARY_TOK + '"}}' }] });
+    o = rcall(id, 'table.read', { args: { table: 'sys_user' } });
+    ok(o.error.indexOf(CANARY_TOK) < 0, o.error);
+});
+// Ultimo test della sezione: ripercorre gli esiti e i log di tutti i test 2.2.
+test('2.2 R3 canary: no password or token in any outcome or log line of this section, and only gs.warn in the module', function() {
+    var dump = JSON.stringify(ALL_OUT) + '\n' + ALL_LOGS.join('\n') + '\n' + logLines.join('\n');
+    ok(ALL_OUT.length >= 40, 'outcomes collected: ' + ALL_OUT.length);
+    ok(ALL_LOGS.length >= 10, 'log lines collected: ' + ALL_LOGS.length);
+    [CANARY_PW, CANARY_TOK, CANARY_TOK2].forEach(function(s) { ok(dump.indexOf(s) < 0, 'secret leaked: ' + s.substring(0, 10)); });
+    var src = siSource('NPURemote');
+    eq((src.match(/\bgs\.[a-zA-Z]+\(/g) || []).join(','), 'gs.warn(', 'gs calls in NPURemote');
+    ok(src.indexOf('getDecryptedValue') < 0 && src.indexOf('user_password') < 0, 'no direct secret read');
 });
 
 console.log('\n' + (count - failures) + '/' + count + ' passed');
