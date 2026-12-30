@@ -1520,8 +1520,8 @@ test('every reason the UI can send is known to the server', function() {
     Object.keys(codes).forEach(function(c) { ok(new NPUInstallLog().failMessage(c, '') !== '', 'server knows ' + c); });
 });
 test('UI: no free text goes to failRow/failRows; the codes reach the right call sites', function() {
-    ok(!/ajax\('failRows?',\{[^}]*message:/.test(uiSrc), 'no message: parameter on failRow(s)');
-    ok(/ajax\('failRow',\{ log_sys_id:item\.logSysId, reason:reason\|\|'launch_failed', http_status:\(status\|\|''\) \}/.test(uiSrc), 'failRow params');
+    ok(!/(ajax\(|call\(L,)'failRows?',\{[^}]*message:/.test(uiSrc), 'no message: parameter on failRow(s)');
+    ok(/call\(L,'failRow',\{ log_sys_id:item\.logSysId, reason:reason\|\|'launch_failed', http_status:\(status\|\|''\) \}/.test(uiSrc), 'failRow params');
     ok(/failTrigger\(L, item, ctl, 'HTTP ' \+ r\.status \+ ' — ' \+ msg, done, 'http_rejected', r\.status\)/.test(uiSrc), 'http_rejected carries the status');
     ok(/failTrigger\(L, item, ctl, 'Still rejected after '\+MAX\+' retries — ' \+ msg, done, 'retries_exhausted', status\)/.test(uiSrc), 'retries_exhausted carries the status');
 });
@@ -1618,7 +1618,7 @@ test('UI 0.8b (A2): aria-current on the nav tabs, progressbar semantics, no aria
     ok(/id="tab-home" aria-current="page"/.test(html), 'initial tab');
     ok(/setAttribute\('aria-current','page'\)/.test(code) && /removeAttribute\('aria-current'\)/.test(code), 'showView moves it');
     var bars = code.match(/<div class="prog-wrap"[^>]*>/g) || [];
-    eq(bars.length, 4, 'four progress bars in the script');
+    eq(bars.length, 5, 'five progress bars in the script');
     bars.forEach(function(b) {
         ok(/role="progressbar"/.test(b) && /aria-valuemin="0"/.test(b) && /aria-valuemax="100"/.test(b) && /aria-valuenow="\{\}"/.test(b) && /aria-label="/.test(b), b);
     });
@@ -1686,7 +1686,7 @@ test('UI 0.8b (U14): the impact callback opens the confirmation only on Step 2 a
 function launchSandbox(fetchImpl) {
     var start = uiSrc.indexOf('  Launch = (function(){');
     var end = uiSrc.indexOf('\n  })();', start) + '\n  })();'.length;
-    var src = uiSrc.slice(start, end).replace('return { startInstalls:startInstalls };', 'return { startInstalls:startInstalls, launchOne:launchOne };');
+    var src = uiSrc.slice(start, end).replace('return { startInstalls:startInstalls, startFleet:startFleet };', 'return { startInstalls:startInstalls, launchOne:launchOne };');
     ok(src.indexOf('launchOne:launchOne') > 0, 'module found');
     // promessa sincrona: la catena di fetch si esegue senza microtask
     function SP(state, val) { this.st = state; this.v = val; }
@@ -2012,11 +2012,20 @@ function matrixSandbox() {
     var ctx = {
         Render: { $: function(id) { return els[id] || (els[id] = fakeEl()); }, h: H.h, raw: H.raw, plural: function(n, a, b) { return n + ' ' + (n === 1 ? a : b); } },
         Api: { ajax: function(method, params, cb) { sent.push({ method: method, params: params, cb: cb }); } },
-        Router: { showView: function(v) { view = v; } }, Fleet: { open: function() { view = 'fleet'; } }
+        Router: { showView: function(v) { view = v; }, activeView: function() { return view; } }, Fleet: { open: function() { view = 'fleet'; } },
+        S: {}, Date: Date, Math: Math
     };
+    var modals = [], launches = [];
+    var w = uiModule('Wizard');
+    ctx.Render.byNameAsc = function(a, b) { return a.name > b.name ? 1 : (a.name === b.name ? 0 : -1); };
+    ctx.Render.confirmModal = function(o) { modals.push(o); };
+    var real = ctx.Render.$;
+    ctx.Render.$ = function(id) { return id === 'modal-back' ? null : real(id); };
+    ctx.Wizard = vm.runInNewContext('(function(){' + w.match(/    function impactListFor\(imp, scope\)\{[\s\S]*?\n    \}\n/)[0] + w.match(/    function impactUnion\(res, selectedScopeSet\)\{[\s\S]*?\n    \}\n/)[0] + 'return { impactListFor:impactListFor, impactUnion:impactUnion }; })()', { Render: ctx.Render });
+    ctx.Launch = { startFleet: function(plan, run) { launches.push({ plan: plan, run: run }); } };
     vm.runInNewContext('var Matrix;\n' + uiModule('Matrix') + '\nthis.__m = Matrix;', ctx);
     ctx.__m.init();
-    return { m: ctx.__m, sent: sent, view: function() { return view; }, el: function() { return els['matrix-body']; }, html: function() { return els['matrix-body'].innerHTML; } };
+    return { m: ctx.__m, sent: sent, modals: modals, launches: launches, view: function() { return view; }, el: function() { return els['matrix-body']; }, html: function() { return els['matrix-body'].innerHTML; } };
 }
 test('3.5 matrix: rows by scope, only updatable by default, filters and column toggle', function() {
     var x = matrixSandbox();
@@ -2032,8 +2041,8 @@ test('3.5 matrix: rows by scope, only updatable by default, filters and column t
     ok(html.indexOf('1 application<') >= 0); ok(html.indexOf('No route &lt;x&gt;') >= 0); ok(html.indexOf('Not read') >= 0);
     x.el().onchange({ target: { id: 'mx-mode', value: 'differences' } });
     html = x.html(); ok(html.indexOf('Beta &lt;b&gt;') >= 0 && html.indexOf('Gamma') >= 0 && html.indexOf('3 applications') >= 0, html);
-    x.el().onchange({ target: { id: '', value: '', checked: false, getAttribute: function() { return 'i3'; } } });
-    x.el().onchange({ target: { id: '', value: '', checked: false, getAttribute: function() { return 'i1'; } } });
+    x.el().onchange({ target: { id: '', value: '', checked: false, getAttribute: function(a) { return a === 'data-col' ? 'i3' : null; } } });
+    x.el().onchange({ target: { id: '', value: '', checked: false, getAttribute: function(a) { return a === 'data-col' ? 'i1' : null; } } });
     html = x.html(); ok(html.indexOf('0 applications') >= 0, 'one column: no differences\n' + html);
 });
 test('3.5 matrix: a reload ignores the replies of the previous read', function() {
@@ -2041,6 +2050,89 @@ test('3.5 matrix: a reload ignores the replies of the previous read', function()
     x.m.open([fleetCard('', null)]);
     x.m.reload(); x.sent[0].cb(null, { rows: [['x_old', 'Old', '1', '2']] });
     ok(x.html().indexOf('Old') < 0); x.sent[1].cb(null, { rows: [['x_new', 'New', '1', '2']] }); ok(x.html().indexOf('New') >= 0);
+});
+function click(x, id) { var b = { id: id, disabled: false }; x.el().onclick({ target: { closest: function() { return b; } } }); }
+function pick(x, key, on) { x.el().onchange({ target: { id: '', checked: on, getAttribute: function(a) { return a === 'data-app' ? key : null; } } }); }
+test('3.7 matrix: one plan per instance with its own ids and versions; an unreachable one is excluded with the reason', function() {
+    var x = matrixSandbox();
+    x.m.open(['', 'i1', 'i2'].map(function(id) { return fleetCard(id, null); }));
+    x.sent[0].cb(null, { rows: [['x_a', 'Alpha', '1.0', '2.0']] });
+    x.sent[1].cb(null, { rows: [['x_a', 'Alpha', '1.0', '1.5']] });
+    x.sent[2].cb(null, { rows: [['x_a', 'Alpha', '1.0', '1.5']] });
+    pick(x, 's:x_a', true);
+    ok(x.html().indexOf('Install 3 updates on 3 instances') >= 0, x.html());
+    x.sent.length = 0; click(x, 'mx-update');
+    eq(x.sent.map(function(c) { return c.method + '@' + c.params.instance; }).join(','), 'getUpdatableApps@,getUpdatableApps@i1,getUpdatableApps@i2');
+    x.sent[0].cb(null, { apps: [{ sysId: 'L', name: 'Alpha', scope: 'x_a', current: '1.0', latest: '2.0' }], inFlight: [] });
+    x.sent[1].cb(null, { apps: [{ sysId: 'R', name: 'Alpha', scope: 'x_a', current: '1.0', latest: '1.5' }], inFlight: [] });
+    x.sent[2].cb('No route <x>', null);
+    var impact = { dependenciesByRoot: { x_a: [{ scope: 'x_d', name: 'Dep <b>', current: '3', target: '4' }] }, dependencies: [{ scope: 'x_d', name: 'Dep <b>', current: '3', target: '4' }] };
+    x.sent.slice(3).forEach(function(c) { eq(c.method, 'getUpdateImpact'); eq(c.params.scopes, 'x_a'); });
+    x.sent[3].cb(null, impact); x.sent[4].cb(null, impact);
+    eq(x.modals.length, 0, 'waits for every queue');
+    x.sent[5].cb(null, { status: 'healthy' }); x.sent[6].cb(null, { status: 'blocked' });
+    eq(x.modals.length, 1);
+    var m = x.modals[0];
+    eq(m.title, 'Install 2 updates on 2 instances?');
+    ok(m.extraHtml.indexOf('No route &lt;x&gt;') >= 0 && m.extraHtml.indexOf('is excluded') >= 0, m.extraHtml);
+    ok(m.extraHtml.indexOf('Dep &lt;b&gt;') >= 0 && m.extraHtml.indexOf('queue of this instance is blocked') >= 0);
+    eq(x.launches.length, 0, 'nothing before the confirm');
+    m.onConfirm();
+    var p = x.launches[0];
+    ok(/^f_[a-z0-9]{6,30}$/.test(p.run), p.run);
+    eq(p.plan.map(function(t) { return t.id + ':' + t.apps[0].sysId + ':' + t.apps[0].latest + ':' + t.apps[0].depVersions.x_d; }).join(','), ':L:2.0:3,i1:R:1.5:3');
+});
+test('3.7 matrix: nothing selectable means no launch; hidden columns are not targets', function() {
+    var x = matrixSandbox();
+    x.m.open(['', 'i1'].map(function(id) { return fleetCard(id, null); }));
+    x.sent[0].cb(null, { rows: [['x_a', 'Alpha', '1.0', '2.0']] });
+    x.sent[1].cb(null, { rows: [['x_a', 'Alpha', '1.0', '2.0']] });
+    ok(/id="mx-update" disabled/.test(x.html()));
+    pick(x, 's:x_a', true);
+    x.el().onchange({ target: { id: '', checked: false, getAttribute: function(a) { return a === 'data-col' ? 'i1' : null; } } });
+    ok(x.html().indexOf('Install 1 update on 1 instance<') >= 0, x.html());
+});
+function fleetLaunch() {
+    var sent = [], fetched = [], H = uiHelpers(), els = {};
+    var ctx = {
+        S: { ctx: { id: 'i9', name: 'Other' }, launching: false, appData: { apps: [] } }, window: {},
+        Render: { $: function(id) { return els[id] || (els[id] = fakeEl()); }, once: function(fn) { var d = false; return function() { if (!d) { d = true; fn.apply(null, arguments); } }; }, plural: function(n, a, b) { return n + ' ' + (n === 1 ? a : b); }, statusPill: function() { return ''; }, h: H.h, raw: H.raw, announce: function() {}, restoreFocus: function() {} },
+        Api: { ajax: function(method, params, cb) { sent.push({ method: method, params: params, cb: cb }); } },
+        Wizard: { updateSelCount: function() {} }, Monitor: { selectMonBatch: function() { throw new Error('context monitor touched'); }, openMonitor: function() { throw new Error('monitor opened'); } },
+        Router: { showView: function() {} }, Fleet: { enter: function() {} },
+        setTimeout: function() { return 1; }, clearTimeout: function() {},
+        fetch: function(url) { fetched.push(url); return { then: function() { return this; }, 'catch': function() { return this; } }; }
+    };
+    vm.runInNewContext('var Launch;\n' + uiModule('Launch') + '\nthis.__l = Launch;', ctx);
+    return { S: ctx.S, l: ctx.__l, sent: sent, fetched: fetched, html: function() { return els['launch-body'].innerHTML; } };
+}
+test('3.7 fleet launch: one queue per instance, every call carries its instance, a 401 stops its queue only', function() {
+    var x = fleetLaunch(), app = function(i) { return { sysId: 'a' + i, name: 'App ' + i, scope: 's' + i, current: '1', latest: '2', depVersions: {} }; };
+    x.l.startFleet([{ id: '', name: 'console', apps: [app(1)] }, { id: 'i1', name: 'Remote <b>', apps: [app(1), app(2)] }], 'f_abcdef');
+    eq(x.S.launching, true);
+    eq(x.sent.map(function(c) { return c.method + '@' + c.params.instance; }).join(','), 'getMyLatestBatch@,getMyLatestBatch@i1', 'in parallel');
+    x.sent[0].cb(null, { batch: '' }); x.sent[1].cb(null, { batch: '' });
+    eq(x.sent[2].params.fleet_run, 'f_abcdef'); eq(x.sent[3].params.instance, 'i1');
+    x.sent[2].cb(null, { batch: 'b_l', rows: [{ sysId: 'a1', logSysId: 'l1', target: '2' }], skipped: [] });
+    x.sent[3].cb(null, { batch: 'b_r', rows: [{ sysId: 'a1', logSysId: 'r1', target: '2' }, { sysId: 'a2', logSysId: 'r2', target: '2' }], skipped: [] });
+    eq(x.sent[4].method + '@' + x.sent[4].params.instance, 'claimRow@');
+    eq(x.sent[5].method + '@' + x.sent[5].params.instance, 'launchRemote@i1');
+    x.sent[5].cb('forbidden', { reason: 'auth' }, { ok: false, code: 'forbidden' });
+    eq(x.S.launching, true, 'the other queue goes on'); ok(x.html().indexOf('Remote &lt;b&gt;') >= 0, x.html());
+    eq(x.sent.length, 6, 'the second remote row is not sent');
+    x.sent[4].cb(null, { status: 'queued' }, { ok: true });
+    eq(x.fetched.length, 1);
+});
+test('3.7 fleet launch: done only when every queue is done', function() {
+    var x = fleetLaunch(), app = { sysId: 'a1', name: 'A', scope: 's', current: '1', latest: '2', depVersions: {} };
+    x.l.startFleet([{ id: 'i1', name: 'One', apps: [app] }, { id: 'i2', name: 'Two', apps: [app] }], 'f_abcdef');
+    x.sent[0].cb(null, { batch: '' }); x.sent[1].cb(null, { batch: '' });
+    x.sent[2].cb(null, { batch: 'b1', rows: [{ sysId: 'a1', logSysId: 'r1', target: '2' }] });
+    x.sent[3].cb(null, { batch: 'b2', rows: [{ sysId: 'a1', logSysId: 'r2', target: '2' }] });
+    x.sent[4].cb(null, { launched: true }, { ok: true });
+    eq(x.S.launching, true); ok(x.html().indexOf('Open in Monitor') < 0);
+    x.sent[5].cb(null, { launched: true }, { ok: true });
+    eq(x.S.launching, false); ok(x.html().indexOf('data-batch="b1"') >= 0 && x.html().indexOf('data-batch="b2"') >= 0, x.html());
 });
 function remoteLaunch(replies) {
     var sent = [], H = uiHelpers();
@@ -2050,7 +2142,7 @@ function remoteLaunch(replies) {
         Api: { ajax: function(method, params, cb) { sent.push(method + ' ' + params.log_sys_id); var r = replies[sent.length - 1]; cb(r.err, r.data, r.env); } },
         Wizard: {}, Monitor: {}, Router: {}, setTimeout: function() { return 1; }, clearTimeout: function() {}
     };
-    var src = uiModule('Launch').replace('return { startInstalls:startInstalls };', 'return { run:launchRemoteOne };');
+    var src = uiModule('Launch').replace('return { startInstalls:startInstalls, startFleet:startFleet };', 'return { run:launchRemoteOne };');
     vm.runInNewContext('var Launch;\n' + src + '\nthis.__l = Launch;', ctx);
     var L = { triggered: 0, failed: 0, skipped: 0, unverified: 0, errors: [], queue: [], stopped: '' };
     ctx.S.launch = L;

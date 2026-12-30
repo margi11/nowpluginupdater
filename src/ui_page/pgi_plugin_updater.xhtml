@@ -335,6 +335,11 @@ html,body{background:#f5f5f7;margin:0}
 #app .npu-mx-scope{font-size:11px;color:var(--text-3)}
 #app .npu-mx-upd{background:rgba(255,159,10,.12);font-weight:600}
 #app .npu-mx-none{color:var(--text-3)}
+#app .npu-mx-check{width:36px;padding-right:0}
+#app .npu-cf-inst{margin-bottom:14px}
+#app .npu-cf-inst summary{cursor:pointer;color:var(--accent);font-size:12px}
+#app .npu-lane{margin-bottom:16px}
+#app .npu-lane-err{margin:10px 0 0;padding-left:18px;font-size:12px;color:var(--text-2)}
 </style>
 <div id="app">
   <div id="mon-live" class="sr-only" role="status" aria-live="polite"></div>
@@ -419,7 +424,7 @@ html,body{background:#f5f5f7;margin:0}
 
     <!-- WIZARD 3 — Launch -->
     <div class="view" data-view="wizard3">
-      <div class="wizard-steps">
+      <div class="wizard-steps" id="launch-steps">
         <div class="wstep done"><div class="wstep-num">&#10003;</div>Discover</div>
         <div class="wstep-divider"></div>
         <div class="wstep done"><div class="wstep-num">&#10003;</div>Select</div>
@@ -465,7 +470,7 @@ html,body{background:#f5f5f7;margin:0}
         </div>
         <div class="guide-section mt16">
           <h3>1 &#183; Home</h3>
-          <p>When at least one other instance is registered and active, Home shows the&#160;<strong>Fleet</strong>: one card per instance, this one first, with its release, connection status, updates available, installs running, install queue, last Store sync and last batch, plus the activity running now. The data are read by a server job every few minutes (15 by default, system property&#160;<code>npu.fleet.snapshot_minutes</code>);&#160;<strong>Refresh</strong>&#160;reads one instance at once and&#160;<strong>Refresh all</strong>&#160;reads every instance. While a batch is running and the Fleet view is visible, its progress, install queue and running installs are updated every 20 seconds (system property&#160;<code>npu.fleet.live_refresh_seconds</code>, 15 to 30). An instance that cannot be read keeps its last data and says since when. <strong>Version matrix</strong>&#160;reads the applications of every instance when it is opened: one row per application, one column per instance with the installed version, highlighted with the version it can be updated to on that instance. It shows only updatable applications by default; it can show only the differences or all applications, and columns can be hidden. Click a card to work on that instance;&#160;<strong>Back to fleet</strong>&#160;returns. The rest of this section describes the Home of one instance.</p>
+          <p>When at least one other instance is registered and active, Home shows the&#160;<strong>Fleet</strong>: one card per instance, this one first, with its release, connection status, updates available, installs running, install queue, last Store sync and last batch, plus the activity running now. The data are read by a server job every few minutes (15 by default, system property&#160;<code>npu.fleet.snapshot_minutes</code>);&#160;<strong>Refresh</strong>&#160;reads one instance at once and&#160;<strong>Refresh all</strong>&#160;reads every instance. While a batch is running and the Fleet view is visible, its progress, install queue and running installs are updated every 20 seconds (system property&#160;<code>npu.fleet.live_refresh_seconds</code>, 15 to 30). An instance that cannot be read keeps its last data and says since when. <strong>Version matrix</strong>&#160;reads the applications of every instance when it is opened: one row per application, one column per instance with the installed version, highlighted with the version it can be updated to on that instance. It shows only updatable applications by default; it can show only the differences or all applications, and columns can be hidden. To update several instances at once, select applications in the matrix and press&#160;<strong>Install updates</strong>: each visible instance gets one batch with the selected applications it can update, at its own latest versions, after one confirmation that shows the impact per instance. Instances that do not answer are left out with the reason. Instances launch in parallel; keep the tab open until launching finishes. Click a card to work on that instance;&#160;<strong>Back to fleet</strong>&#160;returns. The rest of this section describes the Home of one instance.</p>
           <p>Shows the instance name and release, its data center and database, the signed-in admin, and the last upgrade date, plus four app indicators that reconcile:&#160;<strong>Apps</strong>&#160;(total managed = up&#8209;to&#8209;date + updates available),&#160;<strong>Up to Date</strong>,&#160;<strong>Updates Available</strong>, and&#160;<strong>Installing</strong>&#160;(running right now). Use&#160;<strong>Start Wizard</strong>&#160;to begin,&#160;<strong>Refresh Data</strong>&#160;to reload, or&#160;<strong>Monitor installs</strong>&#160;to open the monitor. Clicking the&#160;<strong>Installing</strong>&#160;card opens the batch currently running; if that install was started outside Now Plugin Updater, the Monitor says so and shows the install queue.</p>
         </div>
         <div class="guide-section mt16">
@@ -906,7 +911,9 @@ html,body{background:#f5f5f7;margin:0}
     function ajax(method, params, cb){
       var timer=null;
       var limit=WRITE_METHODS.hasOwnProperty(method) ? AJAX_WRITE_TIMEOUT : AJAX_TIMEOUT;
-      var scoped=!REGISTRY_METHODS.hasOwnProperty(method), gen=S.ctxGen;
+      // `instance` esplicito in params (fleet run): vale quello, anche '' = locale,
+      // e la risposta non dipende dal contesto corrente.
+      var scoped=!REGISTRY_METHODS.hasOwnProperty(method) && !(params && params.hasOwnProperty('instance')), gen=S.ctxGen;
       var done=once(function(err, data, env){
         if(timer){ clearTimeout(timer); timer=null; }
         if(scoped && gen!==S.ctxGen){ return; }   // risposta di un'altra istanza
@@ -1461,8 +1468,9 @@ html,body{background:#f5f5f7;margin:0}
     //    is suite-only (like "ServiceNow Otto AI Agents") would show no expansion
     //    at all, even though the native dialog for that exact app lists its
     //    8 suite siblings.
-    function rowImpactList(scope){
-      var imp=impactData();
+    function rowImpactList(scope){ return impactListFor(impactData(), scope); }
+    // Stessa regola su un impatto qualsiasi (fleet run: uno per istanza).
+    function impactListFor(imp, scope){
       var list=((imp&&imp.dependenciesByRoot&&imp.dependenciesByRoot[scope])||[]).slice();
       var suiteApps=(imp&&imp.suite&&imp.suite.apps)||[];
       // Only add suite siblings when THIS row is itself a suite member —
@@ -1813,7 +1821,7 @@ html,body{background:#f5f5f7;margin:0}
       });
     }
 
-    return { afterAppsReload:afterAppsReload, startWizard:startWizard, updateSelCount:updateSelCount, selectedIds:selectedIds, rowImpactList:rowImpactList, renderSelect:renderSelect, filteredApps:filteredApps, inFlightSet:inFlightSet, confirmInstalls:confirmInstalls };
+    return { impactListFor:impactListFor, impactUnion:impactUnion, afterAppsReload:afterAppsReload, startWizard:startWizard, updateSelCount:updateSelCount, selectedIds:selectedIds, rowImpactList:rowImpactList, renderSelect:renderSelect, filteredApps:filteredApps, inFlightSet:inFlightSet, confirmInstalls:confirmInstalls };
   })();
 
   // ---- Launch: Wizard passo 3: lancio delle installazioni dal browser. ----
@@ -1835,6 +1843,24 @@ html,body{background:#f5f5f7;margin:0}
     //      server se l'install e' stata accodata comunque (findLaunch); si riprova
     //      solo se non c'e' nulla. I tentativi restano per mutex / "in progress".
     var LAUNCH_WATCHDOG_MS=120000, FETCH_TIMEOUT_MS=60000;
+    // Fleet run (M4): S.launch = { lanes:[L, ...] }, una coda per istanza, in
+    // parallelo; dentro la coda le app restano in sequenza. L.inst ('' = locale)
+    // va su ogni chiamata della coda; il lancio dal Wizard non lo ha.
+    function alive(L){ return !!S.launch && (S.launch===L || (!!S.launch.lanes && S.launch.lanes.indexOf(L)>=0)); }
+    function call(L, method, params, cb){
+      if(L.inst!==undefined){ params.instance=L.inst; }
+      ajax(method, params, cb);
+    }
+    function newLaunch(total, remote, target){
+      return { total:total, triggered:0, failed:0, skipped:0, notQueued:0, errors:[], whyOpen:{},
+               queue:[], stopped:'', batch:'', running:true, unverified:0, remote:remote, target:target };
+    }
+
+    // Messaggio di avanzamento di una coda (o del lancio dal Wizard).
+    function progress(L, msg){
+      if(S.launch && S.launch.lanes){ L.msg=msg; renderFleet(); return; }
+      renderLaunch(msg);
+    }
 
     function setLaunching(on){
       S.launching=!!on;
@@ -1868,21 +1894,40 @@ html,body{background:#f5f5f7;margin:0}
         apps.push({sysId:a.sysId,name:a.name,scope:a.scope,current:a.current,latest:a.latest,depVersions:depSnap});
       } }
       if(!apps.length) return;
-      var L={ total:apps.length, triggered:0, failed:0, skipped:0, notQueued:0, errors:[], whyOpen:{},
-              queue:[], stopped:'', batch:'', running:true, unverified:0,
-              remote:!!S.ctx.id, target:S.ctx.name };
+      var L=newLaunch(apps.length, !!S.ctx.id, S.ctx.name);
       S.launch=L;
       setLaunching(true);
       Router.showView('wizard3'); $('launch-actions').style.display='none';
+      showSteps(true);
       renderLaunch('Creating batch…');
       // L'ultimo batch dell'utente PRIMA di createBatch: dopo un
       // timeout serve a capire se il server ha creato il batch comunque.
-      ajax('getMyLatestBatch',{},function(pe,pd){
-        if(S.launch!==L) return;
+      queueFor(L, apps);
+    }
+    function queueFor(L, apps){
+      call(L,'getMyLatestBatch',{},function(pe,pd){
+        if(!alive(L)) return;
         var prev={ known: !pe && !!pd && !pd.error, batch: (pd&&pd.batch)||'' };
         createBatchFor(L, apps, prev);
       });
     }
+
+    // Fleet run dalla matrice. plan: [{ id, name, apps:[{sysId,name,scope,current,latest,depVersions}] }].
+    function startFleet(plan, fleetRun){
+      if(S.launching || !plan.length) return;
+      var lanes=plan.map(function(t){
+        var L=newLaunch(t.apps.length, !!t.id, t.name);
+        L.inst=t.id; L.fleetRun=fleetRun; L.msg='Creating batch…';
+        return L;
+      });
+      S.launch={ lanes:lanes, fleetRun:fleetRun };
+      setLaunching(true);
+      Router.showView('wizard3'); $('launch-actions').style.display='none';
+      showSteps(false);
+      renderFleet();
+      lanes.forEach(function(L, i){ queueFor(L, plan[i].apps); });
+    }
+    function showSteps(on){ var st=$('launch-steps'); if(st){ st.style.display=on?'':'none'; } }
 
     // createBatch e' finito in timeout. Se il server ha creato il
     // batch, le sue righe non sono mai state lanciate: vengono segnate 'failed'
@@ -1890,9 +1935,9 @@ html,body{background:#f5f5f7;margin:0}
     // restare 'queued' fino al timeout di 60 minuti e bloccare un nuovo lancio
     // ("already queued").
     function recoverBatch(L, prev){
-      renderLaunch('The server is slow to respond. Checking whether the batch was created…');
-      ajax('getMyLatestBatch',{},function(e,d){
-        if(S.launch!==L) return;
+      progress(L,'The server is slow to respond. Checking whether the batch was created…');
+      call(L,'getMyLatestBatch',{},function(e,d){
+        if(!alive(L)) return;
         var b=(!e && d && !d.error && d.batch) || '';
         L.total=0; L.stopped='timeout';
         if(!prev.known || e || (d && d.error)){
@@ -1903,17 +1948,17 @@ html,body{background:#f5f5f7;margin:0}
           finishLaunch(L, 'Error creating batch: timeout. No batch was created; you can launch again.');
           return;
         }
-        L.batch=b; Monitor.selectMonBatch(b);
-        ajax('getBatchStatus',{ batch:b },function(e2,d2){
-          if(S.launch!==L) return;
+        L.batch=b; if(L.inst===undefined){ Monitor.selectMonBatch(b); }
+        call(L,'getBatchStatus',{ batch:b },function(e2,d2){
+          if(!alive(L)) return;
           var ids=((d2&&d2.rows)||[]).filter(function(r){ return r && r.logSysId && (r.status||'queued')==='queued'; })
                                        .map(function(r){ return r.logSysId; });
           if(e2 || (d2&&d2.error) || !ids.length){
             finishLaunch(L, 'The server created the batch after the browser stopped waiting, so nothing was launched. Check the batch in the Monitor before launching again.');
             return;
           }
-          ajax('failRows',{ log_sys_ids:ids.join(','), reason:'batch_timeout' },function(e3,d3){
-            if(S.launch!==L) return;
+          call(L,'failRows',{ log_sys_ids:ids.join(','), reason:'batch_timeout' },function(e3,d3){
+            if(!alive(L)) return;
             finishLaunch(L, (e3 || !d3 || d3.error)
               ? 'The server created the batch after the browser stopped waiting, so nothing was launched. Check the batch in the Monitor before launching again.'
               : 'The server created the batch after the browser stopped waiting, so nothing was launched. Its applications are marked failed: launch them again from the Wizard.');
@@ -1923,8 +1968,10 @@ html,body{background:#f5f5f7;margin:0}
     }
 
     function createBatchFor(L, apps, prev){
-      ajax('createBatch',{ apps: JSON.stringify(apps) }, function(e,d){
-        if(S.launch!==L) return;
+      var params={ apps: JSON.stringify(apps) };
+      if(L.fleetRun){ params.fleet_run=L.fleetRun; }
+      call(L,'createBatch',params, function(e,d){
+        if(!alive(L)) return;
         if(e==='timeout'){ recoverBatch(L, prev); return; }
         // Righe non accodate dal server (tetto, app non piu' aggiornabile,
         // gia' in installazione, insert fallita): non vengono lanciate.
@@ -1939,7 +1986,7 @@ html,body{background:#f5f5f7;margin:0}
           finishLaunch(L, 'Error creating batch: '+((d&&d.error)||e||'unknown'));
           return;
         }
-        L.batch=d.batch; Monitor.selectMonBatch(d.batch);
+        L.batch=d.batch; if(L.inst===undefined){ Monitor.selectMonBatch(d.batch); }
         var byApp={}; (d.rows||[]).forEach(function(r){ if(r && r.logSysId){ byApp[r.sysId]=r; } });
         for(var q=0;q<apps.length;q++){
           var r=byApp[apps[q].sysId];
@@ -1953,8 +2000,8 @@ html,body{background:#f5f5f7;margin:0}
     }
 
     function nextLaunch(L){
-      if(S.launch!==L) return;
-      renderLaunch();
+      if(!alive(L)) return;
+      progress(L,'');
       if(L.stopped || !L.queue.length){ finishLaunch(L); return; }
       var item=L.queue.shift();
       (L.remote?launchRemoteOne:launchOne)(L, item, function(){ nextLaunch(L); });
@@ -1968,8 +2015,8 @@ html,body{background:#f5f5f7;margin:0}
         L.errors.push({ key:item.logSysId, kind:kind, name:item.app.name, scope:item.app.scope, target:item.app.latest, message:message });
       }
       function unverified(message){ L.unverified++; note('unverified', message+' It is not sent again: the Monitor checks it.'); done(); }
-      ajax('launchRemote',{ log_sys_id:item.logSysId }, function(e,d,env){
-        if(S.launch!==L) return;
+      call(L,'launchRemote',{ log_sys_id:item.logSysId }, function(e,d,env){
+        if(!alive(L)) return;
         if(!env){ unverified('No answer from the server: '+e+'.'); return; }
         d=d||{};
         if(env.ok && d.launched){ L.triggered++; done(); return; }
@@ -1996,6 +2043,7 @@ html,body{background:#f5f5f7;margin:0}
     function finishLaunch(L, msg){
       if(!L.running) return;
       L.running=false;
+      if(S.launch && S.launch.lanes){ L.msg=msg||''; finishLane(); return; }
       setLaunching(false);
       renderLaunch(msg||'');
       Render.announce(msg || ('Launch finished: '+L.triggered+' of '+L.total+' installs launched'+(L.failed?(', '+L.failed+' failed to launch'):'')+'.'));
@@ -2003,6 +2051,18 @@ html,body{background:#f5f5f7;margin:0}
       // Se tutto è partito, vai diretto al Monitor. Se qualcosa non è partito,
       // resta qui: i motivi sono su questa schermata e vanno letti.
       if(L.batch && !L.failed && !L.skipped && !L.notQueued && !L.unlinked && !L.unverified && !L.stopped){ Monitor.openMonitor(L.batch); }
+    }
+
+    // Fine di una coda del fleet run: l'app si sblocca quando sono finite tutte.
+    function finishLane(){
+      var lanes=S.launch.lanes;
+      if(lanes.some(function(l){ return l.running; })){ renderFleet(); return; }
+      setLaunching(false);
+      renderFleet();
+      var done=0, total=0;
+      lanes.forEach(function(l){ done+=l.triggered; total+=l.total; });
+      Render.announce('Launch finished: '+done+' of '+total+' installs launched on '+plural(lanes.length,'instance','instances')+'.');
+      $('launch-actions').style.display='flex';
     }
 
     function launchOne(L, item, done){
@@ -2022,8 +2082,8 @@ html,body{background:#f5f5f7;margin:0}
         failTrigger(L, item, ctl, 'The install took too long to launch (no answer within 120 seconds).', advance, 'launch_timeout');
       }, LAUNCH_WATCHDOG_MS);
       var fin=function(){ clearTimeout(guard); advance(); };
-      ajax('claimRow',{ log_sys_id:item.logSysId }, function(e,c,env){
-        if(ctl.aborted || S.launch!==L) return;
+      call(L,'claimRow',{ log_sys_id:item.logSysId }, function(e,c,env){
+        if(ctl.aborted || !alive(L)) return;
         var refused=!!(env && env.code==='conflict');
         if(!refused && (e || !c)){ failTrigger(L, item, ctl, 'The row could not be reserved for launch: '+(e||'no answer from the server'), fin, 'reserve_failed'); return; }
         if(refused){
@@ -2126,14 +2186,14 @@ html,body{background:#f5f5f7;margin:0}
       var tries=0;
       function linked(){ if(ctl.aborted) return; ctl.aborted=true; ctl.settled=true; L.triggered++; done(); }
       function attempt(){
-        ajax('attachWorker',{ log_sys_id:item.logSysId, progress_id:pid }, function(e,d,env){
+        call(L,'attachWorker',{ log_sys_id:item.logSysId, progress_id:pid }, function(e,d,env){
           if(ctl.aborted) return;
           if(!e){ linked(); return; }
           // La riga ha gia' un pid (trovato da findLaunch): e' collegata.
           if(env && env.code==='conflict' && d && d.reason==='different worker'){ linked(); return; }
           tries++;
-          if(tries<ATTACH_TRIES){ renderLaunch('Recording the install on its row… (retry '+tries+'/'+(ATTACH_TRIES-1)+')'); setTimeout(attempt, 1500*tries); return; }
-          ajax('findLaunch',{ log_sys_id:item.logSysId }, function(e2,f){
+          if(tries<ATTACH_TRIES){ progress(L,'Recording the install on its row… (retry '+tries+'/'+(ATTACH_TRIES-1)+')'); setTimeout(attempt, 1500*tries); return; }
+          call(L,'findLaunch',{ log_sys_id:item.logSysId }, function(e2,f){
             if(ctl.aborted) return;
             if(!e2 && f && f.found){ linked(); return; }
             unlinkedLaunch(L, item, ctl, done);
@@ -2157,8 +2217,8 @@ html,body{background:#f5f5f7;margin:0}
     // Risposta persa: la POST puo' essere stata accettata. Si chiede al server
     // prima di ripeterla; se il server non risponde non si ripete alla cieca.
     function afterLostResponse(L, item, ctl, done, attempt, msg, withOffering, offeringId){
-      renderLaunch('Checking whether the install was accepted…');
-      ajax('findLaunch',{ log_sys_id:item.logSysId }, function(e,f){
+      progress(L,'Checking whether the install was accepted…');
+      call(L,'findLaunch',{ log_sys_id:item.logSysId }, function(e,f){
         if(ctl.aborted || L.stopped) return;
         if(!e && f && f.found){ ctl.settled=true; L.triggered++; done(); return; }
         if(e || !f || f.ok===false || f.unknown){
@@ -2172,7 +2232,7 @@ html,body{background:#f5f5f7;margin:0}
     function retryOrFail(L, item, ctl, done, attempt, msg, status, withOffering, offeringId){
       var MAX=8;
       if(attempt<MAX){
-        renderLaunch('Waiting for the CICD queue… (retry '+(attempt+1)+'/'+MAX+')');
+        progress(L,'Waiting for the CICD queue… (retry '+(attempt+1)+'/'+MAX+')');
         setTimeout(function(){ fire(L, item, ctl, done, attempt+1, !!withOffering, offeringId||null); }, 2000 + attempt*800);
       } else {
         failTrigger(L, item, ctl, 'Still rejected after '+MAX+' retries — ' + msg, done, 'retries_exhausted', status);
@@ -2189,7 +2249,7 @@ html,body{background:#f5f5f7;margin:0}
       for(var i=0;i<L.queue.length;i++){ ids.push(L.queue[i].logSysId); }
       var n=ids.length;
       L.queue=[];
-      ajax('failRows',{ log_sys_ids:ids.join(','), reason:'session_expired' }, function(e,d){
+      call(L,'failRows',{ log_sys_ids:ids.join(','), reason:'session_expired' }, function(e,d){
         L.failed+=n;
         L.errors.push({ key:'session', kind:'session', name:plural(n,'application','applications')+' not launched', scope:'', target:'',
                         message:SESSION_MSG+(e?(' (The rows could not be updated: '+e+'. They time out by themselves.)'):'') });
@@ -2209,14 +2269,57 @@ html,body{background:#f5f5f7;margin:0}
       var err={ key:item.logSysId || ('e'+L.errors.length), kind:'failed', name:(item.app&&item.app.name)||'(unknown application)',
                 scope:(item.app&&item.app.scope)||'', target:(item.app&&item.app.latest)||'', message:message };
       L.errors.push(err);
-      ajax('failRow',{ log_sys_id:item.logSysId, reason:reason||'launch_failed', http_status:(status||'') }, function(e,d,env){
+      call(L,'failRow',{ log_sys_id:item.logSysId, reason:reason||'launch_failed', http_status:(status||'') }, function(e,d,env){
         if(env && env.code==='conflict' && d && d.status){ err.message+=' (On the server the row was already '+d.status+', so it was left as is.)'; }
         done();
       });
     }
 
     // msg e' testo semplice: viene sempre escapato.
+    // Vista del fleet run: una scheda per istanza, motivi sempre visibili.
+    function renderFleet(){
+      var lanes=(S.launch&&S.launch.lanes)||[], busy=S.launching;
+      var cards=lanes.map(function(L){
+        var processed=L.triggered+L.failed+L.skipped+L.unverified;
+        var pct=L.total? Math.min(100, Math.round((processed/L.total)*100)):0;
+        var bits=[];
+        if(L.failed){ bits.push(L.failed+' failed to launch'); }
+        if(L.skipped){ bits.push(L.skipped+' skipped'); }
+        if(L.notQueued){ bits.push(L.notQueued+' not queued'); }
+        if(L.unlinked){ bits.push(L.unlinked+' to be checked'); }
+        if(L.unverified){ bits.push(L.unverified+' not confirmed'); }
+        var errs=L.errors.map(function(e){
+          return h('<li><strong>{}</strong> — {}</li>', e.name, e.message);
+        }).join('');
+        return h('<div class="card npu-lane"><div class="card-body">'
+          + '<div style="font-size:15px;font-weight:600;margin-bottom:8px">{} · {}{}</div>'
+          + '<div class="prog-wrap" role="progressbar" aria-label="Launch progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{}"><div class="prog-bar" style="width:{}%"></div></div>'
+          + '{}{}{}</div></div>',
+            L.target, (L.running?'Launching… '+processed:'Launched '+L.triggered)+' / '+L.total,
+            bits.length?(' · '+bits.join(' · ')):'',
+            raw(pct), raw(pct),
+            raw(L.msg?h('<div class="npu-fc-sub" style="margin-top:8px">{}</div>', L.msg):''),
+            raw(errs?h('<ul class="npu-lane-err">{}</ul>', raw(errs)):''),
+            raw((!busy && L.batch)?h('<div class="mt16"><button class="btn btn-secondary btn-sm" data-inst="{}" data-batch="{}">Open in Monitor</button></div>', L.inst, L.batch):''));
+      }).join('');
+      var body=$('launch-body');
+      body.innerHTML=h('<div class="info-box">{}</div>{}',
+        busy?'Installs run in parallel across instances and one at a time on each. Keep this tab open until every instance has finished launching.'
+            :'Launching is complete: the installs continue on each instance and are tracked on its Monitor.', raw(cards));
+      body.onclick=function(ev){
+        var b=ev.target.closest?ev.target.closest('[data-batch]'):null;
+        if(b){ Fleet.enter(b.getAttribute('data-inst'), b.getAttribute('data-batch')); }
+      };
+      $('launch-monitor').style.display='none';
+    }
+
+    // msg e' testo semplice: viene sempre escapato.
     function renderLaunch(msg){
+      if(S.launch && S.launch.lanes){
+        S.launch.lanes.forEach(function(l){ if(l.running && msg){ l.msg=msg; } });
+        renderFleet(); return;
+      }
+      $('launch-monitor').style.display='';
       var L=S.launch||{ total:0, triggered:0, failed:0, skipped:0, notQueued:0, errors:[], whyOpen:{} };
       var processed=L.triggered+L.failed+L.skipped+(L.unverified||0);
       var pct=L.total? Math.min(100, Math.round((processed/L.total)*100)):0;
@@ -2297,7 +2400,7 @@ html,body{background:#f5f5f7;margin:0}
       };
     }
 
-    return { startInstalls:startInstalls };
+    return { startInstalls:startInstalls, startFleet:startFleet };
   })();
 
   // ---- Monitor: Vista Monitor. ----
@@ -3350,6 +3453,8 @@ html,body{background:#f5f5f7;margin:0}
     function render(){
       var box=$('fleet-body'); if(!box){ return; }
       var body='<div class="loading"><div class="spinner"></div> Loading the fleet&#8230;</div>';
+      var launch=(S.launching && S.launch && S.launch.lanes)
+        ? '<div class="info-box">A fleet run is being launched. <button class="link-btn" id="fleet-launch">Show it</button></div>' : '';
       if(data){
         var cards=data.instances.map(cardHtml).join('');
         body=h('<div class="npu-fleet-grid">{}</div>{}', raw(cards), raw(activity()));
@@ -3358,8 +3463,8 @@ html,body{background:#f5f5f7;margin:0}
         + '<button class="btn btn-primary" id="fleet-refresh">Refresh all</button>'
         + '<button class="btn btn-secondary" id="fleet-matrix">Version matrix</button>'
         + '<button class="btn btn-secondary" id="fleet-add">Add instance</button>'
-        + '</div>{}{}{}',
-          raw(error?h('<div class="alert alert-danger" role="alert"><div>{}</div></div>', error):''),
+        + '</div>{}{}{}{}',
+          raw(launch), raw(error?h('<div class="alert alert-danger" role="alert"><div>{}</div></div>', error):''),
           raw(notice?h('<div class="alert npu-alert-warn" role="alert"><div>{}</div></div>', notice):''),
           raw(body));
     }
@@ -3372,6 +3477,7 @@ html,body{background:#f5f5f7;margin:0}
         if(b){
           if(b.disabled){ return; }
           if(b.id==='fleet-refresh'){ refreshAll(); return; }
+          if(b.id==='fleet-launch'){ Router.showView('wizard3'); return; }
           if(b.id==='fleet-matrix'){ if(data){ Matrix.open(data.instances); } return; }
           if(b.id==='fleet-add'){ $('tab-instances').click(); return; }
           var r=b.getAttribute('data-read'); if(r!==null){ notice=''; read(r); return; }
@@ -3384,14 +3490,14 @@ html,body{background:#f5f5f7;margin:0}
       };
     }
 
-    return { init:init, start:start, open:open, sync:load, refreshAll:refreshAll, visible:onVisible };
+    return { init:init, start:start, open:open, sync:load, refreshAll:refreshAll, visible:onVisible, enter:enter };
   })();
 
   // ---- Matrix: matrice delle versioni, una colonna per istanza (spec v2 H5), letta a richiesta. ----
   Matrix = (function(){
     var $=Render.$, plural=Render.plural; var ajax=Api.ajax; var h=Render.h, raw=Render.raw;
     var PARALLEL=3;
-    var list=[], cols={}, hidden={}, mode='updatable', seq=0, waiting=[], running=0;
+    var list=[], cols={}, hidden={}, mode='updatable', seq=0, waiting=[], running=0, picked={}, planning=false, notice='';
 
     function open(instances){
       list=instances.map(function(c){ return { id:c.id, name:c.name }; });
@@ -3402,7 +3508,7 @@ html,body{background:#f5f5f7;margin:0}
     // Una lettura per istanza, al massimo PARALLEL insieme. Le risposte di un
     // caricamento precedente sono ignorate.
     function reload(){
-      seq++; cols={}; running=0;
+      seq++; cols={}; running=0; picked={}; planning=false; notice='';
       waiting=list.map(function(c){ return c.id; });
       next();
       render();
@@ -3461,6 +3567,121 @@ html,body{background:#f5f5f7;margin:0}
       return h('<td>{}</td>', a.version);
     }
 
+    // Chiavi aggiornabili su almeno una colonna visibile.
+    function canUpdate(key, columns){
+      return columns.some(function(c){ var col=cols['i'+c.id]; return !!(col && col.apps[key] && col.apps[key].update); });
+    }
+    // Il fleet run riguarda le colonne visibili: per ognuna le app spuntate che li' hanno un update.
+    function targets(){
+      return shown().map(function(c){
+        var col=cols['i'+c.id];
+        var scopes=(col && !col.error)?Object.keys(picked).filter(function(k){ return col.apps[k] && col.apps[k].update; })
+                                                        .map(function(k){ return k.slice(2); }):[];
+        return { id:c.id, name:c.name, scopes:scopes, excluded:(col && col.error)?col.error:'' };
+      });
+    }
+
+    // Prima della conferma, per ogni istanza (decisione E): l'istanza risponde? le
+    // versioni sono le sue (M2), con il suo impatto; coda bloccata = avviso.
+    function prepare(){
+      if(planning || S.launching || !Object.keys(picked).length){ return; }
+      var all=targets(), mine=seq;
+      var plan=all.filter(function(t){ return t.scopes.length; });
+      var excluded=all.filter(function(t){ return t.excluded; });
+      if(!plan.length){ return; }
+      planning=true; notice=''; render();
+      var left=plan.length;
+      function one(t){
+        var id=t.id;
+        function out(reason){ t.excluded=reason; settle(); }
+        function settle(){ left--; if(!left && mine===seq){ confirmFleet(plan, excluded); } }
+        ajax('getUpdatableApps',{ instance:id },function(e,d){
+          if(mine!==seq){ return; }
+          if(e || !d || !d.apps){ out(e||'no data'); return; }
+          var busy={}; (d.inFlight||[]).forEach(function(x){ busy[x.appId]=true; });
+          var byScope={}; d.apps.forEach(function(a){ byScope['s:'+a.scope]=a; });
+          t.apps=[]; t.skipped=[];
+          t.scopes.forEach(function(sc){
+            var a=byScope['s:'+sc];
+            if(!a){ t.skipped.push(sc+': no update available any more'); return; }
+            if(busy[a.sysId]){ t.skipped.push(a.name+': already being installed'); return; }
+            t.apps.push({ sysId:a.sysId, name:a.name, scope:a.scope, current:a.current, latest:a.latest });
+          });
+          if(!t.apps.length){ out(t.skipped.join('; ')); return; }
+          t.apps.sort(Render.byNameAsc);
+          var scopes=t.apps.map(function(a){ return a.scope; });
+          ajax('getUpdateImpact',{ instance:id, scopes:scopes.join(',') },function(e2,imp){
+            if(mine!==seq){ return; }
+            var failed=!!(e2 || !imp || imp.error), set={};
+            scopes.forEach(function(sc){ set[sc]=true; });
+            t.impactFailed=failed;
+            t.union=failed?[]:Wizard.impactUnion(imp, set);
+            t.apps.forEach(function(a){
+              var snap={};
+              if(!failed){ Wizard.impactListFor(imp, a.scope).forEach(function(x){ snap[x.scope]=x.current; }); }
+              a.depVersions=snap;
+            });
+            ajax('getQueueHealth',{ instance:id },function(e3,q){
+              if(mine!==seq){ return; }
+              t.queue=(!e3 && q && q.status)||'unavailable';
+              settle();
+            });
+          });
+        });
+      }
+      plan.forEach(one);
+    }
+
+    function planHtml(t){
+      var rows=t.apps.map(function(a){
+        return h('<div class="impact-row"><span class="impact-name">{}</span><span class="impact-ver">{} &#8594; {}</span></div>', a.name, a.current, a.latest);
+      }).join('');
+      var more=t.union.map(function(a){
+        return h('<div class="impact-row"><span class="impact-name">{}</span><span class="impact-ver">{} &#8594; {}</span></div>', a.name, a.current, a.target);
+      }).join('');
+      return h('<div class="confirm-union npu-cf-inst"><strong>{}</strong> — {} selected'
+        + '<details><summary>Show applications</summary>{}</details>{}{}{}{}</div>',
+          t.name, plural(t.apps.length,'application','applications'), raw(rows),
+          raw(t.union.length?h('<div><strong>{}</strong> more {} will be updated as a result.<details><summary>Show applications</summary>{}</details></div>',
+              t.union.length, t.union.length===1?'application':'applications', raw(more)):''),
+          raw(t.impactFailed?'<div class="alert alert-danger" role="alert"><div>The dependency impact could not be computed &#8212; other applications may be updated too.</div></div>':''),
+          raw(t.queue==='blocked'?'<div class="alert npu-alert-warn" role="alert"><div>The install queue of this instance is blocked: these installs may wait.</div></div>':''),
+          raw(t.skipped.length?h('<div class="npu-fc-sub">Left out: {}</div>', t.skipped.join('; ')):''));
+    }
+
+    function confirmFleet(plan, excluded){
+      planning=false;
+      var ready=plan.filter(function(t){ return !t.excluded; });
+      var out=excluded.concat(plan.filter(function(t){ return t.excluded; }));
+      // Le risposte arrivano dopo: se l'utente ha lasciato la matrice non si apre nulla.
+      if(Router.activeView()!=='matrix' || $('modal-back')){ render(); return; }
+      if(!ready.length){
+        notice='Nothing can be launched. '+out.map(function(t){ return t.name+': '+t.excluded; }).join(' · ');
+        render(); return;
+      }
+      render();
+      var n=0; ready.forEach(function(t){ n+=t.apps.length; });
+      var remote=ready.some(function(t){ return !!t.id; });
+      var skippedHtml=out.map(function(t){
+        return h('<div class="alert npu-alert-warn" role="alert"><div><strong>{}</strong> is excluded: {}</div></div>', t.name, t.excluded);
+      }).join('');
+      Render.confirmModal({
+        title: 'Install '+plural(n,'update','updates')+' on '+plural(ready.length,'instance','instances')+'?',
+        bodyHtml: h('Installs run in parallel across instances and one at a time on each, and cannot be undone. Keep this tab open until launching finishes.{}',
+          raw(remote?'<br/><br/>Remote instances are updated by the <strong>service user</strong> of their credential alias, this instance with your session.':'')),
+        extraHtml: ready.map(planHtml).join('')+skippedHtml,
+        confirmLabel: 'Install '+n,
+        cancelLabel: 'Review selection',
+        wide: true,
+        opener: $('mx-update'),
+        onConfirm: function(){
+          picked={};
+          Launch.startFleet(ready.map(function(t){ return { id:t.id, name:t.name, apps:t.apps }; }),
+            'f_'+Date.now().toString(36)+Math.floor(Math.random()*1679616).toString(36));
+        }
+      });
+    }
+
     function option(value, label){
       return h('<option value="{}"{}>{}</option>', value, raw(mode===value?' selected':''), label);
     }
@@ -3481,24 +3702,33 @@ html,body{background:#f5f5f7;margin:0}
       var all=rows(columns);
       var table='';
       if(all.length){
+        var pickable=all.filter(function(r){ return canUpdate(r.key, columns); });
+        var allOn=pickable.length>0 && pickable.every(function(r){ return picked[r.key]; });
         var head=columns.map(function(c){ return h('<th scope="col">{}</th>', c.name); }).join('');
         var body=all.map(function(r){
-          return h('<tr><td><strong>{}</strong><div class="npu-mx-scope">{}</div></td>{}</tr>',
+          return h('<tr><td class="npu-mx-check">{}</td><td><strong>{}</strong><div class="npu-mx-scope">{}</div></td>{}</tr>',
+            raw(canUpdate(r.key, columns)?h('<input type="checkbox" data-app="{}" aria-label="Select {}"{}/>', r.key, r.name, raw(picked[r.key]?' checked':'')):''),
             r.name, r.scope, raw(columns.map(function(c){ return cell(c, r.key); }).join('')));
         }).join('');
-        table=h('<div class="card"><div class="tbl-wrap"><table class="npu-mx"><thead><tr><th scope="col">Application</th>{}</tr></thead><tbody>{}</tbody></table></div></div>',
-          raw(head), raw(body));
+        table=h('<div class="card"><div class="tbl-wrap"><table class="npu-mx"><thead><tr><th class="npu-mx-check"><input type="checkbox" data-all="1" aria-label="Select all applications"{}{}/></th><th scope="col">Application</th>{}</tr></thead><tbody>{}</tbody></table></div></div>',
+          raw(allOn?' checked':''), raw(pickable.length?'':' disabled'), raw(head), raw(body));
       } else if(!loading){
         table='<div class="card"><div class="empty">No application matches these filters.</div></div>';
       }
+      // Conteggio sulle colonne visibili: cambiarle cambia cosa parte.
+      var tg=targets().filter(function(t){ return t.scopes.length; }), installs=0;
+      tg.forEach(function(t){ installs+=t.scopes.length; });
+      var go=planning?'Checking the instances…':(installs?('Install '+plural(installs,'update','updates')+' on '+plural(tg.length,'instance','instances')):'Install updates');
       box.innerHTML=h('<div class="top-actions">'
+        + '<button class="btn btn-primary" id="mx-update"{}>{}</button>'
         + '<button class="btn btn-secondary" id="mx-back">Back to fleet</button>'
         + '<button class="btn btn-secondary" id="mx-reload">Reload</button>'
         + '</div>'
         + '<div class="filter-bar"><label class="npu-mx-pick">Show <select class="search" id="mx-mode">{}{}{}</select></label>{}</div>'
         + '{}{}<p class="npu-fc-sub">{}</p>{}',
+          raw((planning || loading || S.launching || !installs)?' disabled':''), go,
           raw(option('updatable','Only updatable')), raw(option('differences','Only differences')), raw(option('all','All applications')),
-          raw(picks), raw(warnings),
+          raw(picks), raw(warnings+(notice?h('<div class="alert npu-alert-warn" role="alert"><div>{}</div></div>', notice):'')),
           raw(loading?'<div class="loading"><div class="spinner"></div> Reading the instances&#8230;</div>':''),
           plural(all.length,'application','applications'), raw(table));
     }
@@ -3507,13 +3737,21 @@ html,body{background:#f5f5f7;margin:0}
       $('matrix-body').onclick=function(e){
         var b=e.target.closest && e.target.closest('button'); if(!b){ return; }
         if(b.id==='mx-back'){ Fleet.open(); return; }
-        if(b.id==='mx-reload'){ reload(); }
+        if(b.id==='mx-reload'){ reload(); return; }
+        if(b.id==='mx-update' && !b.disabled){ prepare(); }
       };
       $('matrix-body').onchange=function(e){
         var t=e.target;
         if(t.id==='mx-mode'){ mode=t.value; render(); return; }
+        var app=t.getAttribute('data-app');
+        if(app!==null && app!==undefined){ if(t.checked){ picked[app]=true; } else { delete picked[app]; } render(); return; }
+        if(t.getAttribute('data-all')){
+          var columns=shown();
+          rows(columns).forEach(function(r){ if(!canUpdate(r.key, columns)){ return; } if(t.checked){ picked[r.key]=true; } else { delete picked[r.key]; } });
+          render(); return;
+        }
         var id=t.getAttribute('data-col');
-        if(id!==null){ hidden['i'+id]=!t.checked; render(); }
+        if(id!==null && id!==undefined){ hidden['i'+id]=!t.checked; render(); }
       };
     }
 
