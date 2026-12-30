@@ -208,7 +208,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
     //      fuori da Now Plugin Updater).
     activeBatch: function() {
         if (this._instanceId()) { return this._activeRemoteBatch(); }
-        var running = this._reconciler().liveInstallWorkers('running');
+        var running = this._reconciler().runningInstalls();
         var gr;
         if (running.length > 0) {
             gr = new GlideRecord(this.LOG_TABLE);

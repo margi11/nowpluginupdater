@@ -155,7 +155,7 @@ NPUFleet.prototype = Object.extendsObject(NPUBase, {
         var running, queue;
         try {
             var m = new NPUBase(id ? new NPURemoteAdapter(id) : null, { mods: {}, states: null });
-            running = m._reconciler().liveInstallWorkers('running').length;
+            running = m._reconciler().runningInstalls().length;
             try { queue = m._queueHealth().health(false); }
             catch (qe) { queue = { status: 'unavailable', waiting: 0 }; }
         } catch (e) {

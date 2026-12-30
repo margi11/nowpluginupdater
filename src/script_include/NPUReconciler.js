@@ -520,14 +520,21 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
     // quelli il cui tracker radice (stesso sys_id) e' Failed o Cancelled. Stessa
     // regola di _opState: con il tracker radice chiuso vale il tracker.
     // Un worker senza tracker resta attivo.
-    liveInstallWorkers: function(states) {
-        var ids = this.adapter.installWorkers(this.CICD_WORKER, states, 200);
+    liveInstallWorkers: function(states, workerName) {
+        var ids = this.adapter.installWorkers(workerName || this.CICD_WORKER, states, 200);
         if (!ids.length) { return ids; }
         var ts = this._trackerStates();
         var dead = this.adapter.closedTrackers(ids, ts.v.failed + ',' + ts.v.cancelled);
         var out = [];
         for (var i = 0; i < ids.length; i++) { if (!dead.hasOwnProperty(ids[i])) { out.push(ids[i]); } }
         return out;
+    },
+
+    // Installazioni in corso adesso, per i soli conteggi (KPI Installing e card
+    // di flotta): anche quelle lanciate con batch/install. Un batch con piu' app
+    // conta 1. inFlightApps e i timeout del monitor non usano questa lista.
+    runningInstalls: function() {
+        return this.liveInstallWorkers('running').concat(this.liveInstallWorkers('running', this.CICD_BATCH_WORKER));
     },
 
     // Stato combinato worker + tracker radice di un'operazione, o null se

@@ -481,7 +481,7 @@ console.log('\nN06 — batch opened by the Installing KPI');
 var ME = '6816f79cc0a8016401c5a33be04be441', OTHER = 'bbbb0000000000000000000000000002';
 function active(running) {
     var shared = { mods: {}, states: null };
-    shared.mods.reconciler = { liveInstallWorkers: function() { return running || []; } };
+    shared.mods.reconciler = { runningInstalls: function() { return running || []; } };
     return new NPUInstallLog(undefined, shared).activeBatch().data;
 }
 function lrow(batch, status, user, started, pid) {
@@ -2005,6 +2005,19 @@ test('3.4 live: no batch, hidden page or another view: no calls; visible again r
     x.f.visible(); eq(x.sent.length, 1);
     x.doc.hidden = false; x.f.visible(); eq(x.of('getFleet').length, 2); x.sent[1].cb(null, r); eq(x.pending()[0].ms, 15000);
     x.go('monitor'); fire(x); eq(x.sent.length, 2); eq(x.pending().length, 0);
+});
+test('3.10 live: a queue left busy, waiting or installing is read until it settles; blocked or unreadable is not', function() {
+    var snap = function(o) { var s = {}; for (var k in SNAP_OK) { s[k] = SNAP_OK[k]; } for (var j in o) { s[j] = o[j]; } return s; };
+    var x = fleetSandbox({ view: 'fleet' });
+    x.f.sync(); x.sent[0].cb(null, { remoteCount: 5, liveSeconds: 20, instances: [
+        fleetCard('', SNAP_OK), fleetCard('i1', snap({ queueStatus: 'busy' })), fleetCard('i2', snap({ queueWaiting: 2 })),
+        fleetCard('i3', snap({ installsRunning: 1 })), fleetCard('i4', snap({ queueStatus: 'blocked', queueWaiting: 3 })),
+        fleetCard('i5', snap({ status: 'unreachable', queueStatus: 'busy' })) ] });
+    fire(x);
+    eq(x.of('refreshLive').map(function(c) { return c.params.instance; }).join(','), 'i1,i2,i3');
+    x.of('refreshLive').forEach(function(c) { c.cb(null, {}); });
+    x.of('getFleet')[1].cb(null, { remoteCount: 1, instances: [fleetCard('i1', SNAP_OK)] });
+    eq(x.pending().length, 0, 'settled: the loop stops');
 });
 function matrixSandbox() {
     var els = {}, sent = [], view = 'fleet';
@@ -3733,6 +3746,15 @@ test('2.6 installs running on the target; log rows of the console and of the tar
     eq(remote.join(','), 'aaaa00000000000000000000000000b2:log,' + APP + ':platform', 'remote view');
     var local = new NPUCatalog().inFlightApps().map(function(x) { return x.appId + ':' + x.source; });
     eq(local.join(','), 'aaaa00000000000000000000000000a1:log,' + APP + ':platform', 'local view');
+});
+test('3.10 batch install workers count as running installs, not as apps in flight', function() {
+    var id = remoteTarget();
+    put('sys_progress_worker', { sys_id: OP, name: 'CICDBatchInstallService$CICDBatchInstallWorker', state: 'running' });
+    var remote = new NPUCatalog(new NPURemoteAdapter(id));
+    eq(remote.instanceInfo().installsRunning, 1, 'target');
+    eq(new NPUCatalog().instanceInfo().installsRunning, 1, 'local');
+    eq(remote.inFlightApps().length, 0);
+    var a = new NPUInstallLog().activeBatch().data; eq(a.batch, ''); eq(a.external, true);
 });
 test('2.6 instance info: build tag from glide.war, no database, values of the target', function() {
     var id = remoteTarget();

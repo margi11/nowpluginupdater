@@ -57,7 +57,7 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
         // Installs actually running NOW (CICD worker state = running) — Home "In Progress" KPI.
         // Non contano i worker la cui operazione radice e' gia'
         // Failed/Cancelled (per esempio dopo il rilascio di un'operazione bloccata).
-        info.installsRunning = this._reconciler().liveInstallWorkers('running').length;
+        info.installsRunning = this._reconciler().runningInstalls().length;
 
         // --- Header context (instance identity) ---
         info.instanceName = identity.instanceName;

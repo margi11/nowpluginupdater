@@ -77,6 +77,8 @@ NPUBase.prototype = {
     LOG_TABLE:       'u_plugin_updater_install_log',
     BATCH_TABLE:     'u_plugin_updater_batch',
     CICD_WORKER:     'CICDAppRepoService$CICDInstallWorker',
+    // Worker di POST /api/sn_cicd/app/batch/install (lancio remoto).
+    CICD_BATCH_WORKER: 'CICDBatchInstallService$CICDBatchInstallWorker',
     QH_SUBJECT:      'sys.applifecycle.operation',
     // Un'operazione ancora Pending senza aggiornamenti da piu' di queste
     // ore e' considerata morta: la coda NowMQ scade dopo circa 3 giorni (spec v1
