@@ -49,12 +49,12 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
 
     // ---- istanza di destinazione (AR1) ----
     // Ogni metodo accetta `instance` (vuoto = istanza locale). Solo quelli di
-    // REMOTE_METHODS (letture, passo 2.6) lavorano su un'altra istanza; per gli altri
+    // REMOTE_METHODS (letture 2.6, batch e lancio 2.7) lavorano su un'altra istanza; per gli altri
     // un valore non vuoto e' rifiutato: non si deve mai eseguire in locale una
     // richiesta destinata a un'altra istanza. I metodi del registro lavorano sulla
     // console, e per testInstance `instance` e' il target.
     REGISTRY_METHODS: { listInstances: true, testInstance: true },
-    REMOTE_METHODS:   { getHomeData: true, getUpdatableApps: true, getUpdateImpact: true },
+    REMOTE_METHODS:   { getHomeData: true, getUpdatableApps: true, getUpdateImpact: true, createBatch: true, launchRemote: true },
 
     // Controlla l'istanza PRIMA di leggere (registro, allow-list, alias) e prepara
     // l'adapter remoto. Restituisce null o il risultato di rifiuto.
@@ -200,6 +200,13 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
             if (apps === null || typeof apps !== 'object' || typeof apps.length !== 'number') { return this._errRes('bad_request', 'apps must be an array', { skipped: [] }); }
             return this._log().createBatch(apps);
         });
+    },
+
+    // launchRemote — params: instance, log_sys_id. Installa su un'istanza remota la
+    // riga di un suo batch: la POST la fa il server, una sola volta. data
+    // { launched: true|false|null, planId?, unverified? }.
+    launchRemote: function() {
+        return this._run('launchRemote', function() { return this._log().launchRemote(this._p('log_sys_id')); });
     },
 
     getMyLatestBatch: function() {

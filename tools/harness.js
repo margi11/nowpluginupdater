@@ -3210,6 +3210,7 @@ function fakeMatch(r, query) {
             if (!c || c.indexOf('ORDERBY') === 0) { return true; }
             var m;
             if ((m = c.match(/^([a-z_0-9.]+)ISEMPTY$/))) { return val(r[m[1]]) === ''; }
+            if ((m = c.match(/^([a-z_0-9.]+)LIKE(.*)$/))) { return val(r[m[1]]).indexOf(m[2]) >= 0; }
             if ((m = c.match(/^([a-z_0-9.]+)STARTSWITH(.*)$/))) { return val(r[m[1]]).indexOf(m[2]) === 0; }
             if ((m = c.match(/^([a-z_0-9.]+)IN(.*)$/))) { return m[2].split(',').indexOf(val(r[m[1]])) >= 0; }
             if ((m = c.match(/^([a-z_0-9.]+)>=javascript:gs\.daysAgoStart\((\d+)\)$/))) { return val(r[m[1]]) >= gs.daysAgoStart(+m[2]); }
@@ -3385,6 +3386,174 @@ test('2.6 façade: bad or unusable instance refused before any call; other metho
     var h = ajax('getHomeData', { instance: id });
     ok(h.ok && h.data.infoError && h.data.appsError, 'errors reported'); eq(REST.calls.length, 1, 'getHomeData: one call with a bad password');
     eq(h.data.appData.appsUpToDate, null);
+});
+
+console.log('\n2.7 — remote install: batch, single POST, recovery by the plan marker, local readers');
+var PLAN = 'bbbb0000000000000000000000000001', PROG = 'cccc0000000000000000000000000009', APP2 = 'aaaa0000000000000000000000000002';
+function storeFixture() {
+    [APP, APP2].forEach(function(id, n) {
+        put('sys_store_app', { sys_id: id, name: 'App ' + (n + 1), scope: 'x_' + n, version: '1.0.0', latest_version: '2.0.0',
+            active: 'true', hide_on_ui: 'false', update_available: 'true' });
+    });
+}
+// post: risposta della POST ({status, ...}) o 'ok'. plan: il piano viene creato sul target
+// (anche quando la risposta si perde). search: risposta alla ricerca del piano.
+function installTarget(opt) {
+    opt = opt || {};
+    var posts = [];
+    var id = remoteTarget(function(req) {
+        if (req.method === 'POST' && req.endpoint.indexOf('/api/sn_cicd/app/batch/install') > 0) {
+            var body = JSON.parse(req.body);
+            posts.push({ body: body, timeout: req.timeout });
+            if (opt.plan !== false) { put('sys_batch_install_plan', { sys_id: PLAN, notes: body.notes }); }
+            if (opt.post) { return opt.post; }
+            return { status: 200, body: JSON.stringify({ result: { links: { results: { id: PLAN }, progress: { id: PROG } }, status: '0' } }) };
+        }
+        if (opt.search && req.endpoint.indexOf('sys_batch_install_plan') > 0) { return opt.search; }
+        return fakeTarget(req);
+    });
+    return { id: id, posts: posts };
+}
+function newBatch(t) {
+    var r = ajax('createBatch', { instance: t.id, apps: JSON.stringify([{ sysId: APP }]) });
+    ok(r.ok, r.error);
+    return { key: r.data.batch, row: r.data.rows[0].logSysId };
+}
+function logRow(id) { return table(LOG).filter(function(x) { return x.sys_id === id; })[0]; }
+function launch(t, rowId) { return ajax('launchRemote', { instance: t.id, log_sys_id: rowId }); }
+
+test('2.7 createBatch for a remote instance: versions from the target, instance on rows and batch', function() {
+    storeFixture();
+    var t = installTarget(), b = newBatch(t), r = logRow(b.row);
+    eq(r.u_target_instance, t.id); eq(r.u_previous_version, '1.0.0'); eq(r.u_target_version, '2.0.0'); eq(r.u_app_name, 'App 1'); eq(r.u_status, 'queued');
+    eq(table('u_plugin_updater_batch')[0].u_target_instance, t.id);
+    eq(t.posts.length, 0, 'createBatch never launches');
+});
+test('2.7 a local active row does not block the same app on a remote instance, a remote one does there only', function() {
+    storeFixture();
+    row({ batch: 'b_local', status: 'queued', started: NOW });
+    var t = installTarget(), b = newBatch(t);
+    ok(b.row);
+    eq(ajax('createBatch', { instance: t.id, apps: JSON.stringify([{ sysId: APP }]) }).code, 'conflict');
+});
+test('2.7 launchRemote: one POST with one package and the marker; plan and progress on the row; still queued', function() {
+    storeFixture();
+    var t = installTarget(), b = newBatch(t), r = launch(t, b.row);
+    ok(r.ok, r.error); eq(r.data.launched, true); eq(r.data.planId, PLAN); eq(r.data.attached, true);
+    eq(t.posts.length, 1); eq(t.posts[0].timeout, 30000);
+    var body = t.posts[0].body, p = body.packages[0];
+    eq(body.packages.length, 1); eq(p.id, APP); eq(p.type, 'application'); eq(p.requested_version, '2.0.0'); eq(p.load_demo_data, false);
+    ok(body.notes.indexOf('from demoinstance01 via Now Plugin Updater [npu:' + b.row + ']') > 0, body.notes); eq(p.notes, body.notes);
+    var row0 = logRow(b.row);
+    eq(row0.u_remote_plan, PLAN); eq(row0.u_progress_id, PROG); eq(row0.u_status, 'queued'); eq(row0.u_error_message, '');
+    // Seconda chiamata: nessuna seconda POST.
+    var again = launch(t, b.row); eq(again.code, 'conflict'); eq(again.data.reason, 'already launched'); eq(t.posts.length, 1);
+});
+test('2.7 rejected by the target (400, 401, 403, 409, 429): row failed, server text in the log, one POST', function() {
+    [400, 401, 403, 409, 429].forEach(function(code) {
+        reset(); storeFixture();
+        var t = installTarget({ plan: false, post: { status: code, body: '{"error":{"message":"secret-target-text"}}' } }), b = newBatch(t), r = launch(t, b.row);
+        eq(r.ok, false); eq(r.data.launched, false); eq(r.data.status, code, 'status');
+        var row0 = logRow(b.row);
+        eq(row0.u_status, 'failed', '' + code); eq(row0.u_error_message, 'The remote instance refused the install request (HTTP ' + code + ').');
+        eq(table('u_plugin_updater_batch')[0].u_state, 'failed'); eq(t.posts.length, 1);
+    });
+});
+test('2.7 not sent (alias unusable after the batch): row failed, no POST', function() {
+    storeFixture();
+    var t = installTarget(), b = newBatch(t), a = new NPURemoteAdapter(t.id);
+    a._down = a._error('auth', 'credential not usable');
+    var r = new NPUInstallLog(a).launchRemote(b.row);
+    eq(r.data.launched, false); eq(logRow(b.row).u_status, 'failed'); eq(t.posts.length, 0);
+});
+test('2.7 uncertain answers (timeout, 500, not JSON, 200 without id) with a plan on the target: linked, never re-posted', function() {
+    [{ status: 0, err: 'Read timed out' }, { status: 500, body: '{}' }, { status: 200, body: '<html>x</html>' }, { status: 200, body: '{"result":{}}' }].forEach(function(post) {
+        reset(); storeFixture();
+        var t = installTarget({ post: post }), b = newBatch(t), r = launch(t, b.row);
+        ok(r.ok, post.status + ': ' + r.error); eq(r.data.recovered, true); eq(logRow(b.row).u_remote_plan, PLAN); eq(t.posts.length, 1);
+    });
+});
+test('2.7 uncertain and no plan found (or search failing): unverified, row keeps the claim, a retry only searches', function() {
+    [{ plan: false, post: { status: 0, err: 'Read timed out' } }, { post: { status: 0, err: 'Read timed out' }, search: { status: 403, body: '{}' } }].forEach(function(o) {
+        reset(); storeFixture();
+        var t = installTarget(o), b = newBatch(t), r = launch(t, b.row);
+        eq(r.ok, false); eq(r.data.unverified, true); eq(r.data.launched, null);
+        var row0 = logRow(b.row);
+        eq(row0.u_status, 'queued'); ok(row0.u_error_message.indexOf('Launching: claimed') === 0, row0.u_error_message);
+        var again = launch(t, b.row); eq(again.data.unverified, true); eq(t.posts.length, 1, 'never re-posted');
+    });
+    // Il piano compare dopo: il retry lo collega.
+    reset(); storeFixture();
+    var t = installTarget({ plan: false, post: { status: 0, err: 'Read timed out' } }), b = newBatch(t);
+    launch(t, b.row);
+    put('sys_batch_install_plan', { sys_id: PLAN, notes: t.posts[0].body.notes });
+    var r = launch(t, b.row); ok(r.ok, r.error); eq(logRow(b.row).u_remote_plan, PLAN); eq(t.posts.length, 1);
+});
+test('2.7 a plan of another row is not taken (marker checked on the notes)', function() {
+    storeFixture();
+    var t = installTarget({ plan: false, post: { status: 0, err: 'Read timed out' }, search: { status: 200, body: JSON.stringify({ result: [{ sys_id: PLAN, notes: 'other' }] }) } });
+    var r = launch(t, newBatch(t).row); eq(r.data.unverified, true);
+});
+test('2.7 an Invalid plan is still a 200: the row stays queued for the remote monitor', function() {
+    storeFixture();
+    var t = installTarget(), b = newBatch(t);
+    launch(t, b.row);
+    table('sys_batch_install_plan')[0].state = 'invalid';
+    new NPUReconciler().run('');
+    eq(logRow(b.row).u_status, 'queued');
+});
+test('2.7 two batches of the same app on one instance: only one POST', function() {
+    storeFixture();
+    var t = installTarget(), b = newBatch(t);
+    var other = row({ batch: 'b_other', status: 'queued', started: NOW }); other.u_target_instance = t.id;
+    other.u_error_message = 'Launching: claimed by the browser at ' + NOW + ' UTC';
+    var r = launch(t, b.row); eq(r.data.launched, false); eq(logRow(b.row).u_status, 'failed'); eq(t.posts.length, 0);
+});
+test('2.7 wrong instance, no instance, local row: refused before any write', function() {
+    storeFixture();
+    var t = installTarget(), b = newBatch(t);
+    eq(ajax('launchRemote', { log_sys_id: b.row }).code, 'bad_request');
+    var local = row({ batch: 'b_local', status: 'queued', started: NOW });
+    eq(launch(t, local.sys_id).code, 'bad_request');
+    eq(local.u_error_message, ''); eq(t.posts.length, 0);
+});
+test('2.7 local launch methods refuse remote rows', function() {
+    storeFixture();
+    var t = installTarget(), b = newBatch(t), l = new NPUInstallLog();
+    [l.claimRow(b.row), l.findLaunch(b.row), l.attachWorker(b.row, PROG), l.failRow(b.row, 'launch_failed')].forEach(function(r) {
+        eq(r.code, 'bad_request'); eq(r.error, 'This row belongs to a remote instance.');
+    });
+    eq(l.failRows(b.row, 'session_expired').data.skipped, 1);
+    var r0 = logRow(b.row); eq(r0.u_status, 'queued'); eq(r0.u_error_message || '', ''); eq(r0.u_progress_id || '', '');
+});
+test('2.7 monitor, cancel and local views ignore remote rows', function() {
+    storeFixture();
+    var t = installTarget(), b = newBatch(t);
+    // La console ha gia' la versione target: la riga remota non deve diventare 'complete'.
+    table('sys_store_app').forEach(function(a) { a.version = '2.0.0'; });
+    var res = new NPUReconciler().run(''); eq(res.checked, 0); eq(logRow(b.row).u_status, 'queued');
+    logRow(b.row).u_status = 'failed'; logRow(b.row).u_completed_at = NOW;
+    new NPUReconciler().run(''); eq(logRow(b.row).u_status, 'failed', 're-verify');
+    var l = new NPUInstallLog();
+    eq(l.myLatestBatch().data.batch, ''); eq(l.listBatches().data.batches.length, 0);
+    logRow(b.row).u_status = 'queued';
+    eq(l.activeBatch().data.batch, '');
+    eq(l.batchStatus(b.key).code, 'bad_request');
+    eq(new NPUReconciler().cancelRemaining(b.key).code, 'bad_request');
+});
+test('2.7 a remote row is never the newer row of a local one', function() {
+    app('2.0.0');
+    var a = row({ batch: 'b_a', status: 'failed', pid: 'f0000000000000000000000000000001', msg: 'x', started: '2026-12-21 08:00:00' });
+    var other = row({ batch: 'b_r', status: 'queued', started: '2026-12-21 09:00:00' }); other.u_target_instance = 'ab000000000000000000000000000099';
+    eq(reverify('failed'), 1); eq(get(a).u_status, 'complete');
+});
+test('2.7 rootOperation on a remote instance: newest root operation after the start, else none', function() {
+    var a = new NPURemoteAdapter(remoteTarget());
+    put('sys_execution_tracker', { sys_id: OP, parent: '', type: 'sys.applifecycle.operation', detail_message: 'operation=app_install, app=' + APP,
+        sys_created_on: '2026-12-21 10:00:00' });
+    var at = function(s) { return new ctx.GlideDateTime(s).getNumericValue(); };
+    eq(a.rootOperation(APP, at('2026-12-21 10:01:00'), 'sys.applifecycle.operation').id, OP);
+    eq(a.rootOperation(APP, at('2026-12-21 11:00:00'), 'sys.applifecycle.operation').id, '');
 });
 
 console.log('\n' + (count - failures) + '/' + count + ' passed');

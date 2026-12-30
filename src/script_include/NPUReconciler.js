@@ -218,6 +218,7 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
         g.addQuery('u_completed_at', '>=', recent).addOrCondition('u_status', 'cancelled');
         g.addQuery('u_completed_at', '>=', recent).addOrCondition('u_progress_id', 'ISNOTEMPTY', '');
         if (batchFilter) { g.addQuery('u_session_id', batchFilter); }
+        this._whereInstance(g, this._instanceId());
         g.orderByDesc('u_completed_at');
         g.setLimit(this.REVERIFY_CAP);
         g.query();
@@ -274,6 +275,7 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
         g.addQuery('u_store_app_id', r.appId);
         g.addQuery('sys_id', '!=', r.id);
         g.addQuery('u_started_at', '>', r.started);
+        this._whereInstance(g, r.inst);
         var launched = g.addQuery('u_status', '!=', 'cancelled');
         launched.addOrCondition('u_progress_id', 'ISNOTEMPTY', '');
         g.orderByDesc('u_started_at');
@@ -313,6 +315,7 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
         newer.addQuery('u_store_app_id', r.appId);
         newer.addQuery('sys_id', '!=', r.id);
         newer.addQuery('u_started_at', '>', r.started);
+        this._whereInstance(newer, r.inst);
         newer.setLimit(1);
         newer.query();
         if (newer.hasNext()) { return false; }
@@ -502,6 +505,7 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
     cancelRemaining: function(batch) {
         batch = ('' + (batch || '')).trim();
         if (!batch) { return this._err('bad_request', 'batch required'); }
+        if (this._log().isRemoteBatch(batch)) { return this._err('bad_request', 'Cancel is not available for remote batches yet.'); }
         var rows = this._log().activeRows(batch, 'queued');
         var ops = this.loadOps(this._log().pidsOf(rows));
         var verifyCache = this.loadVersions(this._log().appIdsOf(rows));

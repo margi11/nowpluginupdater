@@ -215,8 +215,7 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
         lg.addNotNullQuery('u_store_app_id');
         // Il log e' della console: solo le righe dell'istanza che si sta guardando
         // (vuoto = locale), altrimenti si mescolano due istanze.
-        if (this.adapter.kind === this.LOCAL_ADAPTER_KIND) { lg.addNullQuery('u_target_instance'); }
-        else { lg.addQuery('u_target_instance', this.adapter.instanceId); }
+        this._whereInstance(lg, this._instanceId());
         lg.setLimit(2000);
         lg.query();
         while (lg.next()) {

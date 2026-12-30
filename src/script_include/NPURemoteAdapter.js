@@ -4,7 +4,8 @@
  * Global, non client-callable. Usato solo dai moduli NPU* tramite this.adapter.
  *
  * Stesso contratto di NPULocalAdapter (oggetti semplici, valori stringa); ogni lettura
- * passa da NPURemote.call. Fase 2.6: discovery, impatto e info istanza. Gli altri
+ * passa da NPURemote.call. Fase 2.6: discovery, impatto e info istanza. Fase 2.7:
+ * install (installBatch, l'unica scrittura sul target) e ricerca del piano. Gli altri
  * metodi lanciano "non disponibile" invece di leggere i dati della console.
  *
  * Errori: una lettura fallita lancia un Error con npuRemoteCode (codice di NPURemote);
@@ -146,13 +147,35 @@ NPURemoteAdapter.prototype = {
     // non manda il totale. Non e' il conteggio delle app attive (spec R6).
     installedCount: function() { return this._apps('installed', 1).total; },
 
-    storeApps: function(cap) {
+    // { sys_id: riga di App Manager } della scheda "updates", tutta o errore.
+    _updates: function() {
         var up = this._apps('updates', this.UPDATES_LIMIT);
         if (up.total !== null && up.total > up.apps.length) {
             throw this._error('too_large', 'The remote instance has ' + up.total + ' updates, more than the ' + up.apps.length + ' that can be read.');
         }
-        var updates = {}, i, id;
-        for (i = 0; i < up.apps.length; i++) { updates[this._s(up.apps[i].sys_id)] = up.apps[i]; }
+        var updates = {};
+        for (var i = 0; i < up.apps.length; i++) { updates[this._s(up.apps[i].sys_id)] = up.apps[i]; }
+        return updates;
+    },
+
+    // Stesso contratto di NPULocalAdapter: la versione installata da sys_scope,
+    // l'ultima disponibile da App Manager.
+    storeAppsById: function(ids, limit) {
+        var updates = this._updates(), out = {}, parts = this._chunks(ids), n = 0;
+        for (var c = 0; c < parts.length && limit > n; c++) {
+            var rows = this._page('sys_scope', 'sys_class_name=sys_store_app^sys_idIN' + parts[c].join(','),
+                                  'sys_id,name,scope,version,active', parts[c].length).rows;
+            for (var i = 0; i < rows.length && limit > n; i++, n++) {
+                var id = this._s(rows[i].sys_id);
+                var s = this._storeRow(id, rows[i], updates.hasOwnProperty(id) ? updates[id] : null);
+                out[id] = { name: s.name, scope: s.scope, version: s.version, latestVersion: s.latestVersion, active: s.active };
+            }
+        }
+        return out;
+    },
+
+    storeApps: function(cap) {
+        var updates = this._updates(), i, id;
 
         var rows = this._all('sys_scope', 'sys_class_name=sys_store_app^ORDERBYname', 'sys_id,name,scope,version,active', cap);
         var out = [], seen = {};
@@ -267,6 +290,40 @@ NPURemoteAdapter.prototype = {
         return out;
     },
 
+    // La data si confronta qui e non nella query: la Table API la leggerebbe nel
+    // fuso dell'utente di servizio.
+    rootOperation: function(appId, fromMs, type) {
+        if (!appId || !fromMs) { return { available: true, id: '' }; }
+        var q = 'parentISEMPTY^type=' + type + '^detail_messageLIKEapp=' + appId + '^ORDERBYDESCsys_created_on';
+        var rows = this._page('sys_execution_tracker', q, 'sys_id,sys_created_on,detail_message,type', 1).rows;
+        if (!rows.length) { return { available: true, id: '' }; }
+        var r = rows[0];
+        if (!r.hasOwnProperty('detail_message') || !r.hasOwnProperty('type')) { return { available: false, id: '' }; }
+        var recent = new GlideDateTime(this._s(r.sys_created_on)).getNumericValue() >= fromMs - 120000;
+        return { available: true, id: (recent && this._s(r.detail_message).indexOf('app=' + appId) >= 0) ? this._s(r.sys_id) : '' };
+    },
+
+    // =======================================================================
+    // Install (R7)
+    // =======================================================================
+
+    // L'unica scrittura sul target. Restituisce il risultato di NPURemote senza
+    // lanciare e senza ricordare l'errore: dopo un timeout la ricerca del piano
+    // deve ancora poter chiamare.
+    installBatch: function(body, timeoutMs) {
+        if (this._down) { return { ok: false, code: 'refused', status: 0, data: null, error: this._down.message }; }
+        if (!this._transport) { this._transport = new NPURemote(); }
+        return this._transport.call(this.instanceId, 'cicd.batch_install', { body: body, allowWrite: true, timeoutMs: timeoutMs });
+    },
+
+    // sys_id del piano le cui note contengono il marcatore, o ''. Il piano ha lo
+    // stesso id di results.id (misurato in PG3). Tabella non documentata. Le note si
+    // ricontrollano: una condizione su un campo assente verrebbe ignorata.
+    findInstallPlan: function(marker) {
+        var rows = this._page('sys_batch_install_plan', 'notesLIKE' + marker + '^ORDERBYDESCsys_created_on', 'sys_id,notes', 1).rows;
+        return (rows.length && this._s(rows[0].notes).indexOf(marker) >= 0) ? this._s(rows[0].sys_id) : '';
+    },
+
     type: 'NPURemoteAdapter'
 };
 
@@ -274,7 +331,6 @@ NPURemoteAdapter.prototype = {
 // Release e job di sync restano solo locali (li protegge NPUBase._requireLocal).
 (function() {
     var later = {
-        '2.7': ['storeAppsById', 'rootOperation'],
         '2.8': ['storeApp', 'storeAppNames', 'installedVersions', 'workerStatus', 'trackerStatus', 'tracker', 'trackerChildren'],
         '2.9': ['properties', 'propertyRecord', 'schemaMissing', 'queueMessages', 'padlocks', 'padlockStats', 'countPadlocks']
     };

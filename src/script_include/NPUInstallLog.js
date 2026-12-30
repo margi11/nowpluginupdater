@@ -35,6 +35,13 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         }
         if (apps.length > CAP) { apps = apps.slice(0, CAP); }
 
+        // Istanza di destinazione ('' = locale). Senza il campo sulle righe un
+        // batch remoto diventerebbe un batch locale: si rifiuta.
+        var inst = this._instanceId();
+        if (inst && !new GlideRecord(this.LOG_TABLE).isValidField('u_target_instance')) {
+            return this._err('error', 'The install log has no target instance field: remote installs are not available.', { skipped: [] });
+        }
+
         // Nome, scope, versione corrente e target vengono dal record
         // sys_store_app validato, non dal client. Una sola query per tutte le app.
         var ids = [];
@@ -61,6 +68,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
             var bz = new GlideRecord(this.LOG_TABLE);
             bz.addQuery('u_store_app_id', 'IN', ids.join(','));
             bz.addQuery('u_status', 'IN', this.ACTIVE_STATUSES);
+            this._whereInstance(bz, inst);
             bz.setLimit(CAP);
             bz.query();
             while (bz.next()) { busy['' + bz.getValue('u_store_app_id')] = true; }
@@ -120,6 +128,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
             gr.setValue('u_triggered_by',     gs.getUserID());
             gr.setValue('u_started_at',       now);
             gr.setValue('u_percent_complete', 0);
+            if (inst) { gr.setValue('u_target_instance', inst); }
             var logId = gr.insert();
             if (!this._sysId(logId)) {
                 gs.error('[PluginUpdater] createBatch: insert failed for app ' + sid + ' in batch ' + batchKey);
@@ -138,7 +147,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         }
         // Record del batch. Se l'insert fallisce le righe restano valide: il
         // batch si legge raggruppando il log, come i batch legacy.
-        if (!this._insertBatch(batchKey, rows.length, now)) {
+        if (!this._insertBatch(batchKey, rows.length, now, inst)) {
             gs.error('[PluginUpdater] createBatch: the batch record of ' + batchKey + ' could not be created; the batch is read from the log');
         }
         return this._ok({ batch: batchKey, total: rows.length, rows: rows, skipped: skipped });
@@ -168,6 +177,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         var gr = new GlideRecord(this.LOG_TABLE);
         gr.addQuery('u_triggered_by', gs.getUserID());
         gr.addNotNullQuery('u_session_id');
+        this._whereInstance(gr, '');
         gr.orderByDesc('sys_created_on');
         gr.setLimit(1);
         gr.query();
@@ -190,6 +200,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
             gr = new GlideRecord(this.LOG_TABLE);
             gr.addQuery('u_progress_id', 'IN', running.join(','));
             gr.addNotNullQuery('u_session_id');
+            this._whereInstance(gr, '');
             gr.orderByDesc('u_started_at');
             gr.setLimit(1);
             gr.query();
@@ -201,6 +212,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
             gr.addQuery('u_triggered_by', gs.getUserID());
             gr.addQuery('u_status', 'IN', tiers[i]);
             gr.addNotNullQuery('u_session_id');
+            this._whereInstance(gr, '');
             gr.orderByDesc('u_started_at');
             gr.setLimit(1);
             gr.query();
@@ -223,6 +235,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         if (this._batchTableOk()) {
             var bt = new GlideRecord(this.BATCH_TABLE);
             bt.addQuery('u_owner', gs.getUserID());
+            this._whereInstance(bt, '');
             bt.orderByDesc('u_started_on');
             bt.setLimit(20);
             bt.query();
@@ -242,6 +255,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         var ag = new GlideAggregate(this.LOG_TABLE);
         ag.addQuery('u_triggered_by', gs.getUserID());
         ag.addNotNullQuery('u_session_id');
+        this._whereInstance(ag, '');
         ag.addQuery('sys_created_on', '>=', gs.daysAgoStart(this.LIST_WINDOW_DAYS));
         ag.groupBy('u_session_id');
         ag.addAggregate('MAX', 'sys_created_on');
@@ -336,6 +350,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
     batchStatus: function(batch, wantReconcile, activeDepsOnly, opts) {
         batch = ('' + (batch || '')).trim();
         if (!batch) { return this._err('bad_request', 'batch required'); }
+        if (this.isRemoteBatch(batch)) { return this._err('bad_request', 'Monitoring of remote batches is not available yet.'); }
         var win = this._statusWindow(opts || {});
         if (win.error) { return this._err('bad_request', win.error); }
 
@@ -559,6 +574,10 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
             status:  '' + (gr.getValue('u_status') || 'queued'),
             msg:     '' + (gr.getValue('u_error_message') || ''),
             pid:     this._sysId(gr.getValue('u_progress_id')),
+            // Istanza ('' = locale), piano remoto (results.id) e nome dell'app.
+            inst:    this._sysId(gr.getValue('u_target_instance')),
+            plan:    this._sysId(gr.getValue('u_remote_plan')),
+            name:    '' + (gr.getValue('u_app_name') || ''),
             appId:   this._sysId(gr.getValue('u_store_app_id')),
             target:  '' + (gr.getValue('u_target_version') || ''),
             batch:   '' + (gr.getValue('u_session_id') || ''),
@@ -585,12 +604,26 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
     ACTIVE_PAGE:     500,
     ACTIVE_SCAN_CAP: 10000,
 
+    // Il batch ha righe di un'istanza remota?
+    isRemoteBatch: function(batch) {
+        var gr = new GlideRecord(this.LOG_TABLE);
+        gr.addQuery('u_session_id', batch);
+        gr.addNotNullQuery('u_target_instance');
+        gr.setLimit(1);
+        gr.query();
+        // Il valore si rilegge: una condizione su un campo assente verrebbe ignorata.
+        return gr.next() && !!this._sysId(gr.getValue('u_target_instance'));
+    },
+
+    // Righe attive LOCALI: le remote le chiude il monitor remoto, mai la console
+    // con le proprie versioni.
     activeRows: function(batch, statusCsv, limit) {
         var out = [], cap = limit || this.ACTIVE_SCAN_CAP, last = '', self = this;
         function page(n) {
             var gr = new GlideRecord(self.LOG_TABLE);
             gr.addQuery('u_status', 'IN', statusCsv || self.ACTIVE_STATUSES);
             if (batch) { gr.addQuery('u_session_id', batch); }
+            self._whereInstance(gr, self._instanceId());
             if (last) { gr.addQuery('sys_id', '>', last); }
             gr.orderBy('sys_id');
             gr.setLimit(n);
@@ -690,15 +723,138 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         if (!id) { return this._err('bad_request', 'valid log_sys_id required'); }
         var r = this.rowSnap(id);
         if (!r) { return this._err('not_found', 'log row not found'); }
+        if (r.inst) { return this._remoteRow(); }
         if (r.status !== 'queued') { return this._err('conflict', 'status changed', { reason: 'status changed', status: r.status }); }
         if (r.pid) { return this._err('conflict', 'already launched', { reason: 'already launched', status: r.status }); }
         if (this.isClaim(r.msg)) { return this._err('conflict', 'already claimed', { reason: 'already claimed', status: r.status }); }
-        var marker = this.CLAIM_PREFIX + new GlideDateTime().getValue() + ' UTC';
-        if (!this.casRow(r, { u_error_message: marker })) {
+        if (!this._claim(r)) {
             var now = this.rowSnap(id);
             return this._err('conflict', 'status changed', { reason: 'status changed', status: now ? now.status : '' });
         }
         return this._ok({ claimed: true });
+    },
+
+    _claim: function(r) {
+        return this.casRow(r, { u_error_message: this.CLAIM_PREFIX + new GlideDateTime().getValue() + ' UTC' });
+    },
+
+    // I metodi del lancio locale non toccano le righe di un'altra istanza.
+    _remoteRow: function() { return this._err('bad_request', 'This row belongs to a remote instance.'); },
+
+    // =======================================================================
+    // Lancio remoto (R7): la POST la fa il server della console, una per riga e
+    // una sola volta. Il 200 significa "inviata", mai "installata": un pacchetto
+    // rifiutato risponde 200 e il piano diventa Invalid dopo (spec §9 V7). La riga
+    // resta 'queued' con il piano in u_remote_plan; l'esito e' del monitor remoto.
+    // =======================================================================
+    LAUNCH_MARKER: 'npu:',
+    POST_TIMEOUT_MS: 30000,
+    // Stati HTTP con cui il target ha sicuramente rifiutato la richiesta. Ogni
+    // altro esito non riuscito (timeout, rete, 5xx, risposta illeggibile) e'
+    // incerto: la richiesta puo' essere partita.
+    REJECTED_HTTP: { '400': true, '401': true, '403': true, '404': true, '405': true, '409': true, '429': true },
+    UNSENT_CODES: { bad_request: true, not_found: true, refused: true, auth: true },
+
+    launchRemote: function(logSysId) {
+        var inst = this._instanceId();
+        if (!inst) { return this._err('bad_request', 'Select a remote instance.'); }
+        var id = this._sysId(logSysId);
+        if (!id) { return this._err('bad_request', 'valid log_sys_id required'); }
+        var r = this.rowSnap(id);
+        if (!r) { return this._err('not_found', 'log row not found'); }
+        if (r.inst !== inst) { return this._err('bad_request', 'This row does not belong to the selected instance.'); }
+        if (r.plan || r.pid) { return this._err('conflict', 'already launched', { reason: 'already launched', status: r.status }); }
+        if (r.status !== 'queued') { return this._err('conflict', 'status changed', { reason: 'status changed', status: r.status }); }
+        // Riga gia' reclamata (risposta persa, altra scheda): si cerca il piano
+        // sul target, la POST non si ripete mai.
+        if (this.isClaim(r.msg)) { return this._recoverLaunch(r); }
+        if (!r.appId || !r.target) { return this._err('bad_request', 'The row has no application or target version.'); }
+        if (!this._claim(r)) {
+            var changed = this.rowSnap(id);
+            return this._err('conflict', 'status changed', { reason: 'status changed', status: changed ? changed.status : '' });
+        }
+        r = this.rowSnap(id);
+        if (this._launchedElsewhere(r)) {
+            return this._failRemote(r, 'Not launched: this application is already being installed on the instance by another batch.',
+                                    'conflict', { launched: false, reason: 'already being installed' });
+        }
+        var res = this.adapter.installBatch(this._installBody(r), this.POST_TIMEOUT_MS);
+        if (res.ok) {
+            var links = (res.data && res.data.result) ? res.data.result.links : null;
+            var planId = this._sysId(links && links.results ? links.results.id : '');
+            var progressId = this._sysId(links && links.progress ? links.progress.id : '');
+            if (planId) { return this._attachPlan(r, planId, progressId, false); }
+        } else if (this.REJECTED_HTTP.hasOwnProperty('' + res.status) || (!res.status && this.UNSENT_CODES.hasOwnProperty(res.code))) {
+            var msg = res.status ? 'The remote instance refused the install request (HTTP ' + res.status + ').'
+                                 : 'Not launched: the install request could not be sent to the remote instance.';
+            return this._failRemote(r, msg, 'error', { launched: false, reason: res.code, status: res.status }, res.error);
+        }
+        gs.warn('[PluginUpdater] launchRemote: row ' + id + ' not confirmed (' + res.code + ', HTTP ' + res.status + ')');
+        return this._recoverLaunch(r);
+    },
+
+    // Nome, note e un solo pacchetto (D15, R11). Il marcatore nelle note e' cio'
+    // che ritrova il piano quando la risposta si perde.
+    _installBody: function(r) {
+        var notes = 'Launched by ' + gs.getUserName() + ' from ' + gs.getProperty('instance_name', 'the console') +
+                    ' via Now Plugin Updater [' + this.LAUNCH_MARKER + r.id + ']';
+        return {
+            name:  ('Now Plugin Updater: ' + r.name).substring(0, 100),
+            notes: notes,
+            packages: [{ id: r.appId, type: 'application', requested_version: r.target, load_demo_data: false, notes: notes }]
+        };
+    },
+
+    // Un'altra riga attiva della stessa app sulla stessa istanza gia' reclamata o
+    // lanciata. Se due lanci si vedono a vicenda falliscono entrambi: meglio
+    // nessuna POST che due.
+    _launchedElsewhere: function(r) {
+        var g = new GlideRecord(this.LOG_TABLE);
+        g.addQuery('u_store_app_id', r.appId);
+        g.addQuery('u_status', 'IN', this.ACTIVE_STATUSES);
+        g.addQuery('sys_id', '!=', r.id);
+        this._whereInstance(g, r.inst);
+        g.setLimit(50);
+        g.query();
+        while (g.next()) {
+            var o = this.snap(g);
+            if (o.plan || o.pid || this.isClaim(o.msg)) { return true; }
+        }
+        return false;
+    },
+
+    _recoverLaunch: function(r) {
+        var planId = '';
+        try { planId = this._sysId(this.adapter.findInstallPlan(this.LAUNCH_MARKER + r.id)); }
+        catch (e) { gs.warn('[PluginUpdater] launchRemote: the install plan of row ' + r.id + ' could not be searched: ' + e); }
+        if (planId) { return this._attachPlan(r, planId, '', true); }
+        return this._err('error', 'The install request may have reached the remote instance but it could not be confirmed. It is not sent again.',
+                         { launched: null, unverified: true });
+    },
+
+    // Collega il piano alla riga. Il piano esiste comunque: la risposta e'
+    // launched:true anche se la riga nel frattempo e' cambiata (attached:false).
+    _attachPlan: function(r, planId, progressId, recovered) {
+        var set = { u_remote_plan: planId, u_error_message: '' };
+        if (progressId) { set.u_progress_id = progressId; }
+        var attached = this.casRow(r, set);
+        if (!attached) {
+            // Un recupero concorrente puo' aver collegato lo stesso piano.
+            var now = this.rowSnap(r.id);
+            attached = !!now && now.plan === planId;
+            if (attached && progressId && !now.pid) { this.casRow(now, { u_progress_id: progressId }); }
+        }
+        if (!attached) { gs.warn('[PluginUpdater] launchRemote: row ' + r.id + ' changed, plan ' + planId + ' not linked'); }
+        return this._ok({ launched: true, planId: planId, attached: attached, recovered: recovered });
+    },
+
+    // Il testo salvato nel log lo compone il server; quello del target torna solo
+    // nella risposta (gia' ripulito da NPURemote).
+    _failRemote: function(r, message, code, data, detail) {
+        if (this.casRow(r, { u_status: 'failed', u_error_message: message, u_percent_complete: 100, u_completed_at: new GlideDateTime() })) {
+            this.refreshBatch(r.batch);
+        }
+        return this._err(code, detail ? message + ' ' + detail : message, data);
     },
 
     // -----------------------------------------------------------------------
@@ -715,6 +871,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         if (!id) { return this._err('bad_request', 'valid log_sys_id required'); }
         var r = this.rowSnap(id);
         if (!r) { return this._err('not_found', 'log row not found'); }
+        if (r.inst) { return this._remoteRow(); }
         if (r.pid) { return this._ok({ found: true, progressId: r.pid, status: r.status }); }
         if (!r.appId) { return this._ok({ found: false }); }
         // Senza claim non si cerca: una ricerca basata su u_started_at potrebbe
@@ -765,6 +922,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         if (!pid) { return this._err('bad_request', 'valid progress_id required'); }
         var r = this.rowSnap(logSysId);
         if (!r) { return this._err('not_found', 'log row not found'); }
+        if (r.inst) { return this._remoteRow(); }
         if (r.pid && r.pid !== pid) {
             gs.warn('[PluginUpdater] attachWorker: riga ' + logSysId + ' ha gia\' il worker ' + r.pid +
                     ', ' + pid + ' rifiutato');
@@ -825,6 +983,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         if (!logSysId) { return this._err('bad_request', 'valid log_sys_id required'); }
         var r = this.rowSnap(logSysId);
         if (!r) { return this._err('not_found', 'log row not found'); }
+        if (r.inst) { return this._remoteRow(); }
         if (r.status !== 'queued') { return this._err('conflict', 'status changed', { reason: 'status changed', status: r.status }); }
         if (!this.casRow(r, { u_status: 'failed', u_error_message: msg, u_percent_complete: 100, u_completed_at: new GlideDateTime() })) {
             var now = this.rowSnap(logSysId);
@@ -861,7 +1020,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         var bulk = [], single = [];
         for (var j = 0; j < rows.length; j++) {
             var r = rows[j];
-            if (r.status !== 'queued' || r.pid) { skipped++; continue; }
+            if (r.status !== 'queued' || r.pid || r.inst) { skipped++; continue; }
             if (!r.msg && this._casTokenOk()) { bulk.push(r.id); } else { single.push(r); }
         }
         if (bulk.length) {
@@ -914,7 +1073,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         return this._shared.batchTableOk;
     },
 
-    _insertBatch: function(batchKey, total, startedOn) {
+    _insertBatch: function(batchKey, total, startedOn, instanceId) {
         if (!this._batchTableOk()) { return false; }
         var b = new GlideRecord(this.BATCH_TABLE);
         b.initialize();
@@ -926,6 +1085,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         b.setValue('u_complete', 0);
         b.setValue('u_failed', 0);
         b.setValue('u_cancelled', 0);
+        if (instanceId) { b.setValue('u_target_instance', instanceId); }
         return !!this._sysId(b.insert());
     },
 

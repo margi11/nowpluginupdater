@@ -40,6 +40,17 @@ NPUBase.prototype = {
         return (this.adapter.kind === this.LOCAL_ADAPTER_KIND) ? this.adapter : new NPULocalAdapter();
     },
 
+    // ---- istanza delle righe di log e dei batch (R8) ----
+    // Il log sta sulla console: u_target_instance vuoto = istanza locale. Ogni
+    // lettura delle righe dichiara di quale istanza sono, per non mescolarne due.
+    _instanceId: function() {
+        return (this.adapter.kind === this.LOCAL_ADAPTER_KIND) ? '' : '' + this.adapter.instanceId;
+    },
+    _whereInstance: function(gr, instanceId) {
+        if (instanceId) { gr.addQuery('u_target_instance', instanceId); }
+        else { gr.addNullQuery('u_target_instance'); }
+    },
+
     // ---- moduli condivisi (creati alla prima richiesta, una volta per richiesta) ----
     _mod: function(key, make) {
         var mods = this._shared.mods;
