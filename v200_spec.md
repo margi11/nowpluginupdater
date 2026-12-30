@@ -745,6 +745,16 @@ Plan of 2026-12-29 (decisions 3.a–3.j accepted the same day): 2.0 read-only pr
 
   - Out of the step, unchanged: rejected launch, `Invalid` plan and live 401/403 (harness only), remote queue release (PG2b), remote dependency rows (backlog), update set merge (Phase 7). Registered instances, aliases and the test service user stay for Phases 3 and 4. Runners: `.playwright-mcp/check_212_build.js` + `check_212.tpl.js` + `run_check_212.js`, `run_ui_sync_212.js`, `run_ui_cancel_212.js` + `run_ui_cancel2_212.js`, `run_ui_install_212.js`.
 
+### 7.2 Phase 3 — progress
+
+Plan and decisions A–J accepted on 2026-12-30.
+
+**Decisions.** A: cards only for active instances; the loopback is deactivated (it is the console). B: `u_plugin_updater_fleet_snapshot`, one current row per instance with a fixed `sys_id`, no history; the last good data stay on error. C: the job runs every minute and refreshes only rows older than `npu.fleet.snapshot_minutes` (15); instances with a failed connection test are skipped; the update count uses the same read as the Wizard list. D: remote cards show *Updates available* and *Installed*, never a derived "up to date". E: no native schedules on the Home until Phase 4; before a fleet run only reachability is checked (failed read = instance excluded with the reason), a blocked queue is a warning; full pre-flight stays in Phase 5. F: the version matrix is read on demand, one Ajax call per instance, rows matched by scope, filter "only updatable" by default. G: `u_fleet_run` on `u_plugin_updater_batch` only (not on the log, unlike §6); the batch key gets a random suffix. H: one browser queue per instance, parallel; a 401/403 stops its queue only. I: live refresh every 20 s (`npu.fleet.live_refresh_seconds`, 15–30) for instances with active batches: counters, queue, workers; row outcomes stay with the monitor job. J: with at least one active remote instance the Home shows the cards and a card opens the current Home of that instance; without remotes nothing changes; a fleet run starts from the matrix only.
+
+Steps: 3.0 read-only probes, 3.1 data model, 3.2 snapshot and job, 3.3 fleet Home, 3.4 live refresh, 3.5 version matrix, 3.6 fleet run (server), 3.7 confirm and parallel launch, 3.8 fleet Monitor, 3.9 exit. One update set per step, merged in Phase 7.
+
+- **3.0 ✔ (2026-12-30)** — read-only probe from Scripts - Background on the console. A remote snapshot takes 12 calls and about 4.5–6 s (info 5 calls 0.9–1.4 s, application list 2 calls 2.8–4.9 s, installed count 1, sync properties 1, queue 3 calls 0.3 s); local about 0.15 s. A matrix column is 75–107 KB (1,108–1,588 rows, 2.9–3.2 s remote). Updates: console 236, Australia 342, Brazil 353. The store apps checked have the same `sys_id` on the three instances (sample of 6 scopes). Names `NPUFleet`, `u_plugin_updater_fleet_snapshot`, `npu.fleet.*` and the job name are free on the console. The monitor job runs every minute as System Administrator.
+
 ---
 
 ## 8. Acceptance criteria (2.0 additions)
