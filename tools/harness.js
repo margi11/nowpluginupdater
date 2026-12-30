@@ -2006,6 +2006,42 @@ test('3.4 live: no batch, hidden page or another view: no calls; visible again r
     x.doc.hidden = false; x.f.visible(); eq(x.of('getFleet').length, 2); x.sent[1].cb(null, r); eq(x.pending()[0].ms, 15000);
     x.go('monitor'); fire(x); eq(x.sent.length, 2); eq(x.pending().length, 0);
 });
+function matrixSandbox() {
+    var els = {}, sent = [], view = 'fleet';
+    var H = uiHelpers();
+    var ctx = {
+        Render: { $: function(id) { return els[id] || (els[id] = fakeEl()); }, h: H.h, raw: H.raw, plural: function(n, a, b) { return n + ' ' + (n === 1 ? a : b); } },
+        Api: { ajax: function(method, params, cb) { sent.push({ method: method, params: params, cb: cb }); } },
+        Router: { showView: function(v) { view = v; } }, Fleet: { open: function() { view = 'fleet'; } }
+    };
+    vm.runInNewContext('var Matrix;\n' + uiModule('Matrix') + '\nthis.__m = Matrix;', ctx);
+    ctx.__m.init();
+    return { m: ctx.__m, sent: sent, view: function() { return view; }, el: function() { return els['matrix-body']; }, html: function() { return els['matrix-body'].innerHTML; } };
+}
+test('3.5 matrix: rows by scope, only updatable by default, filters and column toggle', function() {
+    var x = matrixSandbox();
+    x.m.open(['', 'i1', 'i2', 'i3'].map(function(id) { return fleetCard(id, null); }));
+    eq(x.view(), 'matrix'); eq(x.sent.length, 3, 'at most 3 at once');
+    x.sent[0].cb(null, { rows: [['x_a', 'Alpha', '1.0', '2.0'], ['x_b', 'Beta <b>', '1.0', ''], ['x_c', 'Gamma', '3.0', '']] });
+    eq(x.sent.length, 4);
+    x.sent[1].cb(null, { rows: [['x_a', 'Alpha', '2.0', ''], ['x_b', 'Beta <b>', '1.1', '']] });
+    x.sent[2].cb('No route <x>', null);
+    x.sent[3].cb(null, { rows: [['x_c', 'Gamma', '3.0', '']] });
+    var html = x.html();
+    ok(html.indexOf('1.0 &#8594; 2.0') >= 0, html); ok(html.indexOf('Alpha') >= 0); ok(html.indexOf('Beta') < 0 && html.indexOf('Gamma') < 0);
+    ok(html.indexOf('1 application<') >= 0); ok(html.indexOf('No route &lt;x&gt;') >= 0); ok(html.indexOf('Not read') >= 0);
+    x.el().onchange({ target: { id: 'mx-mode', value: 'differences' } });
+    html = x.html(); ok(html.indexOf('Beta &lt;b&gt;') >= 0 && html.indexOf('Gamma') >= 0 && html.indexOf('3 applications') >= 0, html);
+    x.el().onchange({ target: { id: '', value: '', checked: false, getAttribute: function() { return 'i3'; } } });
+    x.el().onchange({ target: { id: '', value: '', checked: false, getAttribute: function() { return 'i1'; } } });
+    html = x.html(); ok(html.indexOf('0 applications') >= 0, 'one column: no differences\n' + html);
+});
+test('3.5 matrix: a reload ignores the replies of the previous read', function() {
+    var x = matrixSandbox();
+    x.m.open([fleetCard('', null)]);
+    x.m.reload(); x.sent[0].cb(null, { rows: [['x_old', 'Old', '1', '2']] });
+    ok(x.html().indexOf('Old') < 0); x.sent[1].cb(null, { rows: [['x_new', 'New', '1', '2']] }); ok(x.html().indexOf('New') >= 0);
+});
 function remoteLaunch(replies) {
     var sent = [], H = uiHelpers();
     var ctx = {
@@ -2052,7 +2088,7 @@ test('2.11b sync: attach follows a running sync; a finished one is not followed'
 test('2.11b UI: every Module.member used in the page is exported by that module', function() {
     var code = uiSrc.slice(uiSrc.indexOf('<script>')).replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
     var missing = [];
-    ['Render', 'Api', 'Router', 'Home', 'Sync', 'Wizard', 'Launch', 'Monitor', 'Queue', 'Guide', 'Context', 'Instances', 'Fleet'].forEach(function(m) {
+    ['Render', 'Api', 'Router', 'Home', 'Sync', 'Wizard', 'Launch', 'Monitor', 'Queue', 'Guide', 'Context', 'Instances', 'Fleet', 'Matrix'].forEach(function(m) {
         var src = uiModule(m), ret = src.slice(src.lastIndexOf('return {'));
         var re = new RegExp('\\b' + m + '\\.([A-Za-z_$][\\w$]*)', 'g'), hit;
         while ((hit = re.exec(code))) { if (!new RegExp('[{,]\\s*' + hit[1].replace('$', '\\$') + '\\s*:').test(ret)) { missing.push(m + '.' + hit[1]); } }
@@ -4237,6 +4273,21 @@ test('3.4 live: no snapshot or blocked means no call; a lost instance is marked'
     table('u_plugin_updater_instance')[0].u_last_test_status = 'failed';
     var calls = REST.calls.length;
     eq(new ctx.NPUFleet().live(id).data.status, 'blocked'); eq(REST.calls.length, calls);
+});
+test('3.5 matrixColumn: updatable rows equal the Wizard list, local and remote, nothing saved', function() {
+    var id = fleetFixture(), wizard = new NPUCatalog().updatableApps();
+    var l = ajax('getMatrixColumn', {}), t = ajax('getMatrixColumn', { instance: id });
+    ok(l.ok, l.error); ok(t.ok, t.error);
+    var upd = function(r) { return r.data.rows.filter(function(x) { return x[3]; }).map(function(x) { return x[0]; }).sort().join(','); };
+    var want = wizard.apps.map(function(a) { return a.scope; }).filter(function(s) { return s; }).sort().join(',');
+    ok(want, 'fixture has updates'); eq(upd(l), want); eq(upd(t), want);
+    ok(l.data.rows.length > wizard.apps.length); eq(table(SNAP).length, 0);
+});
+test('3.5 matrixColumn: a lost or blocked instance is an error, without a second call', function() {
+    var id = fleetFixture({ status: 401, body: '{}' });
+    eq(ajax('getMatrixColumn', { instance: id }).code, 'auth'); eq(REST.calls.length, 1);
+    eq(ajax('getMatrixColumn', { instance: id }).code, 'blocked'); eq(REST.calls.length, 1);
+    eq(ajax('getMatrixColumn', { instance: 'nope' }).code, 'bad_request');
 });
 test('3.2 inactive instances have no card and no read; refresh refuses them and bad ids', function() {
     var id = fleetFixture();

@@ -328,6 +328,13 @@ html,body{background:#f5f5f7;margin:0}
 #app .npu-fc-foot{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:auto;padding-top:10px;border-top:1px solid var(--border);font-size:12px;color:var(--text-3)}
 #app .npu-fleet-run{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 18px;border-bottom:1px solid var(--border);font-size:13px}
 #app .npu-fleet-run:last-child{border-bottom:none}
+
+/* --- Matrice delle versioni --- */
+#app .npu-mx-pick{display:inline-flex;align-items:center;gap:6px;font-size:13px}
+#app .npu-mx td{padding:10px 16px}
+#app .npu-mx-scope{font-size:11px;color:var(--text-3)}
+#app .npu-mx-upd{background:rgba(255,159,10,.12);font-weight:600}
+#app .npu-mx-none{color:var(--text-3)}
 </style>
 <div id="app">
   <div id="mon-live" class="sr-only" role="status" aria-live="polite"></div>
@@ -363,6 +370,12 @@ html,body{background:#f5f5f7;margin:0}
     <div class="view" data-view="fleet">
       <div class="section-title">Fleet</div>
       <div id="fleet-body"></div>
+    </div>
+
+    <!-- VERSION MATRIX -->
+    <div class="view" data-view="matrix">
+      <div class="section-title">Version matrix</div>
+      <div id="matrix-body"></div>
     </div>
 
     <!-- WIZARD 1 — Discover -->
@@ -452,7 +465,7 @@ html,body{background:#f5f5f7;margin:0}
         </div>
         <div class="guide-section mt16">
           <h3>1 &#183; Home</h3>
-          <p>When at least one other instance is registered and active, Home shows the&#160;<strong>Fleet</strong>: one card per instance, this one first, with its release, connection status, updates available, installs running, install queue, last Store sync and last batch, plus the activity running now. The data are read by a server job every few minutes (15 by default, system property&#160;<code>npu.fleet.snapshot_minutes</code>);&#160;<strong>Refresh</strong>&#160;reads one instance at once and&#160;<strong>Refresh all</strong>&#160;reads every instance. While a batch is running and the Fleet view is visible, its progress, install queue and running installs are updated every 20 seconds (system property&#160;<code>npu.fleet.live_refresh_seconds</code>, 15 to 30). An instance that cannot be read keeps its last data and says since when. Click a card to work on that instance;&#160;<strong>Back to fleet</strong>&#160;returns. The rest of this section describes the Home of one instance.</p>
+          <p>When at least one other instance is registered and active, Home shows the&#160;<strong>Fleet</strong>: one card per instance, this one first, with its release, connection status, updates available, installs running, install queue, last Store sync and last batch, plus the activity running now. The data are read by a server job every few minutes (15 by default, system property&#160;<code>npu.fleet.snapshot_minutes</code>);&#160;<strong>Refresh</strong>&#160;reads one instance at once and&#160;<strong>Refresh all</strong>&#160;reads every instance. While a batch is running and the Fleet view is visible, its progress, install queue and running installs are updated every 20 seconds (system property&#160;<code>npu.fleet.live_refresh_seconds</code>, 15 to 30). An instance that cannot be read keeps its last data and says since when. <strong>Version matrix</strong>&#160;reads the applications of every instance when it is opened: one row per application, one column per instance with the installed version, highlighted with the version it can be updated to on that instance. It shows only updatable applications by default; it can show only the differences or all applications, and columns can be hidden. Click a card to work on that instance;&#160;<strong>Back to fleet</strong>&#160;returns. The rest of this section describes the Home of one instance.</p>
           <p>Shows the instance name and release, its data center and database, the signed-in admin, and the last upgrade date, plus four app indicators that reconcile:&#160;<strong>Apps</strong>&#160;(total managed = up&#8209;to&#8209;date + updates available),&#160;<strong>Up to Date</strong>,&#160;<strong>Updates Available</strong>, and&#160;<strong>Installing</strong>&#160;(running right now). Use&#160;<strong>Start Wizard</strong>&#160;to begin,&#160;<strong>Refresh Data</strong>&#160;to reload, or&#160;<strong>Monitor installs</strong>&#160;to open the monitor. Clicking the&#160;<strong>Installing</strong>&#160;card opens the batch currently running; if that install was started outside Now Plugin Updater, the Monitor says so and shows the install queue.</p>
         </div>
         <div class="guide-section mt16">
@@ -563,7 +576,7 @@ html,body{background:#f5f5f7;margin:0}
 
   // ---- Moduli. Ogni modulo dichiara cio' che esporta; i riferimenti tra moduli sono Modulo.nome. ----
   // State = S (sopra). Gli alias (var $ = Render.$ ...) sono presi alla costruzione: Render e Api vengono per primi.
-  var Render, Api, Router, Home, Sync, Wizard, Launch, Monitor, Queue, Guide, Context, Instances, Fleet;
+  var Render, Api, Router, Home, Sync, Wizard, Launch, Monitor, Queue, Guide, Context, Instances, Fleet, Matrix;
 
   // ---- Render: Helper di rendering e di interazione condivisi: escaping, pill, dialog, ordinamento, paginazione. ----
   Render = (function(){
@@ -879,7 +892,7 @@ html,body{background:#f5f5f7;margin:0}
     var WRITE_METHODS={ createBatch:1, releaseStuckOperation:1, cancelRemaining:1, failRows:1, launchRemote:1, testInstance:1, refreshSnapshot:1 };
     // Metodi del registro: lavorano sulla console, non ricevono l'istanza corrente
     // e la loro risposta non viene scartata dopo un cambio di contesto.
-    var REGISTRY_METHODS={ listInstances:1, testInstance:1, getFleet:1, refreshSnapshot:1, refreshLive:1 };
+    var REGISTRY_METHODS={ listInstances:1, testInstance:1, getFleet:1, refreshSnapshot:1, refreshLive:1, getMatrixColumn:1 };
     // Ogni risposta del server e' { ok, code, error, data, apiVersion }.
     // Il callback riceve cb(err, data, env):
     //   ok:true  -> err=null, data=env.data
@@ -953,7 +966,7 @@ html,body{background:#f5f5f7;margin:0}
       var tabs=document.querySelectorAll('.nav-tab');
       for(i=0;i<tabs.length;i++){
         var t=tabs[i].getAttribute('data-tab');
-        var on=(t===v || (t==='wizard' && v.indexOf('wizard')===0) || (t==='home' && v==='fleet'));
+        var on=(t===v || (t==='wizard' && v.indexOf('wizard')===0) || (t==='home' && (v==='fleet' || v==='matrix')));
         tabs[i].classList.toggle('active', on);
         if(on){ tabs[i].setAttribute('aria-current','page'); } else { tabs[i].removeAttribute('aria-current'); }
       }
@@ -973,6 +986,7 @@ html,body{background:#f5f5f7;margin:0}
       if(Monitor.monitorActive()){ refreshMonitor(); return; }
       if(activeView()==='instances'){ Instances.load(); return; }
       if(activeView()==='fleet'){ Fleet.refreshAll(); return; }
+      if(activeView()==='matrix'){ Matrix.reload(); return; }
       refresh();
     }
     function activeView(){ var el=document.querySelector('.view.active'); return el?el.getAttribute('data-view'):''; }
@@ -995,6 +1009,7 @@ html,body{background:#f5f5f7;margin:0}
       Guide.init();
       Instances.init();
       Fleet.init();
+      Matrix.init();
       $('btn-refresh').onclick=refreshCurrentView;
       // Debounce: senza, ogni carattere digitato ricostruisce l'intera tabella.
       $('sel-filter').oninput=debounce(function(){ Render.resetPage('sel'); Wizard.renderSelect(); }, 150);
@@ -3039,8 +3054,8 @@ html,body{background:#f5f5f7;margin:0}
     function paint(){
       var bar=$('ctx-bar'); if(!bar){ return; }
       var remote=!!S.ctx.id;
-      // La vista Fleet riguarda tutte le istanze: niente "Working on".
-      if(Router.activeView()==='fleet'){ bar.style.display='none'; return; }
+      // Fleet e matrice riguardano tutte le istanze: niente "Working on".
+      if(Router.activeView()==='fleet' || Router.activeView()==='matrix'){ bar.style.display='none'; return; }
       var toFleet=S.fleetOn?'<button class="btn btn-secondary btn-sm" id="ctx-fleet">Back to fleet</button>':'';
       bar.style.display=(remote || S.instances.length || S.fleetOn)?'flex':'none';
       bar.className='npu-ctx'+(remote?' npu-ctx-remote':'');
@@ -3341,6 +3356,7 @@ html,body{background:#f5f5f7;margin:0}
       } else if(error){ body=''; }
       box.innerHTML=h('<div class="top-actions">'
         + '<button class="btn btn-primary" id="fleet-refresh">Refresh all</button>'
+        + '<button class="btn btn-secondary" id="fleet-matrix">Version matrix</button>'
         + '<button class="btn btn-secondary" id="fleet-add">Add instance</button>'
         + '</div>{}{}{}',
           raw(error?h('<div class="alert alert-danger" role="alert"><div>{}</div></div>', error):''),
@@ -3356,6 +3372,7 @@ html,body{background:#f5f5f7;margin:0}
         if(b){
           if(b.disabled){ return; }
           if(b.id==='fleet-refresh'){ refreshAll(); return; }
+          if(b.id==='fleet-matrix'){ if(data){ Matrix.open(data.instances); } return; }
           if(b.id==='fleet-add'){ $('tab-instances').click(); return; }
           var r=b.getAttribute('data-read'); if(r!==null){ notice=''; read(r); return; }
           var o=b.getAttribute('data-open'); if(o!==null){ enter(o); return; }
@@ -3368,6 +3385,139 @@ html,body{background:#f5f5f7;margin:0}
     }
 
     return { init:init, start:start, open:open, sync:load, refreshAll:refreshAll, visible:onVisible };
+  })();
+
+  // ---- Matrix: matrice delle versioni, una colonna per istanza (spec v2 H5), letta a richiesta. ----
+  Matrix = (function(){
+    var $=Render.$, plural=Render.plural; var ajax=Api.ajax; var h=Render.h, raw=Render.raw;
+    var PARALLEL=3;
+    var list=[], cols={}, hidden={}, mode='updatable', seq=0, waiting=[], running=0;
+
+    function open(instances){
+      list=instances.map(function(c){ return { id:c.id, name:c.name }; });
+      Router.showView('matrix');
+      reload();
+    }
+
+    // Una lettura per istanza, al massimo PARALLEL insieme. Le risposte di un
+    // caricamento precedente sono ignorate.
+    function reload(){
+      seq++; cols={}; running=0;
+      waiting=list.map(function(c){ return c.id; });
+      next();
+      render();
+    }
+    function next(){ while(waiting.length && running<PARALLEL){ one(waiting.shift(), seq); } }
+    function one(id, mine){
+      running++;
+      ajax('getMatrixColumn',{ instance:id },function(e,d){
+        if(mine!==seq){ return; }
+        running--;
+        var col={ error:'', apps:{}, truncated:false };
+        if(e || !d || !d.rows){ col.error=e||'no data'; }
+        else {
+          col.truncated=!!d.truncated;
+          d.rows.forEach(function(r){ col.apps['s:'+r[0]]={ name:r[1], version:r[2], update:r[3] }; });
+        }
+        cols['i'+id]=col;
+        next();
+        render();
+      });
+    }
+
+    function shown(){ return list.filter(function(c){ return !hidden['i'+c.id]; }); }
+
+    // Righe per scope sulle colonne visibili e gia' lette, filtrate e ordinate per nome.
+    function rows(columns){
+      var read=columns.map(function(c){ return cols['i'+c.id]; }).filter(function(x){ return x && !x.error; });
+      var seen={}, out=[];
+      read.forEach(function(col){
+        Object.keys(col.apps).forEach(function(k){
+          if(seen[k]){ return; }
+          seen[k]=true;
+          var cells=read.map(function(x){ return x.apps[k]; });
+          var updatable=cells.some(function(a){ return a && a.update; });
+          var versions=cells.map(function(a){ return a?a.version:''; });
+          var differs=versions.some(function(v){ return v!==versions[0]; });
+          if(mode==='updatable' && !updatable){ return; }
+          if(mode==='differences' && !differs){ return; }
+          out.push({ key:k, scope:k.slice(2), name:col.apps[k].name });
+        });
+      });
+      out.sort(function(a,b){
+        var x=a.name.toLowerCase(), y=b.name.toLowerCase();
+        return x===y?0:(x>y?1:-1);
+      });
+      return out;
+    }
+
+    function cell(c, key){
+      var col=cols['i'+c.id];
+      if(!col){ return '<td class="npu-mx-none">&#8230;</td>'; }
+      if(col.error){ return '<td class="npu-mx-none">Not read</td>'; }
+      var a=col.apps[key];
+      if(!a){ return '<td class="npu-mx-none">—</td>'; }
+      if(a.update){ return h('<td class="npu-mx-upd">{} &#8594; {}</td>', a.version, a.update); }
+      return h('<td>{}</td>', a.version);
+    }
+
+    function option(value, label){
+      return h('<option value="{}"{}>{}</option>', value, raw(mode===value?' selected':''), label);
+    }
+
+    function render(){
+      var box=$('matrix-body'); if(!box){ return; }
+      var columns=shown(), loading=waiting.length+running;
+      var picks=list.map(function(c){
+        return h('<label class="npu-mx-pick"><input type="checkbox" data-col="{}"{}/> {}</label>',
+          c.id, raw(hidden['i'+c.id]?'':' checked'), c.name);
+      }).join('');
+      var warnings=columns.map(function(c){
+        var col=cols['i'+c.id];
+        if(col && col.error){ return h('<div class="alert npu-alert-warn" role="alert"><div><strong>{}</strong> could not be read: {}</div></div>', c.name, col.error); }
+        if(col && col.truncated){ return h('<div class="alert npu-alert-warn"><div><strong>{}</strong> has more applications than can be read: the column is incomplete.</div></div>', c.name); }
+        return '';
+      }).join('');
+      var all=rows(columns);
+      var table='';
+      if(all.length){
+        var head=columns.map(function(c){ return h('<th scope="col">{}</th>', c.name); }).join('');
+        var body=all.map(function(r){
+          return h('<tr><td><strong>{}</strong><div class="npu-mx-scope">{}</div></td>{}</tr>',
+            r.name, r.scope, raw(columns.map(function(c){ return cell(c, r.key); }).join('')));
+        }).join('');
+        table=h('<div class="card"><div class="tbl-wrap"><table class="npu-mx"><thead><tr><th scope="col">Application</th>{}</tr></thead><tbody>{}</tbody></table></div></div>',
+          raw(head), raw(body));
+      } else if(!loading){
+        table='<div class="card"><div class="empty">No application matches these filters.</div></div>';
+      }
+      box.innerHTML=h('<div class="top-actions">'
+        + '<button class="btn btn-secondary" id="mx-back">Back to fleet</button>'
+        + '<button class="btn btn-secondary" id="mx-reload">Reload</button>'
+        + '</div>'
+        + '<div class="filter-bar"><label class="npu-mx-pick">Show <select class="search" id="mx-mode">{}{}{}</select></label>{}</div>'
+        + '{}{}<p class="npu-fc-sub">{}</p>{}',
+          raw(option('updatable','Only updatable')), raw(option('differences','Only differences')), raw(option('all','All applications')),
+          raw(picks), raw(warnings),
+          raw(loading?'<div class="loading"><div class="spinner"></div> Reading the instances&#8230;</div>':''),
+          plural(all.length,'application','applications'), raw(table));
+    }
+
+    function init(){
+      $('matrix-body').onclick=function(e){
+        var b=e.target.closest && e.target.closest('button'); if(!b){ return; }
+        if(b.id==='mx-back'){ Fleet.open(); return; }
+        if(b.id==='mx-reload'){ reload(); }
+      };
+      $('matrix-body').onchange=function(e){
+        var t=e.target;
+        if(t.id==='mx-mode'){ mode=t.value; render(); return; }
+        var id=t.getAttribute('data-col');
+        if(id!==null){ hidden['i'+id]=!t.checked; render(); }
+      };
+    }
+
+    return { init:init, open:open, reload:reload };
   })();
 
   // ---- Guide: Vista Guide (contenuto statico nel markup; qui solo il collegamento della scheda e il piede). ----

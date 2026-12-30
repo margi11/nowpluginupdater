@@ -8,6 +8,7 @@
  *    snapshot piu' vecchio di npu.fleet.snapshot_minutes. Il job gira ogni minuto,
  *    cosi' la property si cambia senza toccare il job.
  *  - refresh(id): la stessa lettura, subito, per una card.
+ *  - matrixColumn(id): le app attive di un'istanza per la matrice delle versioni (H5), a richiesta.
  *  - live(id): solo coda e install in corso, per le istanze con un batch attivo (refresh live).
  *  - getFleet(): le card, solo da tabelle della console (nessuna chiamata remota).
  *
@@ -72,6 +73,43 @@ NPUFleet.prototype = Object.extendsObject(NPUBase, {
             if (!this._isOn(g.getValue('u_active'))) { return this._err('bad_request', 'The instance is not active.'); }
         }
         return this._ok({ status: this.snapshot(id) });
+    },
+
+    // Colonna della matrice (decisione F): letta a richiesta, non salvata, senza
+    // toccare lo snapshot. Righe [scope, nome, versione installata, versione di
+    // aggiornamento o '']. "Aggiornabile" = nella lista del Wizard di quell'istanza.
+    matrixColumn: function(instanceId) {
+        var id = '';
+        if (instanceId) {
+            id = this._sysId(instanceId);
+            if (!id) { return this._err('bad_request', 'Invalid instance.'); }
+            var g = new GlideRecord(this.INSTANCE_TABLE);
+            if (!g.get(id)) { return this._err('not_found', 'The instance does not exist.'); }
+            if (!this._isOn(g.getValue('u_active'))) { return this._err('bad_request', 'The instance is not active.'); }
+        }
+        var registry = new NPUInstances();
+        if (id && registry.accessBlocked(id)) {
+            return this._err('blocked', 'Not read: the last connection test of this instance failed. Test the connection again.');
+        }
+        var store;
+        try {
+            var m = new NPUBase(id ? new NPURemoteAdapter(id) : null, { mods: {}, states: null });
+            store = m._catalog()._loadStore();
+        } catch (e) {
+            var code = (e && e.npuRemoteCode) || '';
+            if (id && (code === 'auth' || code === 'forbidden')) { registry.recordAccessFailure(id, e.message); }
+            gs.warn('[PluginUpdater] version matrix of ' + (id || 'this instance') + ' failed: ' + e);
+            return this._err(code || 'error', (e && e.message) ? e.message : '' + e);
+        }
+        var update = {}, rows = [], i, scope;
+        for (i = 0; i < store.apps.length; i++) { update[('' + store.apps[i].scope).trim()] = store.apps[i].latest; }
+        for (scope in store.index) {
+            if (!store.index.hasOwnProperty(scope)) { continue; }
+            var a = store.index[scope];
+            if (!a.active || a.hideOnUi) { continue; }
+            rows.push([scope, '' + a.name, '' + a.current, update.hasOwnProperty(scope) ? '' + update[scope] : '']);
+        }
+        return this._ok({ instance: id, rows: rows, truncated: store.truncated });
     },
 
     // Legge un'istanza e salva la riga. Restituisce lo stato salvato:
