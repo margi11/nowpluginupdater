@@ -786,6 +786,12 @@ Steps: 3.0 read-only probes, 3.1 data model, 3.2 snapshot and job, 3.3 fleet Hom
   - Launch: one queue per instance in parallel, apps in sequence, `createBatch` with `fleet_run`; every call carries its instance (an explicit `instance` overrides the context in `Api.ajax`); 401/403 or session expiry stops its queue only; *Open in Monitor* per instance when all queues are done.
   - Live: SHA-256 equal to the repository. Browser test with real reads and simulated writes and CICD POST (in-page, plus network block): confirm, cancel, three parallel queues, a 403 queue stopping alone; nothing left the browser. Golden master 44/44 identical to 3.5 (id on the launch steps, one Guide sentence).
   - First real fleet run, approved by the user (`f_mya9dzs9fgg0`, launched from the matrix): `sn_uibtk_commons` on Australia 29.6.7 → 29.6.8 and Brazil 30.1.3 → 30.1.23. One batch per instance, both `complete` within about 2 minutes of watching; installed version confirmed on `sys_scope` of each instance. No dependency was added by the impact.
+- **3.8 ✔ (2026-12-30)** — fleet Monitor (M5) on `empgmarongiu1`, update set "Now Plugin Updater 2.0.0 - Phase 3.8" (`fea76064…`, in progress, 1 entry: UI Page). Code commit `3082508` (harness 360/360).
+  - View *Fleet Run* (under the Monitor tab): aggregate counters and run state, one section per instance with its counters and rows (name, version, status, progress, message; installing and failed first, at most 50) and *Open in Monitor*. Poll every 15 s for instances with active rows only, max 3 reads at once, stopped when hidden or on another view; *Refresh now* reconciles.
+  - Entry points: opens by itself after a launch with everything sent, *Monitor fleet run* on the launch page, *Fleet run* / *Open fleet run* on the fleet cards and *Running activity*. No server change.
+  - Not included: dependency rows and *Cancel queued* (per-instance Monitor); no history list of fleet runs, so an old run is reachable only while it is the last batch of an instance.
+  - Live: SHA-256 equal to the repository. Browser test on the real run `f_mya9dzs9fgg0` (both instances complete), then simulated running and failed reads: polling and stop confirmed, no page errors, nothing blocked. Golden master 44/44 identical to 3.7 (one Guide sentence added).
+  - Not tested with a batch in progress or with the automatic opening after a real launch (step 3.9).
 
 ---
 
