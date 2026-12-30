@@ -816,6 +816,8 @@ Plan and decisions A–G accepted on 2026-12-30.
 
 Steps: 4.0 read-only probes, 4.1 gate PG4, 4.2 data model, 4.3 scheduling (server and monitor), 4.4 scheduling UI, 4.5 gate PG7 and demo data, 4.6 gate PG6 and sync, 4.7 gate PG5 and suite (server), 4.8 suite UI, 4.9 exit. One update set per step, merged in Phase 7. Every gate and deploy is approved on its own.
 
+- **4.0 ◐ (2026-12-30)** — read-only probes through REST with the `admin` credential of each instance. Deployed code = repository (15/15 records on the console). `get_all_schedules` answers 200 with an empty result on the console, Australia and Brazil. Updates: console 236, Australia 462, Brazil 516. Updates with demo data: console 54, Brazil 113 (none checked on Australia, which has no `has_demo_data` version). Updates with a dependency below the required minimum: 89 on the console (e.g. `sn_ads_setup` 7.0.3 → 7.0.6 needs `sn_help_setup` 30.0.7); without `suiteInfo` the `install_plan` of `batch/dependencies` holds only the app itself, so a schedule cannot rely on that plan for dependencies (PG4). Reduced suite plans exist on the console (Now assist 30.3.20261222): `sn_convo_studio` 13.0.4 → 14.0.4 and `sn_prm_dr_ai` 1.0.3 → 1.1.0 give 1 package each, `sn_ia` 6.1.1 → 6.2.2 gives 6, no conflicts. Open: `get_all_schedules` as the service user (needs the browser, in use by another session).
+
 ---
 
 ## 8. Acceptance criteria (2.0 additions)
