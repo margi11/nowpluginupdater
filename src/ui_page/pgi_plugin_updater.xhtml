@@ -303,7 +303,8 @@ html,body{background:#f5f5f7;margin:0}
 #app .npu-ctx .btn{margin-left:auto}
 #app .npu-inst-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
 #app a.btn{text-decoration:none}
-#app .npu-inst-url{font-size:12px;color:var(--text-3);word-break:break-all}
+#app .npu-inst-url{font-size:12px;color:var(--text-3);white-space:nowrap}
+#app .npu-inst-msg{white-space:normal;max-width:360px}
 </style>
 <div id="app">
   <div id="mon-live" class="sr-only" role="status" aria-live="polite"></div>
@@ -3061,7 +3062,7 @@ html,body{background:#f5f5f7;margin:0}
     function rowHtml(x){
       var t=x.lastTest||{}, st=TEST[t.status]||['pending','Not tested'];
       var release=x.family?(x.family+(x.patch?(' · Patch '+x.patch):'')):'';
-      var msg=(t.message&&t.status!=='ok')?h('<div class="npu-inst-url">{}</div>', t.message):'';
+      var msg=(t.message&&t.status!=='ok')?h('<div class="npu-inst-url npu-inst-msg">{}</div>', t.message):'';
       return h('<tr><td class="col-name">{}<div class="npu-inst-url">{}</div></td>'
           + '<td>{}<div class="npu-inst-url">{}</div></td>'
           + '<td><span class="pill pill-{}">{}</span> <span class="npu-inst-url">{}</span>{}</td>'
