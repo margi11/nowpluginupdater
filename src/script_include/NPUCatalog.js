@@ -228,7 +228,7 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
         // "in flight" per sempre e il Wizard non la lascerebbe selezionare. Il ramo
         // "sys_id IN worker" della query sotto non ha filtro di stato
         // (^NQ = A OR (B AND C AND D)).
-        var rootIds = this._reconciler().liveInstallWorkers('pending,running');
+        var rootIds = this._reconciler().liveAnyWorkers('pending,running');
 
         var ts = this._trackerStates();
         // Il ramo delle radici pending/running e' limitato agli ultimi

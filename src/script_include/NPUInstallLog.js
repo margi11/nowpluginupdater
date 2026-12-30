@@ -26,7 +26,8 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
     // batch in u_plugin_updater_batch (spec §6, O1).
     // fleetRun (opzionale): id del fleet run, scritto solo sul record del batch
     // (un batch per istanza, stesso id).
-    createBatch: function(apps, fleetRun) {
+    // schedule (opzionale): { start: UTC } — righe e batch 'scheduled' (NPUSchedule).
+    createBatch: function(apps, fleetRun, schedule) {
         if (!apps || !apps.length) { return this._err('bad_request', 'No applications to queue.', { skipped: [] }); }
 
         fleetRun = '' + (fleetRun || '');
@@ -35,6 +36,11 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
             if (!this._batchTableOk() || !new GlideRecord(this.BATCH_TABLE).isValidField('u_fleet_run')) {
                 return this._err('error', 'The batch table has no fleet run field: fleet runs are not available.', { skipped: [] });
             }
+        }
+
+        if (schedule && (!this._batchTableOk() || !new GlideRecord(this.BATCH_TABLE).isValidField('u_schedule_start') ||
+                         !new GlideRecord(this.LOG_TABLE).isValidField('u_schedule'))) {
+            return this._err('error', 'The install log has no schedule fields: schedules are not available.', { skipped: [] });
         }
 
         // Le app oltre il tetto non vengono troncate in silenzio: sono riportate in
@@ -77,7 +83,8 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         if (ids.length) {
             var bz = new GlideRecord(this.LOG_TABLE);
             bz.addQuery('u_store_app_id', 'IN', ids.join(','));
-            bz.addQuery('u_status', 'IN', this.ACTIVE_STATUSES);
+            // Un'app gia' schedulata non si schedula due volte; l'installazione immediata resta permessa.
+            bz.addQuery('u_status', 'IN', schedule ? this.ACTIVE_STATUSES + ',scheduled' : this.ACTIVE_STATUSES);
             this._whereInstance(bz, inst);
             bz.setLimit(CAP);
             bz.query();
@@ -114,7 +121,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
             if (!rec) { why = 'application record not found'; }
             else if (!rec.ok) { why = 'application is not active'; }
             else if (!rec.latest || this._cmpVer(rec.latest, rec.current) <= 0) { why = 'no update available any more'; }
-            else if (busy.hasOwnProperty(sid) || queuedIds.hasOwnProperty(sid)) { why = 'already queued or installing'; }
+            else if (busy.hasOwnProperty(sid) || queuedIds.hasOwnProperty(sid)) { why = schedule ? 'already scheduled, queued or installing' : 'already queued or installing'; }
             else if (platformBusy.hasOwnProperty(sid)) { why = 'already being installed outside Now Plugin Updater'; }
             if (why) { skipped.push({ sysId: sid, name: label, reason: why }); continue; }
             var gr = new GlideRecord(this.LOG_TABLE);
@@ -136,7 +143,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
             var depSnapJson = '';
             try { depSnapJson = this._boundedJson(a.depVersions, 4000); } catch (e2) { depSnapJson = ''; }
             gr.setValue('u_dependency_snapshot', depSnapJson);
-            gr.setValue('u_status',           'queued');
+            gr.setValue('u_status',           schedule ? 'scheduled' : 'queued');
             gr.setValue('u_session_id',       batchKey);
             gr.setValue('u_triggered_by',     gs.getUserID());
             gr.setValue('u_started_at',       now);
@@ -160,7 +167,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         }
         // Record del batch. Se l'insert fallisce le righe restano valide: il
         // batch si legge raggruppando il log, come i batch legacy.
-        if (!this._insertBatch(batchKey, rows.length, now, inst, fleetRun)) {
+        if (!this._insertBatch(batchKey, rows.length, now, inst, fleetRun, schedule)) {
             gs.error('[PluginUpdater] createBatch: the batch record of ' + batchKey + ' could not be created; the batch is read from the log');
         }
         return this._ok({ batch: batchKey, total: rows.length, rows: rows, skipped: skipped });
@@ -401,7 +408,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         var reconcileError = '';
         if (wantReconcile) {
             try {
-                if (remote) { reconcileError = this._reconciler().refreshRemote(); }
+                if (remote) { reconcileError = this._reconciler().refreshRemote(batch); }
                 else { this._reconciler().run(batch); }
             } catch (er) { gs.warn('[PluginUpdater] getBatchStatus reconcile failed: ' + er); }
         }
@@ -447,7 +454,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
                 got++;
                 var raw = gr.getValue('u_status') || 'queued';
                 var st = (raw === 'in_progress') ? 'installing' : raw;
-                if (['complete','failed','installing','cancelled','queued'].indexOf(st) < 0) { st = 'queued'; }
+                if (['scheduled','complete','failed','installing','cancelled','queued'].indexOf(st) < 0) { st = 'queued'; }
                 // Gli alberi dei tracker stanno sul target: nessuna riga di dipendenza in remoto.
                 var pid = remote ? '' : gr.getValue('u_progress_id');
                 var rowFinal = (st === 'complete' || st === 'failed' || st === 'cancelled');
@@ -618,6 +625,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
             // Istanza ('' = locale), piano remoto (results.id) e nome dell'app.
             inst:    this._sysId(gr.getValue('u_target_instance')),
             plan:    this._sysId(gr.getValue('u_remote_plan')),
+            schedule: this._sysId(gr.getValue('u_schedule')),
             name:    '' + (gr.getValue('u_app_name') || ''),
             appId:   this._sysId(gr.getValue('u_store_app_id')),
             target:  '' + (gr.getValue('u_target_version') || ''),
@@ -700,7 +708,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
             }
         }
         var active = new GlideAggregate(this.LOG_TABLE);
-        active.addQuery('u_status', 'IN', this.ACTIVE_STATUSES);
+        active.addQuery('u_status', 'IN', this.ACTIVE_STATUSES + ',scheduled');
         collect(active);
         var failed = new GlideAggregate(this.LOG_TABLE);
         failed.addQuery('u_status', 'failed');
@@ -809,7 +817,8 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         if (!r) { return this._err('not_found', 'log row not found'); }
         if (r.inst) { return this._remoteRow(); }
         if (r.status !== 'queued') { return this._err('conflict', 'status changed', { reason: 'status changed', status: r.status }); }
-        if (r.pid) { return this._err('conflict', 'already launched', { reason: 'already launched', status: r.status }); }
+        // Con un piano l'installazione l'ha gia' avviata una schedulazione.
+        if (r.pid || r.plan) { return this._err('conflict', 'already launched', { reason: 'already launched', status: r.status }); }
         if (this.isClaim(r.msg)) { return this._err('conflict', 'already claimed', { reason: 'already claimed', status: r.status }); }
         if (!this._claim(r)) {
             var now = this.rowSnap(id);
@@ -1165,13 +1174,14 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
 
     _isFleetRun: function(id) { return /^f_[a-z0-9]{6,30}$/.test('' + id); },
 
-    _insertBatch: function(batchKey, total, startedOn, instanceId, fleetRun) {
+    _insertBatch: function(batchKey, total, startedOn, instanceId, fleetRun, schedule) {
         if (!this._batchTableOk()) { return false; }
         var b = new GlideRecord(this.BATCH_TABLE);
         b.initialize();
         b.setValue('u_batch_id', batchKey);
         b.setValue('u_owner', gs.getUserID());
-        b.setValue('u_state', 'running');
+        b.setValue('u_state', schedule ? 'scheduled' : 'running');
+        if (schedule) { b.setValue('u_schedule_start', schedule.start); }
         b.setValue('u_started_on', startedOn);
         b.setValue('u_total', total);
         b.setValue('u_complete', 0);
@@ -1185,7 +1195,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
     // Conteggi per stato sull'intero batch (una query aggregata). Le righe legacy
     // 'in_progress' contano come 'installing'.
     batchCounts: function(batch) {
-        var counts = { total: 0, complete: 0, failed: 0, installing: 0, queued: 0, cancelled: 0 };
+        var counts = { total: 0, scheduled: 0, complete: 0, failed: 0, installing: 0, queued: 0, cancelled: 0 };
         var ag = new GlideAggregate(this.LOG_TABLE);
         ag.addQuery('u_session_id', batch);
         ag.groupBy('u_status');
@@ -1205,6 +1215,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
     // Stati UI -> valori di u_status. 'installing' copre anche il legacy
     // 'in_progress' (come batchCounts).
     UI_STATUS_RAW: {
+        scheduled:  ['scheduled'],
         queued:     ['queued'],
         installing: ['installing', 'in_progress'],
         complete:   ['complete'],
@@ -1246,10 +1257,10 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
     // Gruppi di righe nell'ordine della risposta, ciascuno con i valori
     // grezzi di u_status e il numero di righe (una query aggregata).
     _statusSegments: function(batch, win) {
-        var wanted = win.status.length ? win.status : ['queued', 'installing', 'complete', 'failed', 'cancelled'];
+        var wanted = win.status.length ? win.status : ['scheduled', 'queued', 'installing', 'complete', 'failed', 'cancelled'];
         var groups = (win.order === 'active')
-            ? [['queued', 'installing'], ['complete', 'failed', 'cancelled']]
-            : [['queued', 'installing', 'complete', 'failed', 'cancelled']];
+            ? [['scheduled', 'queued', 'installing'], ['complete', 'failed', 'cancelled']]
+            : [['scheduled', 'queued', 'installing', 'complete', 'failed', 'cancelled']];
         var byRaw = {};
         var ag = new GlideAggregate(this.LOG_TABLE);
         ag.addQuery('u_session_id', batch);
@@ -1340,6 +1351,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
     batchState: function(counts) {
         var c = function(k) { return parseInt(counts[k], 10) || 0; };
         if (c('total') > 0 && c('installing') === 0 && c('queued') === 0) {
+            if (c('scheduled') > 0) { return 'scheduled'; }
             if (c('complete') > 0) { return (c('failed') > 0 || c('cancelled') > 0) ? 'partial' : 'complete'; }
             if (c('failed') > 0) { return 'failed'; }
             if (c('cancelled') > 0) { return 'cancelled'; }

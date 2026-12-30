@@ -58,7 +58,8 @@ NPURemote.prototype = Object.extendsObject(NPUBase, {
         sys_app_version: false,
         sys_suite_config: false,
         sys_suite_config_app_version_m2m: false,
-        sys_batch_install_plan: false
+        sys_batch_install_plan: false,
+        sysevent: true
     },
 
     // Allow-list degli endpoint. params: nomi di query ammessi; values: valori ammessi
@@ -72,6 +73,26 @@ NPURemote.prototype = Object.extendsObject(NPUBase, {
         'stats.read': {
             method: 'GET', path: '/api/now/stats/{table}', documented: true, write: false,
             params: ['sysparm_query', 'sysparm_count', 'sysparm_group_by', 'sysparm_display_value']
+        },
+        // Schedulazioni (wrapper di App Manager, non documentato) ed evento orfano.
+        'appmanager.schedule_create': {
+            method: 'POST', path: '/api/sn_appclient/v1/appmanager/schedule', documented: false, write: true,
+            params: [], fixed: { action: 'create_schedule' }
+        },
+        'appmanager.schedule_delete': {
+            method: 'POST', path: '/api/sn_appclient/v1/appmanager/schedule', documented: false, write: true,
+            params: ['schedule_id'], fixed: { action: 'delete_schedule' }
+        },
+        'appmanager.schedule_list': {
+            method: 'POST', path: '/api/sn_appclient/v1/appmanager/schedule', documented: false, write: false,
+            params: [], fixed: { action: 'get_all_schedules' }
+        },
+        'appmanager.schedule_slot': {
+            method: 'POST', path: '/api/sn_appclient/v1/appmanager/schedule', documented: false, write: false,
+            params: ['appCount'], fixed: { action: 'get_next_available_slot' }
+        },
+        'event.delete': {
+            method: 'DELETE', path: '/api/now/table/sysevent/{id}', documented: true, write: true, params: []
         },
         'cicd.batch_install': {
             method: 'POST', path: '/api/sn_cicd/app/batch/install', documented: true, write: true, params: []

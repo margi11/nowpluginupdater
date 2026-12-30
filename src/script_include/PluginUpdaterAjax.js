@@ -44,6 +44,7 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
     _queueHealth: function() { return this._m()._queueHealth(); },
     _instances:   function() { return new NPUInstances(null, this._ctx()); },
     _fleet:       function() { return this._m()._fleet(); },
+    _schedule:    function() { return this._m()._schedule(); },
 
     // ---- guard ----
     _guard: function() { return gs.hasRole('admin'); },
@@ -58,7 +59,8 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
     REMOTE_METHODS:   { getHomeData: true, getUpdatableApps: true, getUpdateImpact: true, createBatch: true, launchRemote: true,
                         syncStore: true, getSyncProgress: true, getQueueHealth: true,
                         listBatches: true, getMyLatestBatch: true, getActiveBatch: true, getBatchStatus: true,
-                        cancelRemaining: true, failRows: true },
+                        cancelRemaining: true, failRows: true,
+                        rescheduleBatch: true, cancelSchedule: true, listSchedules: true, nextSlot: true },
 
     // Controlla l'istanza PRIMA di leggere (registro, allow-list, alias) e prepara
     // l'adapter remoto. Restituisce null o il risultato di rifiuto.
@@ -225,6 +227,12 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
             // Niente test di verita' sull'array: nel Rhino del global un array vuoto
             // e' falsy (spec v1 §15.17).
             if (apps === null || typeof apps !== 'object' || typeof apps.length !== 'number') { return this._errRes('bad_request', 'apps must be an array', { skipped: [] }); }
+            // Con schedule_start (UTC) il batch e' schedulato; non vale per un fleet run (decisione D).
+            var start = this._p('schedule_start').trim();
+            if (start) {
+                if (this._p('fleet_run').trim()) { return this._errRes('bad_request', 'A fleet run cannot be scheduled.', { skipped: [] }); }
+                return this._schedule().create(apps, start, this._p('failure_strategy').trim());
+            }
             return this._log().createBatch(apps, this._p('fleet_run').trim());
         });
     },
@@ -234,6 +242,35 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
     // { launched: true|false|null, planId?, unverified? }.
     launchRemote: function() {
         return this._run('launchRemote', function() { return this._log().launchRemote(this._p('log_sys_id')); });
+    },
+
+    // ---- schedulazioni native (SC) ----
+    // attachSchedule (solo locale) — params: batch, schedule_id, previous_id.
+    attachSchedule: function() {
+        return this._run('attachSchedule', function() {
+            return this._schedule().attach(this._p('batch').trim(), this._p('schedule_id'), this._p('previous_id'));
+        });
+    },
+
+    // rescheduleBatch — params: batch, schedule_start (UTC), failure_strategy.
+    rescheduleBatch: function() {
+        return this._run('rescheduleBatch', function() {
+            return this._schedule().reschedule(this._p('batch').trim(), this._p('schedule_start').trim(), this._p('failure_strategy').trim());
+        });
+    },
+
+    // cancelSchedule — param: batch.
+    cancelSchedule: function() {
+        return this._run('cancelSchedule', function() { return this._schedule().cancel(this._p('batch').trim()); });
+    },
+
+    listSchedules: function() {
+        return this._run('listSchedules', function() { return this._schedule().list(); });
+    },
+
+    // nextSlot (solo remoto) — param: count.
+    nextSlot: function() {
+        return this._run('nextSlot', function() { return this._schedule().nextSlot(this._p('count')); });
     },
 
     getMyLatestBatch: function() {

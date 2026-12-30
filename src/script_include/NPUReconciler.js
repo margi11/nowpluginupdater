@@ -82,10 +82,10 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
 
     // "Refresh now" di un batch remoto: la passata della sola istanza dell'adapter,
     // con le stesse regole del job. Restituisce '' o perche' non e' stata fatta.
-    refreshRemote: function() {
+    refreshRemote: function(batch) {
         var id = this._instanceId(), registry = new NPUInstances();
         if (registry.accessBlocked(id)) { return 'Not checked: the last connection test of this instance failed. Test the connection again.'; }
-        try { this.runRemote(); }
+        try { this.runRemote(batch); }
         catch (e) {
             if (e.npuRemoteCode === 'auth' || e.npuRemoteCode === 'forbidden') { registry.recordAccessFailure(id, e.message); }
             gs.warn('[PluginUpdater] remote monitor of instance ' + id + ' failed: ' + e);
@@ -95,7 +95,13 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
     },
 
     // Passata sull'istanza dell'adapter. Lancia se le letture comuni falliscono.
-    runRemote: function() {
+    runRemote: function(batchFilter) {
+        // Prima le righe schedulate: quelle partite entrano in questa stessa passata.
+        try { this._schedule().pass(batchFilter || ''); }
+        catch (es0) {
+            if (es0.npuRemoteCode === 'auth') { throw es0; }
+            gs.warn('[PluginUpdater] remote schedule check failed: ' + es0);
+        }
         var log = this._log();
         var rows = log.activeRows('', this.ACTIVE_STATUSES);
         var finals = log.remoteFailedRows(this.REMOTE_REVERIFY_HOURS);
@@ -178,7 +184,7 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
             var updated = plan.updated ? new GlideDateTime(plan.updated).getNumericValue() : 0;
             if (updated && (nowMs - updated) > staleMs) {
                 return done ? this._finalSet('complete', '')
-                            : this._finalSet('failed', 'No progress for ' + this.ROW_STALE_HOURS + ' h on the remote install plan (' + state + '). ' +
+                            : this._finalSet('failed', 'No progress for ' + this.ROW_STALE_HOURS + ' h on the install plan (' + state + '). ' +
                                                        this.failMessage(null, v, r.target));
             }
             return { u_status: (state === 'in_progress') ? 'installing' : 'queued' };
@@ -186,7 +192,7 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
         if (done) { return this._finalSet('complete', ''); }
         var started = r.started ? new GlideDateTime(r.started).getNumericValue() : 0;
         if (started && (nowMs - started) > staleMs) {
-            return this._finalSet('failed', 'The install plan was not found on the remote instance. ' + this.failMessage(null, v, r.target));
+            return this._finalSet('failed', 'The install plan was not found' + (r.inst ? ' on the remote instance' : '') + '. ' + this.failMessage(null, v, r.target));
         }
         return null;
     },
@@ -229,6 +235,8 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
         // getActiveBatch continuerebbe a restituirlo. Entra nel ciclo e viene
         // valutata come le altre: verifica di versione, poi timeout.
         // Tutte le righe attive, a pagine (NPUInstallLog.activeRows).
+        try { this._schedule().pass(batchFilter || ''); }
+        catch (es) { gs.warn('[PluginUpdater] schedule check failed: ' + es); }
         var rows = this._log().activeRows(batchFilter, this.ACTIVE_STATUSES);
         var ops = this.loadOps(this._log().pidsOf(rows));
         var verifyCache = this.loadVersions(this._log().appIdsOf(rows));
@@ -241,7 +249,11 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
         // mai in timeout.
         // Senza righe attive la lettura dei worker non serve (non gira a vuoto
         // ogni minuto).
-        var queueActive = rows.length ? (this.liveInstallWorkers('pending,running').length > 0) : false;
+        var queueActive = rows.length ? (this.liveAnyWorkers('pending,running').length > 0) : false;
+        // Righe di una schedulazione partita: hanno un piano e nessun progress id.
+        var planIds = [];
+        for (var p0 = 0; p0 < rows.length; p0++) { if (rows[p0].plan && !rows[p0].pid) { planIds.push(rows[p0].plan); } }
+        var plans = planIds.length ? this.adapter.planStates(planIds) : {};
 
         // Le operazioni 'running' senza progresso da ROW_STALE_HOURS si
         // guardano con UNA visita per livelli dei loro alberi, condivisa (non
@@ -257,7 +269,11 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
             var r = rows[i], set = null, isFinal = false;
             checked++;
             var op = r.pid ? this.opState(r.pid, ops) : null;
-            if (!op) {
+            if (r.plan && !r.pid) {
+                var vp = this.verify(r.appId, r.target, verifyCache);
+                set = this._judgePlan(r, plans.hasOwnProperty(r.plan) ? plans[r.plan] : null, vp, !!r.target && vp.matches, nowMs);
+                isFinal = !!(set && set.u_completed_at);
+            } else if (!op) {
                 // Worker not found. Under the single-flight CICD install queue the
                 // worker is created only when this app's turn comes, so a missing
                 // worker usually means "not started yet", not a failure.
@@ -448,6 +464,7 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
         g.addQuery('sys_id', '!=', r.id);
         g.addQuery('u_started_at', '>', r.started);
         this._whereInstance(g, r.inst);
+        g.addQuery('u_status', '!=', 'scheduled');
         var launched = g.addQuery('u_status', '!=', 'cancelled');
         launched.addOrCondition('u_progress_id', 'ISNOTEMPTY', '');
         g.orderByDesc('u_started_at');
@@ -487,6 +504,7 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
         newer.addQuery('u_store_app_id', r.appId);
         newer.addQuery('sys_id', '!=', r.id);
         newer.addQuery('u_started_at', '>', r.started);
+        newer.addQuery('u_status', '!=', 'scheduled');
         this._whereInstance(newer, r.inst);
         newer.setLimit(1);
         newer.query();
@@ -534,7 +552,13 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
     // di flotta): anche quelle lanciate con batch/install. Un batch con piu' app
     // conta 1. inFlightApps e i timeout del monitor non usano questa lista.
     runningInstalls: function() {
-        return this.liveInstallWorkers('running').concat(this.liveInstallWorkers('running', this.CICD_BATCH_WORKER));
+        return this.liveAnyWorkers('running');
+    },
+
+    // I tre worker di installazione: CICD, batch CICD e quello delle schedulazioni.
+    liveAnyWorkers: function(states) {
+        return this.liveInstallWorkers(states)
+            .concat(this.liveInstallWorkers(states, this.CICD_BATCH_WORKER), this.liveInstallWorkers(states, this.PLATFORM_BATCH_WORKER));
     },
 
     // Stato combinato worker + tracker radice di un'operazione, o null se
@@ -693,6 +717,8 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
         var nowMs = new GlideDateTime().getNumericValue(), who = '' + gs.getUserName();
         for (var i = 0; i < rows.length; i++) {
             var r = rows[i];
+            // Con un piano (schedulazione partita) l'installazione e' gia' sulla piattaforma.
+            if (r.plan && !r.pid) { res.alreadyQueued++; continue; }
             if (!r.pid && this._log().claimFresh(r.msg, nowMs)) { res.launching++; continue; }
             var v = this.verify(r.appId, r.target, verifyCache);
             if (r.target && v.matches) {

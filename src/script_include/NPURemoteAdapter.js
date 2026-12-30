@@ -32,6 +32,9 @@ NPURemoteAdapter.prototype = {
     CHUNK: 200,             // valori per lista "IN": la query va in una GET
     LATCH: { auth: true, network: true, timeout: true, refused: true, not_found: true, bad_response: true },
 
+    // HTTP con cui il target rifiuta di certo la richiesta.
+    REFUSED_HTTP: { '400': true, '401': true, '403': true, '404': true },
+
     initialize: function(instanceId, transport) {
         this.kind = 'remote';
         this.instanceId = '' + (instanceId || '');
@@ -366,6 +369,77 @@ NPURemoteAdapter.prototype = {
             if (m) { return m; }
         }
         return '';
+    },
+
+    // =======================================================================
+    // Schedulazioni native (SC)
+    // =======================================================================
+
+    // Come findInstallPlan, ma per nome: la copia di retry_next_day perde le note.
+    planByName: function(name) {
+        var rows = this._page('sys_batch_install_plan', 'nameLIKE' + name + '^ORDERBYDESCsys_created_on', 'sys_id,name', 1).rows;
+        return (rows.length && this._s(rows[0].name).indexOf(name) >= 0) ? { id: this._s(rows[0].sys_id) } : null;
+    },
+
+    _write: function(key, opts) {
+        if (this._down) { return { ok: false, code: 'refused', status: 0, data: null, error: this._down.message }; }
+        if (!this._transport) { this._transport = new NPURemote(); }
+        opts.allowWrite = true;
+        return this._transport.call(this.instanceId, key, opts);
+    },
+
+    // { ok, id, start (UTC) } o { ok:false, unknown, error }. unknown = la richiesta
+    // puo' essere arrivata: non si sa se la schedulazione esiste.
+    createSchedule: function(payload) {
+        var res = this._write('appmanager.schedule_create', { body: payload, timeoutMs: 60000 });
+        if (!res.ok) {
+            var sure = this.REFUSED_HTTP.hasOwnProperty('' + res.status) || res.code === 'refused' || res.code === 'bad_request';
+            return { ok: false, unknown: !sure, error: res.error };
+        }
+        var d = res.data ? (res.data.result || res.data) : null;
+        var items = d ? d.list_of_apps : null;
+        var id = (this._isList(items) && items.length) ? this._s(items[0].schedule_id) : '';
+        if (!id || !d.start_time) { return { ok: false, unknown: true, error: 'The answer of the remote instance has no schedule id.' }; }
+        return { ok: true, id: id, start: this._s(d.start_time) };
+    },
+
+    deleteSchedule: function(id) {
+        var res = this._write('appmanager.schedule_delete', { query: { schedule_id: id } });
+        if (!res.ok) { throw this._error(res.code, res.error); }
+    },
+
+    // { appId: { scheduleId, version, start } }: la piattaforma da' una voce per app.
+    scheduleList: function() {
+        var res = this._call('appmanager.schedule_list', {});
+        var d = res.data ? res.data.result : null;
+        if (d === null || d === undefined || typeof d !== 'object') { throw this._error('bad_response', 'The schedule list of the remote instance has no result.'); }
+        var out = {};
+        for (var k in d) {
+            if (d.hasOwnProperty(k) && d[k] && d[k].source_app_id) {
+                out[this._s(d[k].source_app_id)] = { scheduleId: this._s(d[k].schedule_id), version: this._s(d[k].version), start: this._s(d[k].start_time) };
+            }
+        }
+        return out;
+    },
+
+    nextSlot: function(count) {
+        var res = this._call('appmanager.schedule_slot', { query: { appCount: count } });
+        var d = res.data ? (res.data.result || res.data) : null;
+        return d ? this._s(d.nextSlot) : '';
+    },
+
+    scheduleEvents: function(scheduleId) {
+        var rows = this._page('sysevent', 'name=sn_appclient.install.scheduled.plugins^instance=' + scheduleId + '^ORDERBYDESCsys_created_on',
+                              'sys_id,state,parm1,process_on', 10).rows, out = [];
+        for (var i = 0; i < rows.length; i++) {
+            out.push({ id: this._s(rows[i].sys_id), state: this._s(rows[i].state), parm1: this._s(rows[i].parm1), processOn: this._s(rows[i].process_on) });
+        }
+        return out;
+    },
+
+    deleteEvent: function(id) {
+        var res = this._write('event.delete', { args: { id: id } });
+        if (!res.ok) { throw this._error(res.code, res.error); }
     },
 
     // =======================================================================

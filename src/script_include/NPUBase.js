@@ -63,6 +63,7 @@ NPUBase.prototype = {
     _reconciler:  function() { return this._mod('reconciler', function(a, s) { return new NPUReconciler(a, s); }); },
     _queueHealth: function() { return this._mod('queue',      function(a, s) { return new NPUQueueHealth(a, s); }); },
     _fleet:       function() { return this._mod('fleet',      function(a, s) { return new NPUFleet(a, s); }); },
+    _schedule:    function() { return this._mod('schedule',   function(a, s) { return new NPUSchedule(a, s); }); },
 
     // ---- risultato dei metodi pubblici di modulo ----
     // code: ok | bad_request | not_found | conflict | error. conflict = la richiesta
@@ -79,6 +80,8 @@ NPUBase.prototype = {
     CICD_WORKER:     'CICDAppRepoService$CICDInstallWorker',
     // Worker di POST /api/sn_cicd/app/batch/install (lancio remoto).
     CICD_BATCH_WORKER: 'CICDBatchInstallService$CICDBatchInstallWorker',
+    // Worker di un'installazione schedulata e dei batch di App Manager (PG4).
+    PLATFORM_BATCH_WORKER: 'BatchInstallWorker',
     QH_SUBJECT:      'sys.applifecycle.operation',
     // Un'operazione ancora Pending senza aggiornamenti da piu' di queste
     // ore e' considerata morta: la coda NowMQ scade dopo circa 3 giorni (spec v1

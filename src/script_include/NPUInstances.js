@@ -187,7 +187,7 @@ NPUInstances.prototype = Object.extendsObject(NPUBase, {
     openWork: function(instanceId) {
         var id = this._sysId(instanceId), out = { rows: 0, batches: 0 };
         if (!id) { return out; }
-        out.rows = this._countOpen(this.LOG_TABLE, 'u_status', this.ACTIVE_STATUSES, id);
+        out.rows = this._countOpen(this.LOG_TABLE, 'u_status', this.ACTIVE_STATUSES + ',scheduled', id);
         out.batches = this._countOpen(this.BATCH_TABLE, 'u_state', this.OPEN_BATCH_STATES, id);
         return out;
     },

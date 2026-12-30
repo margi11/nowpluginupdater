@@ -43,6 +43,7 @@ GlideDateTime.prototype.setValue = function(s) { this.ms = toMs(s); };
 GlideDateTime.prototype.getLocalDate = function() { var d = fromMs(this.ms).substring(0, 10); return { getDisplayValue: function() { return d; } }; };
 GlideDateTime.prototype.setNumericValue = function(ms) { this.ms = ms; };
 GlideDateTime.prototype.getDisplayValue = function() { return fromMs(this.ms); };
+GlideDateTime.prototype.getDisplayValueInternal = function() { return fromMs(this.ms); };
 GlideDateTime.prototype.toString = function() { return fromMs(this.ms); };
 GlideDateTime.prototype.addSeconds = function(s) { this.ms += s * 1000; };
 
@@ -262,7 +263,7 @@ ctx.sn_cc = { ConnectionInfoProvider: function() {
     };
 } };
 ctx.Date = Date;
-['NPUBase', 'NPULocalAdapter', 'NPUCatalog', 'NPUStoreSync', 'NPUInstallLog', 'NPUReconciler', 'NPUQueueHealth', 'NPUInstances', 'NPURemote', 'NPURemoteAdapter', 'NPUFleet'].forEach(function(n) {
+['NPUBase', 'NPULocalAdapter', 'NPUCatalog', 'NPUStoreSync', 'NPUInstallLog', 'NPUReconciler', 'NPUQueueHealth', 'NPUInstances', 'NPURemote', 'NPURemoteAdapter', 'NPUFleet', 'NPUSchedule'].forEach(function(n) {
     vm.runInContext(fs.readFileSync(path.join(SI, n + '.js'), 'utf8') + '\nthis.' + n + ' = ' + n + ';', ctx, { filename: n + '.js' });
 });
 var NPUReconciler = ctx.NPUReconciler, NPUInstallLog = ctx.NPUInstallLog;
@@ -631,7 +632,7 @@ test('no install in flight: queued (control)', function() {
 });
 test('inFlightApps reads platform roots with the encoded query', function() {
     put('sys_execution_tracker', { state: '1', type: 'sys.applifecycle.operation', parent: '', detail_message: 'operation=app_install, app=' + APP + ', version=2.0.0' });
-    var shared = { mods: {}, states: null }; shared.mods.reconciler = { liveInstallWorkers: function() { return []; } };
+    var shared = { mods: {}, states: null }; shared.mods.reconciler = { liveInstallWorkers: function() { return []; }, liveAnyWorkers: function() { return []; } };
     var l = new NPUCatalog(undefined, shared).inFlightApps();
     eq(l.length, 1); eq(l[0].appId, APP); eq(l[0].source, 'platform'); eq(l[0].state, 'installing');
 });
@@ -760,7 +761,7 @@ test('inFlightApps skips a root operation Pending for 4 days, keeps a fresh one'
         detail_message: 'operation=app_install, app=' + APP + ', version=2.0.0' });
     put('sys_execution_tracker', { state: '0', type: 'sys.applifecycle.operation', parent: '', sys_updated_on: '2026-12-21 09:00:00',
         detail_message: 'operation=app_install, app=' + APP2 + ', version=2.0.0' });
-    var shared = { mods: {}, states: null }; shared.mods.reconciler = { liveInstallWorkers: function() { return []; } };
+    var shared = { mods: {}, states: null }; shared.mods.reconciler = { liveInstallWorkers: function() { return []; }, liveAnyWorkers: function() { return []; } };
     var l = new NPUCatalog(undefined, shared).inFlightApps();
     eq(l.length, 1); eq(l[0].appId, APP2);
 });
@@ -831,7 +832,7 @@ function catalogFixture() {
     put('sys_suite_config_app_version_m2m', { suite_config: t3.sys_id, app_scope: 'x_e', app_version: '1.9' });
     put('sys_suite_config_app_version_m2m', { suite_config: t3.sys_id, app_scope: 'x_d', app_version: '5' });
 }
-function noWorkers() { var sh = { mods: {}, states: null }; sh.mods.reconciler = { liveInstallWorkers: function() { return []; } }; return sh; }
+function noWorkers() { var sh = { mods: {}, states: null }; sh.mods.reconciler = { liveInstallWorkers: function() { return []; }, liveAnyWorkers: function() { return []; } }; return sh; }
 
 console.log('\nP1 — sys_store_app read once for the Home');
 test('updatableApps: same apps, count and impact as 0.5; sys_store_app 3 queries -> 1', function() {
@@ -947,11 +948,11 @@ test('random graphs: impact equal to 0.5 (200 cases)', function() {
 });
 
 console.log('\nP5 — monitor run with no active rows');
-test('idle run: queries 5 -> 2, no worker read', function() {
+test('idle run: queries 5 -> 3 (one for the scheduled rows, 4.3), no worker read', function() {
     var o = measure(function() { return new (oldMod('NPUReconciler'))().run(''); });
     var n = measure(function() { return new NPUReconciler().run(''); });
     eq(J(n.out), J(o.out), 'result');
-    eq(o.q.n, 5, 'old queries'); eq(n.q.n, 2, 'new queries'); eq(n.q.by.sys_progress_worker || 0, 0, 'worker reads');
+    eq(o.q.n, 5, 'old queries'); eq(n.q.n, 3, 'new queries'); eq(n.q.by.sys_progress_worker || 0, 0, 'worker reads');
 });
 function reverifyFixture() {
     var spec = [
@@ -3811,7 +3812,8 @@ test('2.6 more updates than one page: an error, not a truncated list', function(
 });
 test('2.6 every port method is implemented or refused on a remote instance; local-only ones are absent', function() {
     var localOnly = ['trackerCopy', 'padlockCopies', 'trackerForUpdate', 'padlockForDelete', 'saveBackup', 'insertSyncJob',
-        'syncJobScope', 'deleteSyncJob', 'cleanupSyncJobs', 'currentAppName', '_recordToObj', '_trackerNode'];
+        'syncJobScope', 'deleteSyncJob', 'cleanupSyncJobs', 'currentAppName', '_recordToObj', '_trackerNode',
+        '_schedules', 'scheduleRecord', 'scheduleByName', 'activeSchedules', 'scheduleItems'];
     Object.keys(NPULocalAdapter.prototype).forEach(function(k) {
         if (typeof NPULocalAdapter.prototype[k] !== 'function') { return; }
         eq(typeof NPURemoteAdapter.prototype[k], localOnly.indexOf(k) >= 0 ? 'undefined' : 'function', k);
@@ -4516,6 +4518,187 @@ test('3.2 inactive instances have no card and no read; refresh refuses them and 
     eq(ajax('refreshSnapshot', { instance: 'nope' }).code, 'bad_request');
     eq(ajax('refreshSnapshot', {}).data.status, 'ok');
     HAS_ROLE = []; eq(ajax('refreshSnapshot', {}).code, 'forbidden'); eq(new ctx.NPUFleet().runSnapshot().code, 'forbidden'); HAS_ROLE = ['admin'];
+});
+
+console.log('\n4.3 — native schedules');
+var BATCH = 'u_plugin_updater_batch', SCHED = 'sys_installation_schedule', ITEM = 'sys_installation_schedule_item', PLAN = 'sys_batch_install_plan';
+var START = '2026-12-21 12:00:00';
+function n43_atTime(t, fn) { var old = NOW; NOW = t; try { return fn(); } finally { NOW = old; } }
+function n43_sched() { return new ctx.NPUSchedule(); }
+function n43_monitor() { return new NPUReconciler().run(''); }
+function n43_logRows() { return table(LOG); }
+function n43_scheduled() {
+    catalogFixture();
+    var a = new NPUCatalog().updatableApps().apps[0];
+    var r = n43_sched().create([{ sysId: a.sysId }], START, 'retry_next_day');
+    ok(r.ok, r.error); return r.data;
+}
+function n43_native(data, o) {
+    o = o || {};
+    var s = put(SCHED, { name: o.name || data.payload.name, active: o.active || 'true', start_time: o.start || START, comments: o.comments || '' });
+    data.payload.list_of_apps.forEach(function(a) { put(ITEM, { schedule: s.sys_id, source_app_id: a.source_app_id, version: a.version }); });
+    return s;
+}
+function n43_event(id, o) { o = o || {}; return put('sysevent', { name: 'sn_appclient.install.scheduled.plugins', instance: id, state: 'ready', parm1: o.parm1 || '', process_on: o.at || START }); }
+function n43_attached() { var d = n43_scheduled(), s = n43_native(d); n43_event(s.sys_id); var r = n43_sched().attach(d.batch, s.sys_id); ok(r.ok, r.error); return { d: d, s: s }; }
+function n43_installed(version) { var id = n43_logRows()[0].u_store_app_id; table('sys_store_app').forEach(function(x) { if (x.sys_id === id) { x.version = version; } }); }
+
+test('4.3 create: scheduled rows and batch, payload with the batch key; the same app cannot be scheduled twice but can be installed now', function() {
+    var d = n43_scheduled();
+    eq(n43_logRows()[0].u_status, 'scheduled'); eq(table(BATCH)[0].u_state, 'scheduled'); eq(table(BATCH)[0].u_schedule_start, START);
+    eq(d.payload.name, 'Now Plugin Updater ' + d.batch); eq(d.payload.start_time, START); eq(d.payload.list_of_apps.length, 1);
+    eq(n43_sched().create([{ sysId: n43_logRows()[0].u_store_app_id }], START, 'stop').code, 'conflict');
+    ok(new NPUInstallLog().createBatch([{ sysId: n43_logRows()[0].u_store_app_id }]).ok);
+});
+test('4.3 create: past, near or badly written times and unknown strategies are refused', function() {
+    eq(n43_sched().create([], '2026-12-21 10:02:00', 'stop').code, 'bad_request');
+    eq(n43_sched().create([], '21/12/2026 12:00', 'stop').code, 'bad_request');
+    eq(n43_sched().create([], START, 'retry_forever').code, 'bad_request');
+    eq(table(LOG).length, 0);
+});
+test('4.3 attach: refuses a schedule of another batch or with other items', function() {
+    var d = n43_scheduled(), other = n43_native(d, { name: 'Somebody else' });
+    eq(n43_sched().attach(d.batch, other.sys_id).code, 'bad_request');
+    var s = n43_native(d); table(ITEM).forEach(function(i) { if (i.schedule === s.sys_id) { i.version = '9.9'; } });
+    eq(n43_sched().attach(d.batch, s.sys_id).code, 'conflict');
+});
+test('4.3 waiting: scheduled rows survive the monitor for hours; after the time plus grace without event they fail', function() {
+    var x = n43_attached();
+    n43_atTime('2026-12-21 11:30:00', n43_monitor); eq(n43_logRows()[0].u_status, 'scheduled');
+    n43_atTime('2026-12-21 15:00:00', n43_monitor); eq(n43_logRows()[0].u_status, 'scheduled', 'a pending event keeps it waiting');
+    table('sysevent').length = 0;
+    n43_atTime('2026-12-21 15:00:00', n43_monitor); eq(n43_logRows()[0].u_status, 'failed'); eq(table(BATCH)[0].u_state, 'failed');
+});
+test('4.3 busy system: the next attempt is written on the batch and on the row, once', function() {
+    var x = n43_attached(); table('sysevent').length = 0; n43_event(x.s.sys_id, { parm1: '1', at: '2026-12-21 12:15:00' });
+    n43_atTime('2026-12-21 12:01:00', n43_monitor);
+    eq(table(BATCH)[0].u_schedule_start, '2026-12-21 12:15:00');
+    ok(n43_logRows()[0].u_error_message.indexOf('(attempt 2)') > 0, n43_logRows()[0].u_error_message);
+    var tok = n43_logRows()[0].u_cas_token; n43_atTime('2026-12-21 12:02:00', n43_monitor); eq(n43_logRows()[0].u_cas_token, tok);
+});
+test('4.3 started: rows take the plan, then complete by the installed version', function() {
+    var x = n43_attached(), plan = put(PLAN, { name: x.d.payload.name, state: 'in_progress' });
+    n43_atTime('2026-12-21 12:01:00', n43_monitor);
+    eq(n43_logRows()[0].u_status, 'installing'); eq(n43_logRows()[0].u_remote_plan, plan.sys_id); eq(table(BATCH)[0].u_state, 'running');
+    plan.state = 'installed'; n43_installed(n43_logRows()[0].u_target_version);
+    n43_atTime('2026-12-21 12:05:00', n43_monitor); eq(n43_logRows()[0].u_status, 'complete'); eq(table(BATCH)[0].u_state, 'complete');
+});
+test('4.3 started: a finished plan below the target fails with the reason of the schedule item', function() {
+    var x = n43_attached(), plan = put(PLAN, { name: x.d.payload.name, state: 'installed' });
+    table(ITEM)[0].batch_install_plan = plan.sys_id; table(ITEM)[0].failure_reason = 'Application version not available for installation';
+    n43_atTime('2026-12-21 12:01:00', n43_monitor);
+    eq(n43_logRows()[0].u_status, 'failed'); ok(n43_logRows()[0].u_error_message.indexOf('not available') > 0, n43_logRows()[0].u_error_message);
+});
+test('4.3 retry_next_day: the copy is followed, the rows stay scheduled', function() {
+    var x = n43_attached(); x.s.active = 'false';
+    var c = n43_native(x.d, { name: 'Rescheduled : ' + x.d.payload.name, start: '2026-12-22 12:00:00' });
+    n43_atTime('2026-12-21 12:01:00', n43_monitor);
+    eq(n43_logRows()[0].u_status, 'scheduled'); eq(n43_logRows()[0].u_schedule, c.sys_id); eq(table(BATCH)[0].u_schedule_start, '2026-12-22 12:00:00');
+});
+test('4.3 deleted outside: cancelled and the orphan event removed; already installed counts as complete', function() {
+    var x = n43_attached(); table(SCHED).length = 0;
+    n43_atTime('2026-12-21 11:00:00', n43_monitor);
+    eq(n43_logRows()[0].u_status, 'cancelled'); eq(table('sysevent').length, 0); eq(table(BATCH)[0].u_state, 'cancelled');
+    reset(); x = n43_attached(); n43_installed(n43_logRows()[0].u_target_version); table(SCHED).length = 0;
+    n43_atTime('2026-12-21 11:00:00', n43_monitor); eq(n43_logRows()[0].u_status, 'complete');
+});
+test('4.3 never attached: found by name after ten minutes, otherwise failed', function() {
+    var d = n43_scheduled();
+    n43_atTime('2026-12-21 10:05:00', n43_monitor); eq(n43_logRows()[0].u_status, 'scheduled');
+    var s = n43_native(d); n43_event(s.sys_id);
+    n43_atTime('2026-12-21 10:11:00', n43_monitor); eq(n43_logRows()[0].u_schedule, s.sys_id);
+    reset(); n43_scheduled(); n43_atTime('2026-12-21 10:11:00', n43_monitor); eq(n43_logRows()[0].u_status, 'failed');
+});
+test('4.3 cancel: needs the schedule deleted first; reschedule keeps the rows while the browser swaps it', function() {
+    var x = n43_attached();
+    eq(n43_sched().cancel(x.d.batch).code, 'conflict');
+    var r = n43_sched().reschedule(x.d.batch, '2026-12-21 14:00:00', 'stop');
+    ok(r.ok, r.error); eq(r.data.previousId, x.s.sys_id); eq(n43_logRows()[0].u_schedule, '');
+    table(SCHED).length = 0; n43_atTime('2026-12-21 10:01:00', n43_monitor); eq(n43_logRows()[0].u_status, 'scheduled');
+    var s2 = n43_native({ payload: r.data.payload }, { start: '2026-12-21 14:00:00' });
+    ok(n43_sched().attach(x.d.batch, s2.sys_id, r.data.previousId).ok); eq(table('sysevent').length, 0, 'old event');
+    table(SCHED).length = 0;
+    var c = n43_sched().cancel(x.d.batch); ok(c.ok, c.error); eq(n43_logRows()[0].u_status, 'cancelled');
+});
+test('4.3 a scheduled row does not supersede an older one', function() {
+    app('2.0.0');
+    var a = row({ batch: 'b_a', status: 'failed', pid: 'f0000000000000000000000000000001', started: '2026-12-21 08:00:00' });
+    row({ batch: 'b_b', status: 'scheduled', started: '2026-12-21 09:00:00' });
+    eq(reverify('failed'), 1); eq(get(a).u_status, 'complete');
+});
+
+function scheduleTarget(state) {
+    return function(req) {
+        var q = {}; req.query.forEach(function(p) { q[p[0]] = p[1]; });
+        var path = req.endpoint.replace(T_URL, '');
+        if (path === '/api/sn_appclient/v1/appmanager/schedule') {
+            if (q.action === 'create_schedule') {
+                var body = JSON.parse(req.body), id = 'abc0000000000000000000000000000' + (state.created.length + 1);
+                var utc = fromMs(toMs(body.start_time) - state.zoneMs);
+                state.created.push({ id: id, sent: body.start_time, utc: utc, body: body });
+                return { status: 200, body: J({ result: { start_time: utc, list_of_apps: [{ schedule_id: id }] } }) };
+            }
+            if (q.action === 'delete_schedule') { state.deleted.push(q.schedule_id); return { status: 200, body: J({ result: { success: true } }) }; }
+            return { status: 200, body: J({ result: state.list }) };
+        }
+        if (path === '/api/now/table/sysevent') { return { status: 200, body: J({ result: state.events }) }; }
+        if (path === '/api/now/table/sys_batch_install_plan') { return { status: 200, body: J({ result: state.plans }) }; }
+        return fakeTarget(req);
+    };
+}
+function remoteScheduled(state) {
+    catalogFixture();
+    var id = remoteTarget(scheduleTarget(state));
+    var a = new NPUCatalog(new ctx.NPURemoteAdapter(id)).updatableApps().apps[0];
+    var r = ajax('createBatch', { instance: id, apps: JSON.stringify([{ sysId: a.sysId }]), schedule_start: START, failure_strategy: 'stop' });
+    ok(r.ok, r.error); return { id: id, data: r.data, appId: a.sysId };
+}
+function n43_remotePass(id) { return new NPUReconciler(new ctx.NPURemoteAdapter(id), { mods: {}, states: null }).runRemote(); }
+function freshState() { return { zoneMs: 3600000, created: [], deleted: [], list: {}, events: [], plans: [] }; }
+
+test('4.3 remote create: the time zone of the target is corrected once and checked', function() {
+    var st = freshState(), x = remoteScheduled(st);
+    eq(st.created.length, 2); eq(st.deleted.join(), st.created[0].id); eq(st.created[1].utc, START);
+    eq(n43_logRows()[0].u_schedule, st.created[1].id); eq(x.data.confirmed, true); eq(n43_logRows()[0].u_target_instance, x.id);
+});
+test('4.3 remote monitor: waits, follows the copy, then takes the plan', function() {
+    var st = freshState(); st.zoneMs = 0; var x = remoteScheduled(st), sid = st.created[0].id;
+    var ver = n43_logRows()[0].u_target_version;
+    st.list[x.appId] = { source_app_id: x.appId, schedule_id: sid, version: ver };
+    n43_atTime('2026-12-21 11:59:00', function() { n43_remotePass(x.id); }); eq(n43_logRows()[0].u_status, 'scheduled');
+    var copy = 'def00000000000000000000000000001';
+    st.list[x.appId] = { source_app_id: x.appId, schedule_id: copy, version: ver };
+    st.events = [{ sys_id: 'e0000000000000000000000000000001', state: 'ready', parm1: '', process_on: '2026-12-22 12:00:00' }];
+    n43_atTime('2026-12-21 12:05:00', function() { n43_remotePass(x.id); }); eq(n43_logRows()[0].u_schedule, copy);
+    var name = 'Now Plugin Updater ' + x.data.batch;
+    st.plans = [{ sys_id: 'aaa00000000000000000000000000009', name: 'Rescheduled : ' + name, state: 'in_progress', sys_updated_on: '2026-12-22 12:00:30' }];
+    n43_atTime('2026-12-22 12:01:00', function() { n43_remotePass(x.id); });
+    eq(n43_logRows()[0].u_remote_plan, st.plans[0].sys_id); eq(n43_logRows()[0].u_status, 'installing');
+});
+test('4.3 remote: deleted before the time = cancelled; an instance with scheduled rows is not deletable', function() {
+    var st = freshState(); st.zoneMs = 0; var x = remoteScheduled(st);
+    ok(new ctx.NPUInstances().deleteProblem(x.id) !== '');
+    ok(new NPUInstallLog().instancesToCheck(6).indexOf(x.id) >= 0);
+    n43_atTime('2026-12-21 11:00:00', function() { n43_remotePass(x.id); });
+    eq(n43_logRows()[0].u_status, 'cancelled');
+});
+
+test('4.3 a started scheduled row cannot be claimed by the browser', function() {
+    var x = n43_attached(); put(PLAN, { name: x.d.payload.name, state: 'ready' });
+    n43_atTime('2026-12-21 12:01:00', n43_monitor);
+    eq(new NPUInstallLog().claimRow(n43_logRows()[0].sys_id).code, 'conflict');
+});
+test('4.3 remote reschedule: a failed delete leaves the schedule in place', function() {
+    var st = freshState(); st.zoneMs = 0; var x = remoteScheduled(st);
+    REST.script = [{ status: 500, body: '' }];
+    var r = ajax('rescheduleBatch', { instance: x.id, batch: x.data.batch, schedule_start: '2026-12-21 14:00:00', failure_strategy: 'stop' });
+    ok(!r.ok); eq(n43_logRows()[0].u_schedule, st.created[0].id); eq(table(BATCH)[0].u_schedule_start, START); eq(st.created.length, 1);
+});
+
+test('4.3 retired without a plan: the row fails with the reason of the item', function() {
+    var x = n43_attached(); x.s.active = 'false'; table(ITEM)[0].failure_reason = 'Application version not available for installation';
+    n43_atTime('2026-12-21 12:01:00', n43_monitor);
+    eq(n43_logRows()[0].u_status, 'failed'); ok(n43_logRows()[0].u_error_message.indexOf('not available') > 0);
 });
 
 console.log('\n' + (count - failures) + '/' + count + ' passed');

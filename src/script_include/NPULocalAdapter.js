@@ -557,6 +557,104 @@ NPULocalAdapter.prototype = {
     },
 
     // =======================================================================
+    // Schedulazioni native (SC) — tabelle in sola lettura: read_access da Global
+    // =======================================================================
+
+    // Piano piu' recente il cui nome contiene `name` (il nome della schedulazione), o null.
+    planByName: function(name) {
+        var g = new GlideRecord('sys_batch_install_plan');
+        g.addQuery('name', 'CONTAINS', name);
+        g.orderByDesc('sys_created_on');
+        g.setLimit(1);
+        g.query();
+        return (g.next() && ('' + g.getValue('name')).indexOf(name) >= 0) ? { id: '' + g.getUniqueValue() } : null;
+    },
+
+    // { sys_id: { state, updated } } dei piani trovati.
+    planStates: function(ids) {
+        var out = {};
+        var g = new GlideRecord('sys_batch_install_plan');
+        g.addQuery('sys_id', 'IN', ids.join(','));
+        g.query();
+        while (g.next()) {
+            out['' + g.getUniqueValue()] = { state: '' + (g.getValue('state') || ''), updated: '' + (g.getValue('sys_updated_on') || '') };
+        }
+        return out;
+    },
+
+    // Primo motivo scritto sugli item della schedulazione del piano, o ''.
+    planMessage: function(planId) {
+        var g = new GlideRecord('sys_installation_schedule_item');
+        g.addQuery('batch_install_plan', planId);
+        g.addNotNullQuery('failure_reason');
+        g.setLimit(1);
+        g.query();
+        return g.next() ? ('' + g.getValue('failure_reason')) : '';
+    },
+
+    _schedules: function(field, value, limit) {
+        var out = [];
+        var g = new GlideRecord('sys_installation_schedule');
+        g.addQuery(field, value);
+        g.orderByDesc('sys_created_on');
+        g.setLimit(limit);
+        g.query();
+        while (g.next()) {
+            out.push({
+                id:       '' + g.getUniqueValue(),
+                name:     '' + (g.getValue('name') || ''),
+                active:   g.getValue('active') === '1' || g.getValue('active') === 'true',
+                comments: '' + (g.getValue('comments') || ''),
+                start:    '' + (g.getValue('start_time') || '')
+            });
+        }
+        return out;
+    },
+
+    scheduleRecord: function(id) { var r = this._schedules('sys_id', id, 1); return r.length ? r[0] : null; },
+
+    // La schedulazione attiva con quel nome, o null.
+    scheduleByName: function(name) {
+        var r = this._schedules('name', name, 5);
+        for (var i = 0; i < r.length; i++) { if (r[i].active) { return r[i]; } }
+        return null;
+    },
+
+    activeSchedules: function(limit) { return this._schedules('active', true, limit); },
+
+    scheduleItems: function(scheduleId) {
+        var out = [];
+        var g = new GlideRecord('sys_installation_schedule_item');
+        g.addQuery('schedule', scheduleId);
+        g.setLimit(1000);
+        g.query();
+        while (g.next()) { out.push({ appId: '' + (g.getValue('source_app_id') || ''), version: '' + (g.getValue('version') || ''),
+                                  reason: '' + (g.getValue('failure_reason') || '') }); }
+        return out;
+    },
+
+    // Eventi di una schedulazione, dal piu' recente.
+    scheduleEvents: function(scheduleId) {
+        var out = [];
+        var g = new GlideRecord('sysevent');
+        g.addQuery('name', 'sn_appclient.install.scheduled.plugins');
+        g.addQuery('instance', scheduleId);
+        g.orderByDesc('sys_created_on');
+        g.setLimit(10);
+        g.query();
+        while (g.next()) {
+            out.push({ id: '' + g.getUniqueValue(), state: '' + (g.getValue('state') || ''),
+                       parm1: '' + (g.getValue('parm1') || ''), processOn: '' + (g.getValue('process_on') || '') });
+        }
+        return out;
+    },
+
+    deleteEvent: function(id) {
+        var g = new GlideRecord('sysevent');
+        if (g.get(id) && g.getValue('name') === 'sn_appclient.install.scheduled.plugins') { g.deleteRecord(); }
+    },
+
+    // =======================================================================
     // Solo locale: job one-shot di sync con lo Store
     // =======================================================================
 
