@@ -806,6 +806,16 @@ Steps: 3.0 read-only probes, 3.1 data model, 3.2 snapshot and job, 3.3 fleet Hom
   - **Limit:** remote rows can stay `queued` until `complete`: the code already maps `in_progress` to `installing`, but the monitor job runs once a minute. A long install was not observed.
   - Live: SHA-256 equal to the repository; the Ajax reads identical before and after; golden master 44/44 identical to 3.8 except one Guide sentence. D2 on real stale data: a card left "Busy" turned "Healthy" after one live read and the loop stopped. Real run (approved), `sn_uibtk_toolbox` on Australia and Brazil: both cards "Installs running 1", queue "Busy", then 0 and "Healthy" without *Refresh*; both batches `complete`, versions confirmed on `sys_scope`.
 
+### 7.3 Phase 4 — progress
+
+Plan and decisions A–G accepted on 2026-12-30.
+
+**Decisions.** A: local calls to App Manager (schedules, suite, sync) are made by the browser with the admin session, no new credential; this replaces "also locally, through `RESTMessageV2`" in SC2. B: local demo data install through `app/batch/install` from the browser, not `AppUpgrader`. C: suite install through `app/batch/install` if PG5 passes, else `product/install`. D: no scheduling of a fleet run from the matrix. E: suite tests use a reduced plan, never a whole suite. F: the `retry_next_day` check may be done the following day without blocking later steps. G: if REST sync is faster but finds fewer updates than the job, the job stays local.
+
+**Known from the probes of the plan:** a scheduled install runs a `BatchInstallWorker` (§9 V3), which NPU does not count as a running install; the monitor fails rows never launched after 60 idle minutes, so `scheduled` rows must be excluded.
+
+Steps: 4.0 read-only probes, 4.1 gate PG4, 4.2 data model, 4.3 scheduling (server and monitor), 4.4 scheduling UI, 4.5 gate PG7 and demo data, 4.6 gate PG6 and sync, 4.7 gate PG5 and suite (server), 4.8 suite UI, 4.9 exit. One update set per step, merged in Phase 7. Every gate and deploy is approved on its own.
+
 ---
 
 ## 8. Acceptance criteria (2.0 additions)
