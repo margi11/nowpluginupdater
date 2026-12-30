@@ -2396,7 +2396,7 @@ test('FIX 0.9 release (regression): DRY_RUN writes nothing, not even an audit ro
 
 // ---- reset_npu_instance.js -------------------------------------------------
 var RESET = 'reset_npu_instance.js';
-var FX_TABLES = [LOG, 'u_plugin_updater_batch', 'u_plugin_updater_state', 'u_plugin_updater_audit', 'u_plugin_updater_instance'];
+var FX_TABLES = [LOG, 'u_plugin_updater_batch', 'u_plugin_updater_state', 'u_plugin_updater_audit', 'u_plugin_updater_instance', 'u_plugin_updater_fleet_snapshot'];
 function fxMeta(us, t, fields, updName) {
     var rec = fxPut(t, fields);
     rec.sys_update_name = updName || (t + '_' + rec.sys_id);
@@ -4046,6 +4046,15 @@ test('2.11 remote failRows: only never-launched rows of that instance, only for 
     var r = rm(t, 'failRows', { log_sys_ids: ids, reason: 'batch_timeout' }); ok(r.ok, r.error);
     eq(r.data.failed, 1); eq(r.data.skipped, 2);
     eq(free.u_status, 'failed'); eq(local.u_status, 'queued'); eq(logRow(b.row).u_status, 'queued');
+});
+
+test('FIX 3.1 reset: the fleet properties are removed and the fleet table is checked', function() {
+    fxReset();
+    var f = fxInstalled();
+    var p = fxMeta(f.us, 'sys_properties', { name: 'npu.fleet.snapshot_minutes', value: '15' });
+    var r = fxRun(RESET, { MODE: 'execute' });
+    ok(!fxHas('sys_properties', p), 'npu.fleet.snapshot_minutes\n' + r.info);
+    ok(fxRun(RESET, { MODE: 'verify' }).info.indexOf('u_plugin_updater_fleet_snapshot') >= 0, 'the fleet table is verified');
 });
 
 console.log('\n' + (count - failures) + '/' + count + ' passed');

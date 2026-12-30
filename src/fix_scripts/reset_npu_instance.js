@@ -83,7 +83,7 @@
     // 2.0 — tutte le tabelle dell'app (log, batch, stato della sync, audit): righe, choice,
     // etichette e dizionario si puliscono per ciascuna.
     // 2.0 Fase 2.1: + il registro delle istanze remote.
-    var TABLES = [LOG_TABLE, 'u_plugin_updater_batch', 'u_plugin_updater_state', 'u_plugin_updater_audit', 'u_plugin_updater_instance'];
+    var TABLES = [LOG_TABLE, 'u_plugin_updater_batch', 'u_plugin_updater_state', 'u_plugin_updater_audit', 'u_plugin_updater_instance', 'u_plugin_updater_fleet_snapshot'];
     var JOB_PREFIX = 'Plugin Updater - ';
     // x_npu.sync_runtime_state: stato privato della sync dalla v1.7.1 (D7); x_npu.sync_state e
     // __npu_sync_job_id: fino alla v1.7.0; x_npu.stuck_op_hours: soglia della release (F11).
@@ -91,7 +91,7 @@
     // 2.0 Fase 2.1 — property di configurazione dell'app. L'inventario salta ogni voce
     // sys_properties_* degli update set (rumore mcp.bg_result.*), quindi le property
     // dell'app si trattano per nome come quelle runtime: record, storia, verifica.
-    var APP_PROPS = ['npu.remote.allowed_hosts'];
+    var APP_PROPS = ['npu.remote.allowed_hosts', 'npu.fleet.snapshot_minutes', 'npu.fleet.live_refresh_seconds'];
     var PROPS = RUNTIME_PROPS.concat(APP_PROPS);
     var BACKUP_PREFIX = 'npu_release_backup_';   // allegati di release_orphan_install_lock.js e della release dell'app
     var PURGE_CAP = 5000;                        // righe massime per una cancellazione (F10)
