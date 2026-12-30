@@ -1962,6 +1962,12 @@ test('2.11b UI: every Module.member used in the page is exported by that module'
     });
     eq(missing.join(','), '');
 });
+test('2.11b queue owner label: a tracker without an application is not reported as gone', function() {
+    var m = uiSrc.match(/    function qhOwnerLabel\(o\)\{[\s\S]*?\n    \}\n/); ok(m, 'qhOwnerLabel');
+    var f = vm.runInNewContext(m[0] + '\nqhOwnerLabel', {});
+    eq(f({ state: 'Running' }), 'an install operation'); eq(f({ state: 'missing' }), 'an operation that no longer exists');
+    eq(f({ app: 'A', version: '1.0', state: 'Running' }), 'A 1.0');
+});
 test('2.11b UI source: a single place changes S.ctx; the Instances view never asks for credentials', function() {
     var code = uiSrc.slice(uiSrc.indexOf('<script>'));
     eq((code.match(/S\.ctx\s*=[^=]/g) || []).length, 1, 'one assignment, in Context.switchTo');

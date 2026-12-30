@@ -2803,7 +2803,9 @@ html,body{background:#f5f5f7;margin:0}
     // "app0001.dc01.service-now.com:node-a" -> "node-a"
     function qhNode(n){ n=''+(n||''); var i=n.lastIndexOf(':'); return (i>=0)?n.substring(i+1):n; }
     function qhOwnerLabel(o){
-      var name=o.app || (o.appId?('application '+o.appId):'an operation that no longer exists');
+      // Tracker letto ma senza app (visto in remoto): l'operazione esiste.
+      var gone=!o.state || o.state==='missing';
+      var name=o.app || (o.appId?('application '+o.appId):(gone?'an operation that no longer exists':'an install operation'));
       return name+(o.version?(' '+o.version):'');
     }
 
