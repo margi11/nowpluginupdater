@@ -53,8 +53,8 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
     // REMOTE_METHODS (letture 2.6, batch e lancio 2.7, sync e coda 2.9, Monitor 2.11) lavorano su un'altra istanza; per gli altri
     // un valore non vuoto e' rifiutato: non si deve mai eseguire in locale una
     // richiesta destinata a un'altra istanza. I metodi del registro lavorano sulla
-    // console, e per testInstance e refreshSnapshot `instance` e' il target.
-    REGISTRY_METHODS: { listInstances: true, testInstance: true, getFleet: true, refreshSnapshot: true },
+    // console, e per testInstance, refreshSnapshot e refreshLive `instance` e' il target.
+    REGISTRY_METHODS: { listInstances: true, testInstance: true, getFleet: true, refreshSnapshot: true, refreshLive: true },
     REMOTE_METHODS:   { getHomeData: true, getUpdatableApps: true, getUpdateImpact: true, createBatch: true, launchRemote: true,
                         syncStore: true, getSyncProgress: true, getQueueHealth: true,
                         listBatches: true, getMyLatestBatch: true, getActiveBatch: true, getBatchStatus: true,
@@ -186,6 +186,11 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
     // refreshSnapshot — param: instance ('' = questa istanza). Rilegge subito lo snapshot.
     refreshSnapshot: function() {
         return this._run('refreshSnapshot', function() { return this._fleet().refresh(this._p('instance').trim()); });
+    },
+
+    // refreshLive — param: instance ('' = questa istanza). Solo coda e install in corso.
+    refreshLive: function() {
+        return this._run('refreshLive', function() { return this._fleet().live(this._p('instance').trim()); });
     },
 
     // =======================================================================

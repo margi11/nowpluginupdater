@@ -1911,17 +1911,21 @@ test('2.11b context switch: state of the previous instance is cleared, data relo
 });
 function fleetSandbox(opts) {
     opts = opts || {};
-    var els = {}, sent = [], calls = [], view = opts.view || 'home';
+    var els = {}, sent = [], calls = [], timers = [], view = opts.view || 'home';
     var H = uiHelpers();
     var ctx = {
         S: { ctx: { id: '', name: '', url: '' }, fleetOn: false },
         Render: { $: function(id) { return els[id] || (els[id] = fakeEl()); }, h: H.h, raw: H.raw, plural: function(n, a, b) { return n + ' ' + (n === 1 ? a : b); }, announce: function() {} },
         Api: { ajax: function(method, params, cb) { sent.push({ method: method, params: params, cb: cb }); } },
         Router: { activeView: function() { return view; }, showView: function(v) { view = v; calls.push('view ' + v); }, refresh: function() { calls.push('refresh'); } },
-        Context: { paint: function() {}, switchTo: function() { return true; }, blocker: function() { return ''; } }, Monitor: {}
+        Context: { paint: function() {}, switchTo: function() { return true; }, blocker: function() { return ''; } }, Monitor: {},
+        document: { hidden: false, addEventListener: function() {} },
+        setTimeout: function(fn, ms) { timers.push({ fn: fn, ms: ms }); return timers.length; },
+        clearTimeout: function(id) { if (timers[id - 1]) { timers[id - 1].fn = null; } }
     };
     vm.runInNewContext('var Fleet;\n' + uiModule('Fleet') + '\nthis.__f = Fleet;', ctx);
-    return { S: ctx.S, f: ctx.__f, sent: sent, calls: calls, view: function() { return view; }, html: function() { return els['fleet-body'].innerHTML; },
+    return { S: ctx.S, f: ctx.__f, sent: sent, calls: calls, doc: ctx.document, pending: function() { return timers.filter(function(t) { return t.fn; }); },
+        go: function(v) { view = v; }, view: function() { return view; }, html: function() { return els['fleet-body'].innerHTML; },
         of: function(m) { return sent.filter(function(x) { return x.method === m; }); } };
 }
 function fleetCard(id, snap, extra) {
@@ -1975,6 +1979,32 @@ test('3.3 fleet: running batches and installs started outside the app', function
     var html = x.html();
     ok(html.indexOf('2 installs are running, started outside Now Plugin Updater') >= 0, html);
     ok(html.indexOf('1 of 4 complete, 1 failed') >= 0 && html.indexOf('data-batch="b&lt;1&gt;"') >= 0, html);
+});
+function running(id) { return fleetCard(id, SNAP_OK, { running: [{ batch: 'b', startedOn: 'now', complete: 0, total: 2, failed: 0 }] }); }
+function fire(x) { var t = x.pending()[0], fn = t.fn; t.fn = null; fn(); }
+test('3.4 live: only instances with a running batch, at most 3 at once, then the cards are read again', function() {
+    var x = fleetSandbox({ view: 'fleet' });
+    var r = { remoteCount: 5, liveSeconds: 20, instances: [fleetCard('', SNAP_OK), running('i1'), running('i2'), running('i3'), running('i4'), fleetCard('i5', SNAP_OK)] };
+    x.f.sync(); x.sent[0].cb(null, r);
+    eq(x.pending().length, 1); eq(x.pending()[0].ms, 20000); ok(x.html().indexOf('every 20 seconds') >= 0);
+    fire(x);
+    eq(x.of('refreshLive').length, 3);
+    x.of('refreshLive')[0].cb('timeout'); eq(x.of('refreshLive').length, 4);
+    eq(x.of('refreshLive').map(function(c) { return c.params.instance; }).join(','), 'i1,i2,i3,i4');
+    for (var i = 1; i < 4; i++) { x.of('refreshLive')[i].cb(null, {}); }
+    eq(x.of('getFleet').length, 2); eq(x.pending().length, 0, 'waits for the cards');
+    x.of('getFleet')[1].cb('boom'); eq(x.pending().length, 1, 'a failed read does not stop the loop');
+});
+test('3.4 live: no batch, hidden page or another view: no calls; visible again restarts', function() {
+    var idle = fleetSandbox({ view: 'fleet' });
+    idle.f.sync(); idle.sent[0].cb(null, { remoteCount: 1, instances: [fleetCard('', SNAP_OK)] });
+    eq(idle.pending().length, 0); ok(idle.html().indexOf('every') < 0);
+    var x = fleetSandbox({ view: 'fleet' }), r = { remoteCount: 1, liveSeconds: 15, instances: [running('i1')] };
+    x.f.sync(); x.sent[0].cb(null, r);
+    x.doc.hidden = true; fire(x); eq(x.sent.length, 1); eq(x.pending().length, 0);
+    x.f.visible(); eq(x.sent.length, 1);
+    x.doc.hidden = false; x.f.visible(); eq(x.of('getFleet').length, 2); x.sent[1].cb(null, r); eq(x.pending()[0].ms, 15000);
+    x.go('monitor'); fire(x); eq(x.sent.length, 2); eq(x.pending().length, 0);
 });
 function remoteLaunch(replies) {
     var sent = [], H = uiHelpers();
@@ -4185,6 +4215,28 @@ test('3.2 getFleet: local first, cards without any remote call, batches of each 
     eq(d.remoteCount, 1); eq(d.instances.length, 2); eq(d.instances[0].id, ''); eq(d.instances[1].id, id);
     eq(d.instances[1].lastBatch.batch, 'b_new'); eq(d.instances[1].running.length, 1); eq(d.instances[1].running[0].fleetRun, 'f_1');
     eq(d.instances[0].lastBatch, null); eq(d.instances[1].stale, false); eq(d.snapshotMinutes, 15); eq(d.liveSeconds, 20);
+});
+test('3.4 live: updates queue and running installs only, keeps the snapshot dates', function() {
+    var id = fleetFixture();
+    new ctx.NPUFleet().runSnapshot();
+    var t = fleetRow(id);
+    t.u_data_on = '2026-12-21 09:00:00'; t.u_checked_on = '2026-12-21 09:00:00'; t.u_installs_running = '7'; t.u_updates = '99';
+    t.u_status = 'unreachable'; t.u_error = 'x'; t.u_error_since = '2026-12-21 09:00:00';
+    var r = ajax('refreshLive', { instance: id });
+    ok(r.ok, r.error); eq(r.data.status, 'ok');
+    t = fleetRow(id);
+    eq(t.u_installs_running, '0'); eq(t.u_updates, '99'); eq(t.u_data_on, '2026-12-21 09:00:00'); eq(t.u_checked_on, '2026-12-21 09:00:00'); eq(t.u_error_since, '');
+    eq(ajax('refreshLive', {}).data.status, 'ok');
+    eq(ajax('refreshLive', { instance: 'nope' }).code, 'bad_request');
+});
+test('3.4 live: no snapshot or blocked means no call; a lost instance is marked', function() {
+    var down = false, id = fleetFixture(function(req) { return down ? { status: 0, err: 'Read timed out' } : fakeTarget(req); });
+    eq(new ctx.NPUFleet().live(id).data.status, 'no_snapshot'); eq(REST.calls.length, 0);
+    new ctx.NPUFleet().runSnapshot();
+    down = true; eq(new ctx.NPUFleet().live(id).data.status, 'unreachable'); ok(fleetRow(id).u_error);
+    table('u_plugin_updater_instance')[0].u_last_test_status = 'failed';
+    var calls = REST.calls.length;
+    eq(new ctx.NPUFleet().live(id).data.status, 'blocked'); eq(REST.calls.length, calls);
 });
 test('3.2 inactive instances have no card and no read; refresh refuses them and bad ids', function() {
     var id = fleetFixture();

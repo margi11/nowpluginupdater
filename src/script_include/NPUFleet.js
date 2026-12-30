@@ -8,6 +8,7 @@
  *    snapshot piu' vecchio di npu.fleet.snapshot_minutes. Il job gira ogni minuto,
  *    cosi' la property si cambia senza toccare il job.
  *  - refresh(id): la stessa lettura, subito, per una card.
+ *  - live(id): solo coda e install in corso, per le istanze con un batch attivo (refresh live).
  *  - getFleet(): le card, solo da tabelle della console (nessuna chiamata remota).
  *
  * Una riga per istanza in u_plugin_updater_fleet_snapshot, con sys_id fisso (quello
@@ -84,15 +85,7 @@ NPUFleet.prototype = Object.extendsObject(NPUBase, {
         }
         var data;
         try { data = this._collect(instanceId); }
-        catch (e) {
-            var code = (e && e.npuRemoteCode) || '';
-            if (instanceId && (code === 'auth' || code === 'forbidden')) {
-                registry.recordAccessFailure(instanceId, e.message);
-                return this._fail(row, 'blocked', e.message);
-            }
-            gs.warn('[PluginUpdater] fleet snapshot of ' + (instanceId || 'this instance') + ' failed: ' + e);
-            return this._fail(row, (code === 'network' || code === 'timeout') ? 'unreachable' : 'error', (e && e.message) ? e.message : '' + e);
-        }
+        catch (e) { return this._readFailed(row, instanceId, registry, e); }
         for (var f in data) {
             if (data.hasOwnProperty(f)) { row.setValue(f, data[f]); }
         }
@@ -102,6 +95,55 @@ NPUFleet.prototype = Object.extendsObject(NPUBase, {
         row.setValue('u_error_since', '');
         row.update();
         return 'ok';
+    },
+
+    // Refresh live (decisione I): coda e install in corso, poche chiamate. Non tocca
+    // u_data_on (il resto della card resta di allora) ne' u_checked_on (lo snapshot
+    // completo del job non deve slittare). Senza uno snapshot completo non legge nulla.
+    live: function(instanceId) {
+        var id = '';
+        if (instanceId) {
+            id = this._sysId(instanceId);
+            if (!id) { return this._err('bad_request', 'Invalid instance.'); }
+            var g = new GlideRecord(this.INSTANCE_TABLE);
+            if (!g.get(id)) { return this._err('not_found', 'The instance does not exist.'); }
+            if (!this._isOn(g.getValue('u_active'))) { return this._err('bad_request', 'The instance is not active.'); }
+        }
+        var row = new GlideRecord(this.SNAPSHOT_TABLE);
+        if (!row.get(id || this.LOCAL_ROW_ID) || !row.getValue('u_data_on')) { return this._ok({ status: 'no_snapshot' }); }
+        var registry = new NPUInstances();
+        if (id && registry.accessBlocked(id)) { return this._ok({ status: 'blocked' }); }
+        var running, queue;
+        try {
+            var m = new NPUBase(id ? new NPURemoteAdapter(id) : null, { mods: {}, states: null });
+            running = m._reconciler().liveInstallWorkers('running').length;
+            try { queue = m._queueHealth().health(false); }
+            catch (qe) { queue = { status: 'unavailable', waiting: 0 }; }
+        } catch (e) {
+            return this._ok({ status: this._readFailed(row, id, registry, e) });
+        }
+        row.setValue('u_installs_running', running);
+        row.setValue('u_queue_status', '' + (queue.status || ''));
+        row.setValue('u_queue_waiting', queue.waiting || 0);
+        // Un'istanza tornata raggiungibile: gli altri errori li chiarisce solo lo snapshot completo.
+        if ('' + row.getValue('u_status') === 'unreachable') {
+            row.setValue('u_status', 'ok');
+            row.setValue('u_error', '');
+            row.setValue('u_error_since', '');
+        }
+        row.update();
+        return this._ok({ status: '' + row.getValue('u_status') });
+    },
+
+    // Errore di lettura: salva lo stato sulla riga; un 401/403 blocca l'istanza.
+    _readFailed: function(row, instanceId, registry, e) {
+        var code = (e && e.npuRemoteCode) || '';
+        if (instanceId && (code === 'auth' || code === 'forbidden')) {
+            registry.recordAccessFailure(instanceId, e.message);
+            return this._fail(row, 'blocked', e.message);
+        }
+        gs.warn('[PluginUpdater] fleet snapshot of ' + (instanceId || 'this instance') + ' failed: ' + e);
+        return this._fail(row, (code === 'network' || code === 'timeout') ? 'unreachable' : 'error', (e && e.message) ? e.message : '' + e);
     },
 
     // Le stesse letture della Home di un'istanza: il conteggio degli aggiornamenti

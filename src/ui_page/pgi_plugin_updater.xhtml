@@ -452,7 +452,7 @@ html,body{background:#f5f5f7;margin:0}
         </div>
         <div class="guide-section mt16">
           <h3>1 &#183; Home</h3>
-          <p>When at least one other instance is registered and active, Home shows the&#160;<strong>Fleet</strong>: one card per instance, this one first, with its release, connection status, updates available, installs running, install queue, last Store sync and last batch, plus the activity running now. The data are read by a server job every few minutes (15 by default, system property&#160;<code>npu.fleet.snapshot_minutes</code>);&#160;<strong>Refresh</strong>&#160;reads one instance at once and&#160;<strong>Refresh all</strong>&#160;reads every instance. An instance that cannot be read keeps its last data and says since when. Click a card to work on that instance;&#160;<strong>Back to fleet</strong>&#160;returns. The rest of this section describes the Home of one instance.</p>
+          <p>When at least one other instance is registered and active, Home shows the&#160;<strong>Fleet</strong>: one card per instance, this one first, with its release, connection status, updates available, installs running, install queue, last Store sync and last batch, plus the activity running now. The data are read by a server job every few minutes (15 by default, system property&#160;<code>npu.fleet.snapshot_minutes</code>);&#160;<strong>Refresh</strong>&#160;reads one instance at once and&#160;<strong>Refresh all</strong>&#160;reads every instance. While a batch is running and the Fleet view is visible, its progress, install queue and running installs are updated every 20 seconds (system property&#160;<code>npu.fleet.live_refresh_seconds</code>, 15 to 30). An instance that cannot be read keeps its last data and says since when. Click a card to work on that instance;&#160;<strong>Back to fleet</strong>&#160;returns. The rest of this section describes the Home of one instance.</p>
           <p>Shows the instance name and release, its data center and database, the signed-in admin, and the last upgrade date, plus four app indicators that reconcile:&#160;<strong>Apps</strong>&#160;(total managed = up&#8209;to&#8209;date + updates available),&#160;<strong>Up to Date</strong>,&#160;<strong>Updates Available</strong>, and&#160;<strong>Installing</strong>&#160;(running right now). Use&#160;<strong>Start Wizard</strong>&#160;to begin,&#160;<strong>Refresh Data</strong>&#160;to reload, or&#160;<strong>Monitor installs</strong>&#160;to open the monitor. Clicking the&#160;<strong>Installing</strong>&#160;card opens the batch currently running; if that install was started outside Now Plugin Updater, the Monitor says so and shows the install queue.</p>
         </div>
         <div class="guide-section mt16">
@@ -879,7 +879,7 @@ html,body{background:#f5f5f7;margin:0}
     var WRITE_METHODS={ createBatch:1, releaseStuckOperation:1, cancelRemaining:1, failRows:1, launchRemote:1, testInstance:1, refreshSnapshot:1 };
     // Metodi del registro: lavorano sulla console, non ricevono l'istanza corrente
     // e la loro risposta non viene scartata dopo un cambio di contesto.
-    var REGISTRY_METHODS={ listInstances:1, testInstance:1, getFleet:1, refreshSnapshot:1 };
+    var REGISTRY_METHODS={ listInstances:1, testInstance:1, getFleet:1, refreshSnapshot:1, refreshLive:1 };
     // Ogni risposta del server e' { ok, code, error, data, apiVersion }.
     // Il callback riceve cb(err, data, env):
     //   ok:true  -> err=null, data=env.data
@@ -3165,14 +3165,14 @@ html,body{background:#f5f5f7;margin:0}
     var STATUS={ ok:['complete','Connected'], unreachable:['failed','Unreachable'], blocked:['failed','Access blocked'], error:['failed','Error'] };
     var QUEUE={ healthy:['ok','Healthy'], busy:['busy','Busy'], blocked:['bad','Blocked'], unavailable:['off','Unavailable'] };
     var PARALLEL=3;
-    var data=null, error='', notice='', seq=0, reading={}, waiting=[], tried={}, starting=false;
+    var data=null, error='', notice='', seq=0, reading={}, waiting=[], tried={}, starting=false, timer=null, ticking=false;
 
     // Vale solo la risposta piu' recente; una risposta senza `instances` non cambia nulla.
     function load(){
       var mine=++seq;
       ajax('getFleet',{},function(e,d){
         if(mine!==seq){ return; }
-        if(e){ error='The fleet could not be read: '+e; render(); return; }
+        if(e){ error='The fleet could not be read: '+e; render(); schedule(); return; }
         if(!d || !d.instances){ return; }
         error=''; data=d; S.fleetOn=d.remoteCount>0;
         var view=Router.activeView();
@@ -3184,8 +3184,39 @@ html,body{background:#f5f5f7;margin:0}
         render();
         Context.paint();
         if(Router.activeView()==='fleet'){ readMissing(); }
+        schedule();
       });
     }
+
+    // Refresh live (decisione I): solo le istanze con un batch attivo, solo con la
+    // vista Fleet visibile. Uscendo dalla vista il giro non si ripete; open() lo riavvia.
+    function live(){ return ((data&&data.instances)||[]).filter(function(c){ return c.running.length>0; }); }
+    function watching(){ return Router.activeView()==='fleet' && !document.hidden; }
+    function schedule(){
+      if(timer!==null){ clearTimeout(timer); timer=null; }
+      if(ticking || !watching() || !live().length){ return; }
+      timer=setTimeout(tick, (data.liveSeconds||20)*1000);
+    }
+    // Al massimo PARALLEL letture insieme; a giro finito rilegge le card (contatori dei batch).
+    function tick(){
+      timer=null;
+      if(ticking || !watching()){ return; }
+      var ids=live().map(function(c){ return c.id; }).filter(function(id){ return !reading['i'+id]; });
+      var left=ids.length;
+      if(!left){ load(); return; }
+      ticking=true;
+      function more(){
+        if(!ids.length){ return; }
+        ajax('refreshLive',{ instance:ids.shift() },function(){
+          left--;
+          if(!left){ ticking=false; load(); return; }
+          more();
+        });
+      }
+      for(var i=0;i<PARALLEL;i++){ more(); }
+    }
+    // Tornati sulla pagina: subito una rilettura, che riavvia il giro.
+    function onVisible(){ if(watching()){ load(); } }
 
     function start(){ starting=true; load(); }
     function open(){ notice=''; Router.showView('fleet'); render(); load(); }
@@ -3296,8 +3327,9 @@ html,body{background:#f5f5f7;margin:0}
           rows+=h('<div class="npu-fleet-run"><span><strong>{}</strong> · {} running, started outside Now Plugin Updater</span></div>', c.name, plural(n,'install is','installs are'));
         }
       });
-      return h('<div class="section-title">Running activity</div><div class="card">{}</div>',
-        raw(rows||'<div class="empty">Nothing is running.</div>'));
+      var note=live().length?h('<p class="npu-fc-sub">Updated every {} seconds while this page is visible.</p>', data.liveSeconds||20):'';
+      return h('<div class="section-title">Running activity</div><div class="card">{}</div>{}',
+        raw(rows||'<div class="empty">Nothing is running.</div>'), raw(note));
     }
 
     function render(){
@@ -3317,6 +3349,7 @@ html,body{background:#f5f5f7;margin:0}
     }
 
     function init(){
+      document.addEventListener('visibilitychange', onVisible);
       $('fleet-body').onclick=function(e){
         if(!e.target.closest){ return; }
         var b=e.target.closest('button');
@@ -3334,7 +3367,7 @@ html,body{background:#f5f5f7;margin:0}
       };
     }
 
-    return { init:init, start:start, open:open, sync:load, refreshAll:refreshAll };
+    return { init:init, start:start, open:open, sync:load, refreshAll:refreshAll, visible:onVisible };
   })();
 
   // ---- Guide: Vista Guide (contenuto statico nel markup; qui solo il collegamento della scheda e il piede). ----
