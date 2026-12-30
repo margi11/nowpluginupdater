@@ -1618,7 +1618,7 @@ test('UI 0.8b (A2): aria-current on the nav tabs, progressbar semantics, no aria
     ok(/id="tab-home" aria-current="page"/.test(html), 'initial tab');
     ok(/setAttribute\('aria-current','page'\)/.test(code) && /removeAttribute\('aria-current'\)/.test(code), 'showView moves it');
     var bars = code.match(/<div class="prog-wrap"[^>]*>/g) || [];
-    eq(bars.length, 5, 'five progress bars in the script');
+    eq(bars.length, 6, 'six progress bars in the script');
     bars.forEach(function(b) {
         ok(/role="progressbar"/.test(b) && /aria-valuemin="0"/.test(b) && /aria-valuemax="100"/.test(b) && /aria-valuenow="\{\}"/.test(b) && /aria-label="/.test(b), b);
     });
@@ -2093,18 +2093,18 @@ test('3.7 matrix: nothing selectable means no launch; hidden columns are not tar
     ok(x.html().indexOf('Install 1 update on 1 instance<') >= 0, x.html());
 });
 function fleetLaunch() {
-    var sent = [], fetched = [], H = uiHelpers(), els = {};
+    var sent = [], fetched = [], opened = [], H = uiHelpers(), els = {};
     var ctx = {
         S: { ctx: { id: 'i9', name: 'Other' }, launching: false, appData: { apps: [] } }, window: {},
         Render: { $: function(id) { return els[id] || (els[id] = fakeEl()); }, once: function(fn) { var d = false; return function() { if (!d) { d = true; fn.apply(null, arguments); } }; }, plural: function(n, a, b) { return n + ' ' + (n === 1 ? a : b); }, statusPill: function() { return ''; }, h: H.h, raw: H.raw, announce: function() {}, restoreFocus: function() {} },
         Api: { ajax: function(method, params, cb) { sent.push({ method: method, params: params, cb: cb }); } },
         Wizard: { updateSelCount: function() {} }, Monitor: { selectMonBatch: function() { throw new Error('context monitor touched'); }, openMonitor: function() { throw new Error('monitor opened'); } },
-        Router: { showView: function() {} }, Fleet: { enter: function() {} },
+        Router: { showView: function() {} }, Fleet: { enter: function() {} }, FleetRun: { open: function(run) { opened.push(run); } },
         setTimeout: function() { return 1; }, clearTimeout: function() {},
         fetch: function(url) { fetched.push(url); return { then: function() { return this; }, 'catch': function() { return this; } }; }
     };
     vm.runInNewContext('var Launch;\n' + uiModule('Launch') + '\nthis.__l = Launch;', ctx);
-    return { S: ctx.S, l: ctx.__l, sent: sent, fetched: fetched, html: function() { return els['launch-body'].innerHTML; } };
+    return { S: ctx.S, l: ctx.__l, sent: sent, fetched: fetched, opened: opened, html: function() { return els['launch-body'].innerHTML; } };
 }
 test('3.7 fleet launch: one queue per instance, every call carries its instance, a 401 stops its queue only', function() {
     var x = fleetLaunch(), app = function(i) { return { sysId: 'a' + i, name: 'App ' + i, scope: 's' + i, current: '1', latest: '2', depVersions: {} }; };
@@ -2122,6 +2122,7 @@ test('3.7 fleet launch: one queue per instance, every call carries its instance,
     eq(x.sent.length, 6, 'the second remote row is not sent');
     x.sent[4].cb(null, { status: 'queued' }, { ok: true });
     eq(x.fetched.length, 1);
+    eq(x.opened.length, 0);
 });
 test('3.7 fleet launch: done only when every queue is done', function() {
     var x = fleetLaunch(), app = { sysId: 'a1', name: 'A', scope: 's', current: '1', latest: '2', depVersions: {} };
@@ -2133,6 +2134,88 @@ test('3.7 fleet launch: done only when every queue is done', function() {
     eq(x.S.launching, true); ok(x.html().indexOf('Open in Monitor') < 0);
     x.sent[5].cb(null, { launched: true }, { ok: true });
     eq(x.S.launching, false); ok(x.html().indexOf('data-batch="b1"') >= 0 && x.html().indexOf('data-batch="b2"') >= 0, x.html());
+    ok(x.html().indexOf('data-run="f_abcdef"') >= 0); eq(x.opened.join(), 'f_abcdef', 'clean run opens its monitor');
+});
+
+function frSandbox() {
+    var els = {}, sent = [], view = 'fleet', timers = [], entered = [], H = uiHelpers(), doc = { hidden: false, addEventListener: function() {} };
+    var ctx = {
+        Render: { $: function(id) { return els[id] || (els[id] = fakeEl()); }, h: H.h, raw: H.raw, plural: function(n, a, b) { return n + ' ' + (n === 1 ? a : b); },
+                  statusPill: function(st) { return '<i>' + st + '</i>'; }, verCell: function(a, b) { return a + '>' + b; }, announce: function() {},
+                  byNameAsc: function(a, b) { return a.name > b.name ? 1 : (a.name === b.name ? 0 : -1); } },
+        Api: { ajax: function(method, params, cb) { sent.push({ method: method, params: params, cb: cb }); } },
+        Router: { showView: function(v) { view = v; }, activeView: function() { return view; } },
+        Home: { kpi: function(label, val) { return '<k>' + label + '=' + val + '</k>'; } },
+        Fleet: { open: function() { view = 'fleet'; }, enter: function(i, b) { entered.push(i + ':' + b); return true; } },
+        Context: { blocker: function() { return ''; } },
+        document: doc, setTimeout: function(fn, ms) { timers.push({ fn: fn, ms: ms }); return timers.length; }, clearTimeout: function(id) { if (timers[id - 1]) { timers[id - 1].fn = null; } }
+    };
+    vm.runInNewContext('var FleetRun;\n' + uiModule('FleetRun') + '\nthis.__f = FleetRun;', ctx);
+    ctx.__f.init();
+    return { f: ctx.__f, sent: sent, doc: doc, entered: entered, go: function(v) { view = v; }, view: function() { return view; },
+             pending: function() { return timers.filter(function(t) { return t.fn; }); }, html: function() { return els['fr-body'].innerHTML; }, el: function() { return els['fr-body']; } };
+}
+function frBatch(i) { return { instance: i, name: i ? 'Remote <b>' : 'console', batch: 'b_' + (i || 'l') }; }
+function frData(status, counts, rows, extra) {
+    var c = { total: 0, installing: 0, queued: 0, complete: 0, failed: 0, cancelled: 0 }, k;
+    for (k in counts) { c[k] = counts[k]; }
+    var d = { status: status, counts: c, rows: rows || [], rowsMatched: (rows || []).length, token: 't1' };
+    for (k in (extra || {})) { d[k] = extra[k]; }
+    return d;
+}
+test('3.8 fleet run view: one section per instance, totals, failed rows first, polls only what is active', function() {
+    var x = frSandbox();
+    x.f.open('f_abcdef');
+    eq(x.view(), 'fleetrun'); eq(x.sent[0].params.fleet_run, 'f_abcdef');
+    x.sent[0].cb(null, { batches: [frBatch(''), frBatch('i1')] });
+    eq(x.sent.slice(1).map(function(c) { return c.method + '@' + c.params.instance + ':' + c.params.batch; }).join(','), 'getBatchStatus@:b_l,getBatchStatus@i1:b_i1');
+    ok(!x.sent[1].params.reconcile && !x.sent[1].params.since, 'first read is complete');
+    x.sent[1].cb(null, frData('complete', { total: 2, complete: 2 }, [{ name: 'Alpha', status: 'complete', current: '1', latest: '2', pct: 100 }]));
+    ok(x.html().indexOf('cover 1 of 2 instances') >= 0, x.html()); eq(x.pending().length, 0, 'waits for every read');
+    x.sent[2].cb(null, frData('running', { total: 3, installing: 1, failed: 1, complete: 1 }, [
+        { name: 'Aaa', status: 'complete' }, { name: 'Bbb', status: 'failed', message: 'No <licence>' }, { name: 'Ccc', status: 'installing' }]));
+    var html = x.html();
+    ok(html.indexOf('<k>Total=5</k>') >= 0 && html.indexOf('<k>Complete=3</k>') >= 0 && html.indexOf('<k>Failed=1</k>') >= 0, html);
+    ok(html.indexOf('Run status: <i>running</i>') >= 0 && html.indexOf('cover') < 0, html);
+    ok(html.indexOf('Remote &lt;b&gt;') >= 0 && html.indexOf('No &lt;licence&gt;') >= 0, html);
+    ok(html.indexOf('Ccc') < html.indexOf('Bbb') && html.indexOf('Bbb') < html.indexOf('Aaa'), 'installing, failed, complete');
+    eq(x.pending().length, 1); eq(x.pending()[0].ms, 15000);
+    x.sent.length = 0; var t = x.pending()[0], fn = t.fn; t.fn = null; fn();
+    eq(x.sent.length, 1); eq(x.sent[0].params.instance, 'i1'); eq(x.sent[0].params.since, 't1');
+    x.sent[0].cb(null, frData('partial', { total: 3, failed: 1, complete: 2 }, null, { unchanged: true }));
+    ok(x.html().indexOf('Run status: <i>partial</i>') >= 0 && x.html().indexOf('Ccc') >= 0, 'rows kept\n' + x.html());
+    eq(x.pending().length, 0, 'nothing active: no timer');
+});
+test('3.8 fleet run view: a failed section stays its own, Refresh now reconciles, stale replies are ignored', function() {
+    var x = frSandbox();
+    x.f.open('f_abcdef');
+    x.sent[0].cb(null, { batches: [frBatch(''), frBatch('i1')] });
+    x.sent[1].cb(null, frData('complete', { total: 1, complete: 1 }, [{ name: 'Alpha', status: 'complete' }]));
+    x.sent[2].cb('timeout', null);
+    ok(x.html().indexOf('could not be read: timeout') >= 0 && x.html().indexOf('Alpha') >= 0, x.html());
+    ok(x.html().indexOf('Run status: <i>reading</i>') < 0 && x.html().indexOf('Run status: reading') >= 0, x.html());
+    eq(x.pending().length, 1, 'retries');
+    x.sent.length = 0; x.f.refresh(); eq(x.pending().length, 0);
+    x.sent[0].cb(null, { batches: [frBatch(''), frBatch('i1')] });
+    eq(x.sent[1].params.reconcile, 1); eq(x.sent[2].params.reconcile, 1);
+    var old = x.sent[1];
+    x.f.refresh(); old.cb(null, frData('running', { total: 9, installing: 9 }));
+    ok(x.html().indexOf('<k>Total=9</k>') < 0);
+    var b = { id: '', disabled: false, getAttribute: function(a) { return a === 'data-inst' ? 'i1' : (a === 'data-batch' ? 'b_i1' : null); } };
+    x.el().onclick({ target: { closest: function() { return b; } } });
+    eq(x.entered.join(), 'i1:b_i1');
+});
+test('3.8 fleet run view: hidden page or another view stops the polling; an unreadable run says why', function() {
+    var x = frSandbox();
+    x.f.open('f_abcdef');
+    x.sent[0].cb(null, { batches: [frBatch('')] });
+    x.sent[1].cb(null, frData('running', { total: 1, queued: 1 }));
+    x.go('monitor'); var t = x.pending()[0], fn = t.fn; t.fn = null; fn();
+    eq(x.sent.length, 2); eq(x.pending().length, 0);
+    x.doc.hidden = true; x.go('fleetrun'); x.f.visible(); eq(x.sent.length, 2);
+    x.doc.hidden = false; x.f.visible(); eq(x.sent.length, 3);
+    var y = frSandbox(); y.f.open('f_abcdef'); y.sent[0].cb('The fleet run does not exist.', null);
+    ok(y.html().indexOf('could not be read') >= 0 && y.html().indexOf('Loading') < 0, y.html());
 });
 function remoteLaunch(replies) {
     var sent = [], H = uiHelpers();
