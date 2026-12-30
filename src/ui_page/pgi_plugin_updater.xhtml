@@ -296,6 +296,14 @@ html,body{background:#f5f5f7;margin:0}
 #app .npu-ack{display:flex;align-items:flex-start;gap:10px;margin-top:14px;padding:12px 14px;border-radius:var(--r-md);background:var(--surface-2);box-shadow:inset 0 0 0 1px var(--border-2);font-size:13px;color:var(--text);line-height:1.45;cursor:pointer}
 #app .npu-ack input{margin-top:2px;flex-shrink:0}
 #app .npu-ack a{color:var(--accent);font-weight:500}
+/* 2.0 (2.11b): barra di contesto e vista Instances */
+#app .npu-ctx{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:9px 28px;background:var(--surface-2);border-bottom:1px solid var(--border);font-size:13px;color:var(--text-2)}
+#app .npu-ctx strong{color:var(--text)}
+#app .npu-ctx.npu-ctx-remote{background:var(--accent-soft)}
+#app .npu-ctx .btn{margin-left:auto}
+#app .npu-inst-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+#app a.btn{text-decoration:none}
+#app .npu-inst-url{font-size:12px;color:var(--text-3);word-break:break-all}
 </style>
 <div id="app">
   <div id="mon-live" class="sr-only" role="status" aria-live="polite"></div>
@@ -308,6 +316,7 @@ html,body{background:#f5f5f7;margin:0}
       <button class="nav-tab active" data-tab="home" id="tab-home" aria-current="page">Home</button>
       <button class="nav-tab" data-tab="wizard" id="tab-wizard">Wizard</button>
       <button class="nav-tab" data-tab="monitor" id="tab-monitor">Monitor</button>
+      <button class="nav-tab" data-tab="instances" id="tab-instances">Instances</button>
       <button class="nav-tab" data-tab="guide" id="tab-guide">Guide</button>
     </div>
     <div class="nav-actions">
@@ -317,6 +326,7 @@ html,body{background:#f5f5f7;margin:0}
       </button>
     </div>
   </nav>
+  <div class="npu-ctx" id="ctx-bar" style="display:none"></div>
 
   <div class="content">
 
@@ -396,6 +406,12 @@ html,body{background:#f5f5f7;margin:0}
       <div id="mon-body"></div>
     </div>
 
+    <!-- INSTANCES -->
+    <div class="view" data-view="instances">
+      <div class="section-title">Instances</div>
+      <div id="inst-body"></div>
+    </div>
+
     <!-- GUIDE -->
     <div class="view" data-view="guide">
       <div class="section-title">How to Use Now Plugin Updater</div>
@@ -426,7 +442,7 @@ html,body{background:#f5f5f7;margin:0}
         <div class="guide-section mt16">
           <h3>5 &#183; Launch &amp; Monitor</h3>
           <ul>
-            <li>Installs are triggered with&#160;<strong>your own admin session</strong>&#160;&#8212; no credentials are stored.</li>
+            <li>On this instance, installs are triggered with&#160;<strong>your own admin session</strong>&#160;&#8212; no credentials are stored. For remote instances see&#160;<em>Remote instances</em>&#160;below.</li>
             <li>They are enqueued&#160;<strong>one at a time</strong>&#160;(the platform's CICD install API is single-flight); a busy queue is retried automatically, and a 400 &#8220;offering required&#8221; error is retried with the offering id.</li>
             <li>Once launching finishes you can&#160;<strong>close the page</strong>: a scheduled job on the server tracks every install, verifies the installed version, and marks each&#160;<em>Complete</em>&#160;or&#160;<em>Failed</em>.</li>
             <li>An install counts as&#160;<strong>Complete</strong>&#160;only if the application actually reaches the target version. If the platform reports success but the version did not change, the row is marked&#160;<strong>Failed</strong>&#160;with the version it stayed on.</li>
@@ -442,6 +458,17 @@ html,body{background:#f5f5f7;margin:0}
           <p>Every install on the instance goes through the platform's own install queue, one operation at a time &#8212; the Application Manager, CICD and this app alike. The top of the&#160;<strong>Monitor</strong>&#160;shows its state:&#160;<strong>Healthy</strong>,&#160;<strong>Busy</strong>&#160;(an install is running),&#160;<strong>Blocked</strong>, or&#160;<strong>Unavailable</strong>&#160;(this release does not expose what the check needs). It is refreshed when you open the Monitor, with&#160;<strong>Refresh now</strong>&#160;and with&#160;<strong>Check again</strong>.</p>
           <p>If an install dies half-way, it can leave its resource locks behind, and every install queued after it waits for hours. The queue is shown as&#160;<strong>Blocked</strong>&#160;when the operation holding the locks has made no progress for longer than a threshold &#8212; 6 hours by default, adjustable with the system property&#160;<code>x_npu.stuck_op_hours</code>&#160;&#8212; and Home shows a warning.</p>
           <p><strong>Release blocked operation&#8230;</strong>&#160;appears only when the server confirms that the operation can be released. Before you confirm, open&#160;<strong>Active Transactions</strong>&#160;and check that no transaction of that install is still running: the page cannot check this for you. The server repeats every check, saves a backup of the records it changes as an attachment on the operation's tracker, marks the stuck operation's trackers as&#160;<em>Failed</em>&#160;and deletes only that operation's own locks. Queued operations, other locks and running transactions are never touched, and nothing happens without your confirmation. Queued installs should start within a minute or two; the stuck install itself did not complete and has to be run again.</p>
+        </div>
+        <div class="guide-section mt16">
+          <h3>7 &#183; Remote instances</h3>
+          <p>The&#160;<strong>Instances</strong>&#160;tab lists the ServiceNow instances registered on this one. Use&#160;<strong>Add instance</strong>&#160;or&#160;<strong>Edit</strong>&#160;to open the standard ServiceNow form in a new tab, then&#160;<strong>Reload list</strong>. Each instance needs a Connection &#38; Credential Alias for its service user; the page never shows or receives credentials.&#160;<strong>Test connection</strong>&#160;checks the connection, the service user and its roles.</p>
+          <p><strong>Work on this instance</strong>&#160;switches Home, Wizard and Monitor to that instance: the bar under the menu always says which instance you are working on. You cannot switch while a launch, a Store sync or a queue release is running. After a page reload you are back on this instance.</p>
+          <ul>
+            <li>Installs on a remote instance are sent by the server of this instance using the&#160;<strong>service user</strong>&#160;of the alias, not your session. Your name is written in the notes of the install on the target.</li>
+            <li>Each install request is sent only once. A request that cannot be confirmed is not repeated: the Monitor checks it.</li>
+            <li>Home shows&#160;<strong>Installed</strong>&#160;(store applications) instead of&#160;<em>Up to Date</em>, which cannot be computed remotely.</li>
+            <li>The Monitor of a remote instance shows no dependency rows, and its install queue is read only.&#160;<strong>Cancel queued</strong>&#160;cancels only the applications not sent yet.</li>
+          </ul>
         </div>
         <div class="guide-section mt16">
           <h3>Notes</h3>
@@ -494,13 +521,17 @@ html,body{background:#f5f5f7;margin:0}
     // Coda di installazione della piattaforma queue = risposta
     // completa di getQueueHealth (Monitor), queueHome = versione leggera di
     // getHomeData, queueResult = esito dell'ultimo sblocco mostrato nella scheda.
-    queue:null, queueHome:null, queueResult:null
+    queue:null, queueHome:null, queueResult:null,
+    // 2.11b (R10): istanza su cui lavora la pagina ('' = questa). ctxGen cresce a
+    // ogni cambio: le risposte partite prima vengono scartate. Dopo un reload si
+    // riparte sempre dall'istanza locale.
+    ctx:{id:'',name:'',url:''}, ctxGen:0, instances:[], testing:{}
   };
 
 
   // ---- Moduli. Ogni modulo dichiara cio' che esporta; i riferimenti tra moduli sono Modulo.nome. ----
   // State = S (sopra). Gli alias (var $ = Render.$ ...) sono presi alla costruzione: Render e Api vengono per primi.
-  var Render, Api, Router, Home, Sync, Wizard, Launch, Monitor, Queue, Guide;
+  var Render, Api, Router, Home, Sync, Wizard, Launch, Monitor, Queue, Guide, Context, Instances;
 
   // ---- Render: Helper di rendering e di interazione condivisi: escaping, pill, dialog, ordinamento, paginazione. ----
   Render = (function(){
@@ -812,7 +843,11 @@ html,body{background:#f5f5f7;margin:0}
     // dei lock, Cancel queued, failRows) hanno un timeout proprio: con 45 s il
     // client darebbe l'errore mentre il server completa il lavoro.
     var AJAX_TIMEOUT=45000, AJAX_WRITE_TIMEOUT=180000;
-    var WRITE_METHODS={ createBatch:1, releaseStuckOperation:1, cancelRemaining:1, failRows:1 };
+    // launchRemote e testInstance chiamano il target piu' volte: stesso timeout lungo.
+    var WRITE_METHODS={ createBatch:1, releaseStuckOperation:1, cancelRemaining:1, failRows:1, launchRemote:1, testInstance:1 };
+    // Metodi del registro: lavorano sulla console, non ricevono l'istanza corrente
+    // e la loro risposta non viene scartata dopo un cambio di contesto.
+    var REGISTRY_METHODS={ listInstances:1, testInstance:1 };
     // Ogni risposta del server e' { ok, code, error, data, apiVersion }.
     // Il callback riceve cb(err, data, env):
     //   ok:true  -> err=null, data=env.data
@@ -826,11 +861,17 @@ html,body{background:#f5f5f7;margin:0}
     function ajax(method, params, cb){
       var timer=null;
       var limit=WRITE_METHODS.hasOwnProperty(method) ? AJAX_WRITE_TIMEOUT : AJAX_TIMEOUT;
-      var done=once(function(err, data, env){ if(timer){ clearTimeout(timer); timer=null; } cb(err, data, env||null); });
+      var scoped=!REGISTRY_METHODS.hasOwnProperty(method), gen=S.ctxGen;
+      var done=once(function(err, data, env){
+        if(timer){ clearTimeout(timer); timer=null; }
+        if(scoped && gen!==S.ctxGen){ return; }   // risposta di un'altra istanza
+        cb(err, data, env||null);
+      });
       function finish(err, data){ return function(){ done(err, data); }; }
       try {
         var ga=new GlideAjax('PluginUpdaterAjax');
         ga.addParam('sysparm_name',method);
+        if(scoped && S.ctx && S.ctx.id){ ga.addParam('sysparm_instance', S.ctx.id); }
         if(params){ for(var k in params){ if(params.hasOwnProperty(k)){ ga.addParam('sysparm_'+k, params[k]); } } }
         timer=setTimeout(finish('timeout', null), limit);
         ga.getXMLAnswer(function(ans){
@@ -886,7 +927,7 @@ html,body{background:#f5f5f7;margin:0}
       }
     }
 
-    function refresh(){ Home.loadHome(); }
+    function refresh(){ Home.loadHome(); if(S.syncGaveUp){ Sync.attach(); } }
     // Il Refresh della barra in alto, nel Monitor, fa quello che fa Refresh now e
     // ricarica anche l'elenco dei batch; altrove ricarica i dati della Home (che
     // nel Wizard ridisegna i passi 1-2, afterAppsReload).
@@ -897,6 +938,7 @@ html,body{background:#f5f5f7;margin:0}
     }
     function refreshCurrentView(){
       if(Monitor.monitorActive()){ refreshMonitor(); return; }
+      if(activeView()==='instances'){ Instances.load(); return; }
       refresh();
     }
     function activeView(){ var el=document.querySelector('.view.active'); return el?el.getAttribute('data-view'):''; }
@@ -916,6 +958,7 @@ html,body{background:#f5f5f7;margin:0}
       $('tab-wizard').onclick=Wizard.startWizard;
       $('tab-monitor').onclick=function(){ Monitor.openMonitor(S.currentBatch||''); };
       Guide.init();
+      Instances.init();
       $('btn-refresh').onclick=refreshCurrentView;
       // Debounce: senza, ogni carattere digitato ricostruisce l'intera tabella.
       $('sel-filter').oninput=debounce(function(){ Render.resetPage('sel'); Wizard.renderSelect(); }, 150);
@@ -941,6 +984,7 @@ html,body{background:#f5f5f7;margin:0}
         else if(b.id==='qh-release'){ Queue.openReleaseDialog(); }
       };
       refresh();
+      Instances.load();   // decide se mostrare la barra di contesto
     }
 
     return { refresh:refresh, showView:showView, activeView:activeView, init:init };
@@ -978,8 +1022,9 @@ html,body{background:#f5f5f7;margin:0}
       var storeTotal=utd+avail;
       var who=(window.g_user&&g_user.getFullName)?g_user.getFullName():'';
       function mrow(k,v){ return v?(h('<div class="meta-item"><div class="meta-k">{}</div><div class="meta-v">{}</div></div>', raw(k), v)):''; }
+      var remote=!!S.ctx.id;
       var grid=mrow('Release',info.versionLabel)+mrow('Data Center',info.dataCenter)+mrow('Database',info.dbType)
-        + mrow('Signed in',who)+mrow('Last Upgraded',info.lastUpgraded)+mrow('Store Synced',info.lastStoreSync);
+        + mrow('Signed in',remote?'':who)+mrow('Last Upgraded',info.lastUpgraded)+mrow('Store Synced',info.lastStoreSync);
       // Coda della piattaforma bloccata: avviso in Home, il dettaglio e
       // l'eventuale sblocco stanno nel Monitor.
       var qh=S.queueHome, qWait=(qh&&qh.waiting)||0;
@@ -994,6 +1039,11 @@ html,body{background:#f5f5f7;margin:0}
         qAlert='<div class="alert npu-alert-warn" role="status"><div><strong>Install queue status unavailable.</strong> '
           + 'It is not known whether the platform install queue is processing installs. '
           + '<button class="link-btn" id="home-queue">Check it in the Monitor</button></div></div>';
+      }
+      // Remoto: fra due install la coda risulta healthy con operazioni in attesa.
+      if(!qAlert && remote && qWait){
+        qAlert=h('<div class="alert npu-alert-info" role="status"><div><strong>{} waiting in the platform install queue.</strong> '
+          + '<button class="link-btn" id="home-queue">Open the Monitor</button></div></div>', plural(qWait,'install is','installs are'));
       }
       // La scheda Installing e' cliccabile ed e' anche un controllo da tastiera.
       var markup=h(''
@@ -1022,8 +1072,9 @@ html,body{background:#f5f5f7;margin:0}
           info.instanceName||info.versionLabel||'ServiceNow',
           raw(grid),
           raw(qAlert),
-          raw(kpi('Apps', storeTotal, 'managed (active &amp; visible)','')),
-          raw(kpi('Up to Date', num(a.appsUpToDate), 'no update available','success')),
+          raw(remote?'':kpi('Apps', storeTotal, 'managed (active &amp; visible)','')),
+          raw(remote?kpi('Installed', num(a.appsInstalled), 'store applications','')
+                    :kpi('Up to Date', num(a.appsUpToDate), 'no update available','success')),
           raw(kpi('Updates Available', avail, 'update pending', avail>0?'warning':'')),
           inProg>0?' accent clickable':'',
           raw(inProg>0?h(' role="button" tabindex="0" aria-label="Installing: {} running now. Open the running batch" title="Open the running batch"', inProg):''),
@@ -1047,7 +1098,8 @@ html,body{background:#f5f5f7;margin:0}
         // se l'install in corso non e' di Now Plugin Updater.
         ip.onclick=function(){ ajax('getActiveBatch',{},function(e,d){
           if(d && d.batch){ Monitor.openMonitor(d.batch); }
-          else { Monitor.openMonitor(S.currentBatch||'', { external: !!(d && d.external) }); }
+          // Remoto: il server non dice 'external', ma senza un batch l'install non e' nostra.
+          else { Monitor.openMonitor(S.currentBatch||'', { external: !!(d && (d.external || S.ctx.id)) }); }
         }); };
         ip.onkeydown=function(e){ if(e.key==='Enter'||e.key===' '||e.keyCode===13||e.keyCode===32){ e.preventDefault(); ip.onclick(); } };
       }
@@ -1126,6 +1178,23 @@ html,body{background:#f5f5f7;margin:0}
                                  : 'A sync is already running — following it…');
         }
 
+        follow(d, external);
+      });
+    }
+
+    // Dopo lo stop dei 5 minuti il blocco e' rilasciato: entrando in un'istanza (o
+    // con Refresh) si chiede al server se una sync gira ancora e si riprende a seguirla.
+    function attach(){
+      if(S.syncing){ return; }
+      ajax('getSyncProgress',{},function(e,p){
+        if(e || !p || !p.running || S.syncing){ if(!e && p && !p.running){ S.syncGaveUp=false; } return; }
+        S.syncing=true; S.syncGaveUp=false; setSyncButton();
+        renderSync(p.pct,'A sync is running — following it…');
+        follow(p, !!p.external);
+      });
+    }
+
+    function follow(d, external){
         var startedAt=(d&&d.startedAt)||'';
         var t0=new Date().getTime();
         var GIVE_UP_MS=300000;          // 5 minuti di osservazione
@@ -1187,12 +1256,12 @@ html,body{background:#f5f5f7;margin:0}
               : (waitedS>90
                   ? 'Still waiting for the scheduler to pick up the sync job ('+waitedS+'s — this is taking longer than usual)…'
                   : 'Waiting for the sync job to start… ('+waitedS+'s)');
+            if(!sawRunning && S.ctx && S.ctx.id){ waitMsg='Waiting for the remote instance to start the sync… ('+waitedS+'s)'; }
             renderSync(p.pct, waitMsg);
             again(sawRunning?3000:6000);
           });
         }
         setTimeout(poll, 3000);
-      });
     }
 
     // Lo stato del pulsante segue S.syncing anche quando la Home
@@ -1204,7 +1273,7 @@ html,body{background:#f5f5f7;margin:0}
     }
 
     function keepGoingInBackground(){
-      S.syncing=false; setSyncButton();
+      S.syncing=false; S.syncGaveUp=true; setSyncButton();
       S.syncView={ html:'<div class="sync-row"><span class="sync-dot"></span><span class="sync-msg">'
         + '<strong>Still running after 5 minutes.</strong> The sync continues on the server &#8212; '
         + 'it does not need this page. Reopen the app later, or use <strong>Refresh Data</strong> to pick up the updated list.'
@@ -1230,7 +1299,7 @@ html,body{background:#f5f5f7;margin:0}
       var box=$('sync-status'); if(box){ box.innerHTML=(S.syncView&&S.syncView.html)||''; }
     }
 
-    return { syncStore:syncStore };
+    return { syncStore:syncStore, attach:attach };
   })();
 
   // ---- Wizard: Wizard: passi 1-2, impatto delle dipendenze, dialog di conferma. ----
@@ -1652,8 +1721,11 @@ html,body{background:#f5f5f7;margin:0}
         var union=impactFailed ? [] : impactUnion(res, scopeSet);
         var n=selApps.length, u=union.length;
         Render.resetPage('cfsel'); Render.resetPage('cfdep');
+        var target=S.ctx.id ? S.ctx.name : (S.info.instanceName||'this instance');
         var baseHtml=h('You are about to update <strong>{}</strong> {} on <strong>{}</strong>.'
-          + '<br/><br/>Installs are queued one at a time and cannot be undone. You can close the page once launching finishes — the server keeps going.', raw(n), n===1?'application':'applications', S.info.instanceName||'this instance');
+          + '{}'
+          + '<br/><br/>Installs are queued one at a time and cannot be undone. You can close the page once launching finishes — the server keeps going.', raw(n), n===1?'application':'applications', target,
+            raw(S.ctx.id?h('<br/><br/>Remote instance: <strong>{}</strong>. The installs use the <strong>service user</strong> of its credential alias, not your session.', S.ctx.url):''));
         var selectedHtml=h('<div class="confirm-union">'
           + '<strong>{}</strong> selected {} will be installed.'
           + ' <button class="tree-btn" id="confirm-selected-toggle" aria-expanded="false">Show all <span class="chev">&#9660;</span></button>'
@@ -1742,7 +1814,8 @@ html,body{background:#f5f5f7;margin:0}
       } }
       if(!apps.length) return;
       var L={ total:apps.length, triggered:0, failed:0, skipped:0, notQueued:0, errors:[], whyOpen:{},
-              queue:[], stopped:'', batch:'', running:true };
+              queue:[], stopped:'', batch:'', running:true, unverified:0,
+              remote:!!S.ctx.id, target:S.ctx.name };
       S.launch=L;
       setLaunching(true);
       Router.showView('wizard3'); $('launch-actions').style.display='none';
@@ -1829,7 +1902,40 @@ html,body{background:#f5f5f7;margin:0}
       renderLaunch();
       if(L.stopped || !L.queue.length){ finishLaunch(L); return; }
       var item=L.queue.shift();
-      launchOne(L, item, function(){ nextLaunch(L); });
+      (L.remote?launchRemoteOne:launchOne)(L, item, function(){ nextLaunch(L); });
+    }
+
+    // Istanza remota: un solo launchRemote per riga. Claim, POST e scrittura della
+    // riga le fa il server; qui non si ripete mai e non si chiama claimRow,
+    // attachWorker o failRow.
+    function launchRemoteOne(L, item, done){
+      function note(kind, message){
+        L.errors.push({ key:item.logSysId, kind:kind, name:item.app.name, scope:item.app.scope, target:item.app.latest, message:message });
+      }
+      function unverified(message){ L.unverified++; note('unverified', message+' It is not sent again: the Monitor checks it.'); done(); }
+      ajax('launchRemote',{ log_sys_id:item.logSysId }, function(e,d,env){
+        if(S.launch!==L) return;
+        if(!env){ unverified('No answer from the server: '+e+'.'); return; }
+        d=d||{};
+        if(env.ok && d.launched){ L.triggered++; done(); return; }
+        if(d.unverified){ unverified(e); return; }
+        if(env.code==='conflict' && d.reason!=='already being installed'){
+          L.skipped++; note('skipped', 'Not launched: the row was '+(d.status||'changed')+' before its turn.'); done(); return;
+        }
+        L.failed++; note('failed', e||'The server refused the launch.');
+        // Credenziali rifiutate: ripetere la richiesta per ogni riga puo' bloccare
+        // l'utente di servizio. Ci si ferma; le righe restanti restano 'queued'.
+        if(env.code==='forbidden' || d.reason==='auth' || d.status===401 || d.status===403){
+          L.stopped='access';
+          var left=L.queue.length; L.queue=[];
+          if(left){
+            L.skipped+=left;
+            L.errors.push({ key:'access', kind:'skipped', name:plural(left,'application','applications')+' not sent', scope:'', target:'',
+                            message:'The launch stopped because access was refused. These applications were not sent: use Cancel queued in the Monitor, then test the connection.' });
+          }
+        }
+        done();
+      });
     }
 
     function finishLaunch(L, msg){
@@ -1841,7 +1947,7 @@ html,body{background:#f5f5f7;margin:0}
       $('launch-actions').style.display='flex';
       // Se tutto è partito, vai diretto al Monitor. Se qualcosa non è partito,
       // resta qui: i motivi sono su questa schermata e vanno letti.
-      if(L.batch && !L.failed && !L.skipped && !L.notQueued && !L.unlinked && !L.stopped){ Monitor.openMonitor(L.batch); }
+      if(L.batch && !L.failed && !L.skipped && !L.notQueued && !L.unlinked && !L.unverified && !L.stopped){ Monitor.openMonitor(L.batch); }
     }
 
     function launchOne(L, item, done){
@@ -2057,7 +2163,7 @@ html,body{background:#f5f5f7;margin:0}
     // msg e' testo semplice: viene sempre escapato.
     function renderLaunch(msg){
       var L=S.launch||{ total:0, triggered:0, failed:0, skipped:0, notQueued:0, errors:[], whyOpen:{} };
-      var processed=L.triggered+L.failed+L.skipped;
+      var processed=L.triggered+L.failed+L.skipped+(L.unverified||0);
       var pct=L.total? Math.min(100, Math.round((processed/L.total)*100)):0;
       var head=S.launching? ('Launching… '+processed+' / '+L.total) : ('Launched '+L.triggered+' / '+L.total);
       var bits=[];
@@ -2065,8 +2171,9 @@ html,body{background:#f5f5f7;margin:0}
       if(L.skipped){ bits.push(L.skipped+' skipped'); }
       if(L.notQueued){ bits.push(L.notQueued+' not queued'); }
       if(L.unlinked){ bits.push(L.unlinked+' to be checked'); }
+      if(L.unverified){ bits.push(L.unverified+' not confirmed'); }
       var errs=L.errors||[];
-      var markup=h('<div class="info-box">Launching <strong>{}</strong> install(s) with your session. When launching completes you can close the tab &#8212; installs continue on the server and are tracked on the Monitor page.</div>'
+      var markup=h('<div class="info-box">Launching <strong>{}</strong> install(s) {}. When launching completes you can close the tab &#8212; installs continue on the server and are tracked on the Monitor page.</div>'
         + '{}'
         + '<div class="card"><div class="card-body">'
         + '<div style="font-size:15px;font-weight:600;margin-bottom:8px">{}{}</div>'
@@ -2074,6 +2181,7 @@ html,body{background:#f5f5f7;margin:0}
         + '{}'
         + '</div></div>',
           L.total,
+          raw(L.remote?h('on <strong>{}</strong> with its service user', L.target):'with your session'),
           raw(L.stopped==='session'?(h('<div class="alert alert-danger" role="alert"><div><strong>{}</strong></div></div>', SESSION_MSG)):''),
           head,
           raw(bits.length?(h(' &#183; {}', bits.join(' · '))):''),
@@ -2093,7 +2201,7 @@ html,body{background:#f5f5f7;margin:0}
               + '{}<span class="chev" aria-hidden="true">&#9660;</span></button></td></tr>',
               e.name,
               e.scope,
-              raw(statusPill(isFail?'failed':(e.kind==='unlinked'?'queued':'cancelled'))),
+              raw(statusPill(isFail?'failed':((e.kind==='unlinked'||e.kind==='unverified')?'queued':'cancelled'))),
               e.key,
               open?'true':'false',
               isFail?'Why failed':'Details');
@@ -2109,9 +2217,10 @@ html,body{background:#f5f5f7;margin:0}
           }
         }
         // Conta le app, non le voci: la voce della sessione scaduta ne copre piu' d'una.
-        var notStarted=L.failed+L.skipped+L.notQueued, unl=L.unlinked||0;
+        var notStarted=L.failed+L.skipped+L.notQueued, unl=L.unlinked||0, unv=L.unverified||0;
         // Le install non collegate sono partite: titolo distinto.
-        var errTitle=(notStarted || !unl) ? (plural(notStarted||errs.length,'application','applications')+' could not be started') : '';
+        var errTitle=(notStarted || (!unl && !unv)) ? (plural(notStarted||errs.length,'application','applications')+' could not be started') : '';
+        if(unv){ errTitle+=(errTitle?' · ':'')+plural(unv,'application','applications')+' not confirmed'; }
         if(unl){ errTitle+=(errTitle?' · ':'')+plural(unl,'application','applications')+' launched, to be checked'; }
         markup+=h('<div class="mt16"><div style="font-size:13px;font-weight:600;color:var(--text);margin-bottom:10px">'
           + '{}</div>'
@@ -2157,7 +2266,7 @@ html,body{background:#f5f5f7;margin:0}
     // Cambio di batch: la cache delle dipendenze, l'avviso di Cancel queued e la
     // chiave di rendering appartengono al batch precedente.
     function selectMonBatch(batch){
-      if(batch!==S.currentBatch){ S.monNotice=null; S.monKey=''; S.monDepsBatch=''; S.monDepCache={}; S.monDepFinal={}; S.monData=null;
+      if(batch!==S.currentBatch){ S.monNotice=null; S.monRefreshError=''; S.monKey=''; S.monDepsBatch=''; S.monDepCache={}; S.monDepFinal={}; S.monData=null;
         // Il filtro e la pagina appartengono al batch precedente:
         // altrimenti il nuovo batch si aprirebbe filtrato (per esempio su 'failed') e sembrerebbe vuoto.
         S.monFilter=''; S.monOffset=0; Render.resetPage('mon');
@@ -2196,6 +2305,15 @@ html,body{background:#f5f5f7;margin:0}
         // esempio un batch di un altro admin aperto dal KPI Installing).
         if(selected && !found){ var ox=document.createElement('option'); ox.value=selected; ox.textContent=selected; ox.selected=true; sel.insertBefore(ox, sel.firstChild); }
       });
+    }
+    // Cambio di istanza: nulla del Monitor precedente deve restare.
+    function reset(){
+      if(S.monTimer){ clearTimeout(S.monTimer); S.monTimer=null; }
+      S.currentBatch=''; S.monData=null; S.monKey=''; S.monTok=null; S.monNotice=null; S.monRefreshError=''; S.monRefreshNote='';
+      S.monDepsBatch=''; S.monDepCache={}; S.monDepFinal={}; S.monFilter=''; S.monOffset=0; S.monStatusFor=''; S.monAnnounced='';
+      S.monForce=false; S.monNeedFull=false; S.monFails=0; Render.resetPage('mon');
+      ['mon-body','mon-batch','mon-ext','mon-queue'].forEach(function(id){ var el=$(id); if(el){ el.innerHTML=''; } });
+      var c=$('mon-cancel'); if(c){ c.style.display='none'; }
     }
     function monIsActive(d){ var c=(d&&d.counts)||{}; return ((c.installing||0)>0) || ((c.queued||0)>0); }
     // Ogni avvio esplicito (apertura, filtro, pagina, Refresh, esito di Cancel)
@@ -2257,6 +2375,8 @@ html,body{background:#f5f5f7;margin:0}
           return;
         }
         S.monFails=0; S.monRefreshNote='';
+        // Remoto: il controllo sul target di "Refresh now" puo' non riuscire.
+        if(force){ S.monRefreshError=d.reconcileError||''; }
         // Il selettore dei batch e' caricato all'apertura del Monitor:
         // a batch finito mostrerebbe ancora "running", quindi si ricarica quando lo stato cambia.
         var prevSt=(S.monStatusFor===batch)?S.monStatus:null;
@@ -2314,11 +2434,13 @@ html,body{background:#f5f5f7;margin:0}
       var c=(S.monData&&S.monData.counts)||{}, q=c.queued||0;
       if(!q) return;
       var batch=S.currentBatch;
+      var kept=S.ctx.id?'except those already sent to the instance: those will still install.'
+        :'except those the platform has already queued: those cannot be removed from the platform queue and will still install.';
       Render.confirmModal({
         title:'Cancel '+plural(q,'queued install','queued installs')+'?',
         bodyHtml:h('The {} {} still waiting will be marked <strong>cancelled</strong>, '
-          + 'except those the platform has already queued: those cannot be removed from the platform queue and will still install.'
-          + '<br/><br/>Installs already running cannot be interrupted and will finish.', raw(q), q===1?'application':'applications'),
+          + '{}'
+          + '<br/><br/>Installs already running cannot be interrupted and will finish.', raw(q), q===1?'application':'applications', kept),
         confirmLabel:'Cancel '+q, cancelLabel:'Keep queued', danger:true,
         opener:$('mon-cancel'),
         onConfirm:function(){
@@ -2389,7 +2511,7 @@ html,body{background:#f5f5f7;margin:0}
     // aggiorna solo "Last refreshed".
     function renderMonitorIfChanged(d){
       var key='';
-      try{ key=JSON.stringify([d.status, d.counts, d.rows, d.truncated, d.rowsShown, d.rowsMatched, d.offset, d.depsTruncated]); }catch(eK){ key=''; }
+      try{ key=JSON.stringify([d.status, d.counts, d.rows, d.truncated, d.rowsShown, d.rowsMatched, d.offset, d.depsTruncated, S.monRefreshError||'']); }catch(eK){ key=''; }
       if(key && key===S.monKey){ S.monData.checkedAt=d.checkedAt; paintMonRefresh(); return; }
       S.monKey=key;
       renderMonitor(d);
@@ -2526,8 +2648,12 @@ html,body{background:#f5f5f7;margin:0}
             raw(S.monNotice.cls==='danger'?'alert-danger':('npu-alert-'+S.monNotice.cls)),
             S.monNotice.text))
         : '';
+      var checkError=S.monRefreshError
+        ? h('<div class="alert npu-alert-warn" role="alert"><div>{}</div></div>', S.monRefreshError)
+        : '';
       var markup=batchSummary(d)
         + notice
+        + checkError
         + '<div class="kpi-grid">'
         + Home.kpi('Total', c.total||0, S.monFilter?'in this batch &#8226; clear filter':'in this batch','','__all__')
         + Home.kpi('Installing', c.installing||0, 'running now', (c.installing>0)?'accent':'', 'installing')
@@ -2632,7 +2758,7 @@ html,body{background:#f5f5f7;margin:0}
       };
     }
 
-    return { openMonitor:openMonitor, startMonitorPolling:startMonitorPolling, loadBatchList:loadBatchList, monitorActive:monitorActive, selectMonBatch:selectMonBatch, wireMonitor:wireMonitor, cancelQueued:cancelQueued };
+    return { reset:reset, openMonitor:openMonitor, startMonitorPolling:startMonitorPolling, loadBatchList:loadBatchList, monitorActive:monitorActive, selectMonBatch:selectMonBatch, wireMonitor:wireMonitor, cancelQueued:cancelQueued };
   })();
 
   // ---- Queue: Coda di installazione della piattaforma (scheda nel Monitor). ----
@@ -2688,7 +2814,7 @@ html,body{background:#f5f5f7;margin:0}
       var waitTxt=w?plural(w,'operation','operations')+' waiting':'';
       var text='', meta=[], act='';
       if(st==='healthy'){
-        text='Installs are processed normally: no operation is holding the queue.'+(w?(h(' {}.', waitTxt)):'');
+        text=(q.readOnly&&w?'No operation is holding the queue right now.':'Installs are processed normally: no operation is holding the queue.')+(w?(h(' {}.', waitTxt)):'');
       } else if(st==='busy'){
         text=o ? (h('An install is in progress: <strong>{}</strong>{}'
                   + '{}.',
@@ -2731,6 +2857,7 @@ html,body{background:#f5f5f7;margin:0}
         meta.push(h('Oldest waiting operation queued {}{}.', old.since, raw(attTxt)));
       }
       var foot=[];
+      if(q.readOnly){ foot.push('Read only'); }
       if(q.checkedAt){ foot.push(h('Checked {}', q.checkedAt)); }
       if(q.thresholdHours){ foot.push(h('blocked after {} h without progress', q.thresholdHours)); }
       var res=S.queueResult;
@@ -2832,6 +2959,158 @@ html,body{background:#f5f5f7;margin:0}
   })();
 
 
+
+  // ---- Context: l'unico punto che cambia l'istanza su cui lavora la pagina (R10). ----
+  Context = (function(){
+    var $=Render.$; var h=Render.h, raw=Render.raw;
+
+    // Motivo per cui ora non si puo' cambiare istanza ('' = si puo').
+    function blocker(){
+      if(S.launching){ return 'a launch is running'; }
+      if(S.syncing){ return 'a Store sync is running'; }
+      if(S.releasing){ return 'a blocked operation is being released'; }
+      return '';
+    }
+
+    // inst: riga di listInstances, oppure null per questa istanza.
+    function switchTo(inst){
+      var id=(inst&&inst.id)||'';
+      if(id===S.ctx.id){ return true; }
+      if(blocker()){ return false; }
+      S.ctxGen++;
+      S.ctx=id?{ id:id, name:inst.name||inst.url, url:inst.url }:{ id:'', name:'', url:'' };
+      Render.closeModal();
+      S.info={}; S.appData={apps:[],inFlight:[],appsUpToDate:0}; S.appsFetchedAt=0;
+      S.selected={}; S.treeOpenW1={}; S.treeOpenSel={}; S.whyOpen={}; S.confirmLoading=false; S.launch=null;
+      S.queue=null; S.queueHome=null; S.queueHomeError=''; S.queueResult=null; S.syncView=null; S.syncGaveUp=false;
+      ['wizard1-body','sel-table','launch-body'].forEach(function(x){ var el=$(x); if(el){ el.innerHTML=''; } });
+      Monitor.reset();
+      paint();
+      Router.showView('home');
+      Router.refresh();
+      Sync.attach();
+      Render.announce('Working on '+(S.ctx.id?S.ctx.name:'this instance')+'.');
+      return true;
+    }
+
+    // La barra compare solo se c'e' almeno un'istanza registrata.
+    function paint(){
+      var bar=$('ctx-bar'); if(!bar){ return; }
+      var remote=!!S.ctx.id;
+      bar.style.display=(remote || S.instances.length)?'flex':'none';
+      bar.className='npu-ctx'+(remote?' npu-ctx-remote':'');
+      bar.innerHTML=remote
+        ? h('<span>Working on: <strong>{}</strong> <span class="npu-inst-url">{}</span></span>'
+            + '<button class="btn btn-secondary btn-sm" id="ctx-local">Back to this instance</button>', S.ctx.name, S.ctx.url)
+        : '<span>Working on: <strong>this instance</strong></span>';
+      var back=$('ctx-local');
+      if(back){ back.onclick=function(){
+        if(!switchTo(null)){ Render.announce('You cannot switch instance while '+blocker()+'.'); back.textContent='Busy: '+blocker(); }
+      }; }
+    }
+
+    return { switchTo:switchTo, paint:paint, blocker:blocker };
+  })();
+
+  // ---- Instances: elenco, connection test e passaggio di contesto. L'aggiunta e la modifica usano il form standard. ----
+  Instances = (function(){
+    var $=Render.$; var ajax=Api.ajax; var h=Render.h, raw=Render.raw;
+    var FORM='/u_plugin_updater_instance.do?sys_id=';
+    var TEST={ ok:['complete','Passed'], warning:['partial','Warning'], failed:['failed','Failed'] };
+    var error='', notice='', loaded=false, seq=0;
+
+    function load(){
+      var mine=++seq;
+      if(!loaded){ render(); }
+      ajax('listInstances',{},function(e,d){
+        if(mine!==seq){ return; }
+        loaded=true;
+        error=e?('The instance list could not be read: '+e):'';
+        if(!e){ S.instances=(d&&d.instances)||[]; }
+        Context.paint();
+        render();
+      });
+    }
+
+    function test(id){
+      if(S.testing[id]){ return; }
+      S.testing[id]=true; notice=''; render();
+      ajax('testInstance',{ instance:id },function(e){
+        delete S.testing[id];
+        notice=e?('The connection test could not be run: '+e):'';
+        Render.announce(notice||'Connection test finished.');
+        load();   // l'esito e' salvato sul record
+      });
+    }
+
+    function byId(id){ for(var i=0;i<S.instances.length;i++){ if(S.instances[i].id===id){ return S.instances[i]; } } return null; }
+
+    function work(id){
+      var inst=id?byId(id):null;
+      if(id && (!inst || !inst.active)){ return; }
+      notice='';
+      if(!Context.switchTo(inst)){ notice='You cannot switch instance while '+Context.blocker()+'.'; Render.announce(notice); render(); }
+    }
+
+    function workButton(id, active){
+      if(id===S.ctx.id){ return '<span class="pill pill-queued">Current</span>'; }
+      if(!active){ return ''; }
+      return h('<button class="btn btn-primary btn-sm" data-work="{}">Work on this instance</button>', id);
+    }
+
+    function rowHtml(x){
+      var t=x.lastTest||{}, st=TEST[t.status]||['pending','Not tested'];
+      var release=x.family?(x.family+(x.patch?(' · Patch '+x.patch):'')):'';
+      var msg=(t.message&&t.status!=='ok')?h('<div class="npu-inst-url">{}</div>', t.message):'';
+      return h('<tr><td class="col-name">{}<div class="npu-inst-url">{}</div></td>'
+          + '<td>{}<div class="npu-inst-url">{}</div></td>'
+          + '<td><span class="pill pill-{}">{}</span> <span class="npu-inst-url">{}</span>{}</td>'
+          + '<td><div class="npu-inst-actions">'
+          + '<button class="btn btn-secondary btn-sm" data-test="{}"{}>{}</button>'
+          + '<a class="btn btn-ghost btn-sm" href="{}{}" target="_blank" rel="noopener">Edit</a>'
+          + '{}</div></td></tr>',
+            x.name, x.url,
+            x.active?'Active':'Inactive', release,
+            raw(st[0]), st[1], t.on||'', raw(msg),
+            x.id, raw((!x.active||S.testing[x.id])?' disabled':''), S.testing[x.id]?'Testing…':'Test connection',
+            raw(FORM), x.id,
+            raw(workButton(x.id, x.active)));
+    }
+
+    function render(){
+      var box=$('inst-body'); if(!box){ return; }
+      var rows='';
+      for(var i=0;i<S.instances.length;i++){ rows+=rowHtml(S.instances[i]); }
+      var table=!loaded
+        ? '<div class="loading"><div class="spinner"></div> Loading instances&#8230;</div>'
+        : h('<div class="card"><div class="tbl-wrap"><table><thead><tr><th>Instance</th><th>Status</th><th>Last connection test</th><th></th></tr></thead><tbody>'
+            + '<tr><td class="col-name">This instance</td><td>Local</td><td></td><td><div class="npu-inst-actions">{}</div></td></tr>'
+            + '{}</tbody></table></div></div>', raw(workButton('', true)), raw(rows));
+      box.innerHTML=h('<div class="info-box">Register other instances to update their applications from here. Add and edit them on the standard form, then reload the list.</div>'
+        + '<div class="top-actions">'
+        + '<a class="btn btn-primary" href="{}-1" target="_blank" rel="noopener">Add instance</a>'
+        + '<button class="btn btn-secondary" id="inst-reload">Reload list</button>'
+        + '</div>'
+        + '{}{}{}',
+          raw(FORM),
+          raw(error?h('<div class="alert alert-danger" role="alert"><div>{}</div></div>', error):''),
+          raw(notice?h('<div class="alert npu-alert-warn" role="alert"><div>{}</div></div>', notice):''),
+          raw(table));
+    }
+
+    function init(){
+      $('tab-instances').onclick=function(){ notice=''; Router.showView('instances'); render(); load(); };
+      $('inst-body').onclick=function(e){
+        var b=e.target.closest?e.target.closest('button'):null;
+        if(!b || b.disabled){ return; }
+        if(b.id==='inst-reload'){ load(); return; }
+        var t=b.getAttribute('data-test'); if(t){ test(t); return; }
+        var w=b.getAttribute('data-work'); if(w!==null){ work(w); }
+      };
+    }
+
+    return { init:init, load:load };
+  })();
 
   // ---- Guide: Vista Guide (contenuto statico nel markup; qui solo il collegamento della scheda e il piede). ----
   Guide = (function(){

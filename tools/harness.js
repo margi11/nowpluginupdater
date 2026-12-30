@@ -1786,7 +1786,7 @@ function syncSandbox(progressSeq) {
     var start = uiSrc.indexOf('  Sync = (function(){');
     var end = uiSrc.indexOf('\n  })();', start) + '\n  })();'.length;
     var src = uiSrc.slice(start, end);
-    ok(src.indexOf('return { syncStore:syncStore };') > 0, 'module found');
+    ok(src.indexOf('return { syncStore:syncStore, attach:attach };') > 0, 'module found');
     var H = uiHelpers(), timers = [], refreshed = 0, announced = [], polls = 0;
     var btn = { disabled: false, textContent: '' };
     var ctx = {
@@ -1800,10 +1800,12 @@ function syncSandbox(progressSeq) {
         Router: { refresh: function() { refreshed++; } },
         setTimeout: function(fn, ms) { timers.push({ fn: fn, ms: ms }); return timers.length; }
     };
-    vm.runInNewContext('var Sync;\n' + src.replace('return { syncStore:syncStore };', 'return { syncStore:syncStore };') + '\nthis.__sync = Sync;', ctx);
+    vm.runInNewContext('var Sync;\n' + src + '\nthis.__sync = Sync;', ctx);
     return {
         S: ctx.S, announced: announced, refreshed: function() { return refreshed; },
         start: function() { ctx.__sync.syncStore(); },
+        attach: function() { ctx.__sync.attach(); },
+        polls: function() { return polls; },
         next: function() { var t = timers.shift(); ok(t, 'a timer is pending'); t.fn(); return t.ms; },
         pending: function() { return timers.map(function(t) { return t.ms; }); },
         html: function() { return (ctx.S.syncView && ctx.S.syncView.html) || ''; }
@@ -1840,6 +1842,121 @@ test('UI 0.8b (U15): a sync started from the Application Manager (external) is s
     var sb = syncSandbox([{ running: true, external: true, pct: 0, outcome: 'running' }]);
     sb.start(); sb.next();
     ok(sb.html().indexOf('Updating the application catalog') >= 0, sb.html());
+});
+
+// ============================================================================
+// Step 2.11b — UI: contesto dell'istanza, lancio remoto, vista Instances.
+// ============================================================================
+console.log('\n2.11b — UI: instance context, remote launch, sync re-attach');
+function uiModule(name) {
+    var start = uiSrc.indexOf('  ' + name + ' = (function(){');
+    var end = uiSrc.indexOf('\n  })();', start) + '\n  })();'.length;
+    ok(start > 0 && end > start, 'module ' + name);
+    return uiSrc.slice(start, end);
+}
+function fakeEl() { return { style: {}, innerHTML: '', className: '', textContent: '', classList: { toggle: function() {} }, setAttribute: function() {}, querySelector: function() { return null; } }; }
+function apiSandbox() {
+    var sent = [];
+    function GA() { var p = {}; this.addParam = function(k, v) { p[k] = v; }; this.getXMLAnswer = function(cb) { sent.push({ params: p, reply: cb }); }; }
+    var ctx = { S: { ctx: { id: '' }, ctxGen: 0 }, Render: { once: function(fn) { var c = false; return function() { if (c) { return; } c = true; return fn.apply(this, arguments); }; }, $: fakeEl, h: function() { return ''; }, raw: function(v) { return v; } },
+                GlideAjax: GA, window: {}, document: {}, setTimeout: function() { return 1; }, clearTimeout: function() {} };
+    vm.runInNewContext('var Api;\n' + uiModule('Api') + '\nthis.__api = Api;', ctx);
+    return { S: ctx.S, sent: sent, ajax: ctx.__api.ajax };
+}
+var ENVOK = JSON.stringify({ ok: true, code: 'ok', error: '', data: { a: 1 }, apiVersion: '2.0.0' });
+test('2.11b ajax(): adds the current instance, except on the registry methods', function() {
+    var a = apiSandbox();
+    a.ajax('getHomeData', {}, function() {}); eq(a.sent[0].params.sysparm_instance, undefined, 'local');
+    a.S.ctx = { id: 'i1' };
+    a.ajax('getHomeData', {}, function() {}); eq(a.sent[1].params.sysparm_instance, 'i1');
+    a.ajax('listInstances', {}, function() {}); eq(a.sent[2].params.sysparm_instance, undefined);
+    a.ajax('testInstance', { instance: 'i2' }, function() {}); eq(a.sent[3].params.sysparm_instance, 'i2', 'the target, not the context');
+});
+test('2.11b ajax(): a reply that arrives after a context switch is dropped; registry replies are not', function() {
+    var a = apiSandbox(), got = [];
+    a.ajax('getHomeData', {}, function() { got.push('home'); });
+    a.ajax('listInstances', {}, function() { got.push('list'); });
+    a.S.ctxGen++;
+    a.sent[0].reply(ENVOK); a.sent[1].reply(ENVOK);
+    eq(got.join(','), 'list');
+});
+function contextSandbox() {
+    var els = {}, calls = [];
+    var H = uiHelpers();
+    var ctx = {
+        S: { ctx: { id: '', name: '', url: '' }, ctxGen: 0, instances: [], selected: { a: true }, confirmLoading: true, launching: false, syncing: false, releasing: false, appData: { apps: [1] } },
+        Render: { $: function(id) { return els[id] || (els[id] = fakeEl()); }, h: H.h, raw: H.raw, closeModal: function() {}, announce: function() {} },
+        Monitor: { reset: function() { calls.push('reset'); } }, Router: { showView: function(v) { calls.push('view ' + v); }, refresh: function() { calls.push('refresh'); } },
+        Sync: { attach: function() { calls.push('attach'); } }
+    };
+    vm.runInNewContext('var Context;\n' + uiModule('Context') + '\nthis.__c = Context;', ctx);
+    return { S: ctx.S, c: ctx.__c, calls: calls, el: function(id) { return els[id]; } };
+}
+var INST = { id: 'i1', name: 'Demo <b>', url: 'https://x.service-now.com' };
+test('2.11b context switch: refused while launching, syncing or releasing', function() {
+    ['launching', 'syncing', 'releasing'].forEach(function(k) {
+        var x = contextSandbox(); x.S[k] = true;
+        eq(x.c.switchTo(INST), false, k); eq(x.S.ctx.id, ''); eq(x.S.ctxGen, 0); eq(x.calls.length, 0);
+        ok(x.c.blocker().length > 0);
+    });
+});
+test('2.11b context switch: state of the previous instance is cleared, data reloaded, bar escaped', function() {
+    var x = contextSandbox();
+    eq(x.c.switchTo(INST), true); eq(x.S.ctx.id, 'i1'); eq(x.S.ctxGen, 1);
+    eq(Object.keys(x.S.selected).length, 0); eq(x.S.confirmLoading, false); eq(x.S.appData.apps.length, 0);
+    eq(x.calls.join(','), 'reset,view home,refresh,attach');
+    var bar = x.el('ctx-bar'); eq(bar.style.display, 'flex'); ok(bar.innerHTML.indexOf('Demo &lt;b&gt;') >= 0, bar.innerHTML);
+    eq(x.c.switchTo(INST), true); eq(x.S.ctxGen, 1, 'same instance: nothing happens');
+    x.c.switchTo(null); eq(x.S.ctx.id, ''); eq(bar.style.display, 'none', 'no registered instance in this sandbox');
+});
+function remoteLaunch(replies) {
+    var sent = [], H = uiHelpers();
+    var ctx = {
+        S: { ctx: { id: 'i1' }, launching: true, appData: { apps: [] } }, window: {},
+        Render: { $: fakeEl, once: function(fn) { return fn; }, plural: function(n, a, b) { return n + ' ' + (n === 1 ? a : b); }, statusPill: function() { return ''; }, h: H.h, raw: H.raw, announce: function() {}, restoreFocus: function() {} },
+        Api: { ajax: function(method, params, cb) { sent.push(method + ' ' + params.log_sys_id); var r = replies[sent.length - 1]; cb(r.err, r.data, r.env); } },
+        Wizard: {}, Monitor: {}, Router: {}, setTimeout: function() { return 1; }, clearTimeout: function() {}
+    };
+    var src = uiModule('Launch').replace('return { startInstalls:startInstalls };', 'return { run:launchRemoteOne };');
+    vm.runInNewContext('var Launch;\n' + src + '\nthis.__l = Launch;', ctx);
+    var L = { triggered: 0, failed: 0, skipped: 0, unverified: 0, errors: [], queue: [], stopped: '' };
+    ctx.S.launch = L;
+    var rows = replies.map(function(r, i) { return { logSysId: 'r' + i, app: { name: 'App', scope: 'x', latest: '1' } }; });
+    L.queue = rows.slice();
+    (function next() { if (L.stopped || !L.queue.length) { return; } ctx.__l.run(L, L.queue.shift(), next); })();
+    return { L: L, sent: sent };
+}
+test('2.11b remote launch: one launchRemote per row, never claimRow/attachWorker/failRow; each answer counted once', function() {
+    var r = remoteLaunch([
+        { err: null, data: { launched: true }, env: { ok: true, code: 'ok' } },
+        { err: 'refused', data: { launched: false, status: 400 }, env: { ok: false, code: 'error' } },
+        { err: 'not confirmed', data: { launched: null, unverified: true }, env: { ok: false, code: 'error' } },
+        { err: 'timeout', data: null, env: null },
+        { err: 'status changed', data: { status: 'cancelled' }, env: { ok: false, code: 'conflict' } },
+        { err: 'busy', data: { reason: 'already being installed' }, env: { ok: false, code: 'conflict' } }
+    ]);
+    eq(r.sent.join(','), 'launchRemote r0,launchRemote r1,launchRemote r2,launchRemote r3,launchRemote r4,launchRemote r5');
+    eq(r.L.triggered, 1); eq(r.L.failed, 2); eq(r.L.unverified, 2); eq(r.L.skipped, 1);
+});
+test('2.11b remote launch: refused access (401/403) stops the launch, the rest is not sent', function() {
+    var r = remoteLaunch([
+        { err: 'HTTP 401', data: { launched: false, status: 401 }, env: { ok: false, code: 'error' } },
+        { err: null, data: { launched: true }, env: { ok: true } }, { err: null, data: { launched: true }, env: { ok: true } }
+    ]);
+    eq(r.sent.length, 1); eq(r.L.stopped, 'access'); eq(r.L.failed, 1); eq(r.L.skipped, 2);
+});
+test('2.11b sync: attach follows a running sync; a finished one is not followed', function() {
+    var sb = syncSandbox([{ running: true, pct: 40, outcome: 'running', startedAt: 't1' }, { running: false, pct: 100, outcome: 'done', startedAt: 't1' }]);
+    sb.attach(); eq(sb.S.syncing, true); ok(sb.html().indexOf('40%') >= 0, sb.html());
+    sb.next(); ok(sb.html().indexOf('Finished') >= 0, sb.html()); eq(sb.S.syncing, false);
+    var idle = syncSandbox([{ running: false, pct: 0, outcome: 'idle' }]);
+    idle.S.syncGaveUp = true; idle.attach(); eq(idle.S.syncing, false); eq(idle.S.syncGaveUp, false); eq(idle.pending().length, 0);
+});
+test('2.11b UI source: a single place changes S.ctx; the Instances view never asks for credentials', function() {
+    var code = uiSrc.slice(uiSrc.indexOf('<script>'));
+    eq((code.match(/S\.ctx\s*=[^=]/g) || []).length, 1, 'one assignment, in Context.switchTo');
+    ok(uiModule('Context').indexOf('S.ctx=') > 0);
+    ok(!/type="password"/.test(uiSrc));
 });
 
 // ============================================================================
