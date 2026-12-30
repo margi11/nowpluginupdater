@@ -3860,5 +3860,60 @@ test('2.10 BR validate: a busy instance refuses the new URL before validation; a
     eq(run(['u_name'], 'Busy.').calls, J(['validate']));
 });
 
+console.log('\n2.11a — Monitor and batches of a remote instance');
+function rm(t, method, params) { var p = { instance: t.id }; Object.keys(params || {}).forEach(function(k) { p[k] = params[k]; }); return ajax(method, p); }
+test('2.11 remote views: batch list, latest, active and status see only that instance; the local ones are unchanged', function() {
+    storeFixture();
+    var t = installTarget(), b = newBatch(t);
+    row({ batch: 'b_local', status: 'queued', started: NOW });
+    launch(t, b.row);
+    eq(rm(t, 'getMyLatestBatch').data.batch, b.key); eq(rm(t, 'getActiveBatch').data.batch, b.key); eq(rm(t, 'getActiveBatch').data.external, false);
+    var list = rm(t, 'listBatches').data.batches; eq(list.length, 1); eq(list[0].batch, b.key);
+    var st = rm(t, 'getBatchStatus', { batch: b.key }); ok(st.ok, st.error);
+    eq(st.data.rows.length, 1); eq(st.data.rows[0].status, 'queued'); eq(J(st.data.rows[0].deps), '[]');
+    eq(rm(t, 'getBatchStatus', { batch: b.key, since: st.data.token }).data.unchanged, true);
+    var calls = REST.calls.length;
+    rm(t, 'getBatchStatus', { batch: b.key }); eq(REST.calls.length, calls, 'no call to the target without reconcile');
+    eq(rm(t, 'getBatchStatus', { batch: 'b_local' }).code, 'bad_request');
+    eq(ajax('getBatchStatus', { batch: b.key }).code, 'bad_request');
+    eq(rm(t, 'getBatchStatus', { batch: 'b_none' }).code, 'not_found');
+    eq(ajax('getBatchStatus', { batch: 'b_local' }).data.rows.length, 1);
+});
+test('2.11 refresh now runs the remote pass; a failed or blocked one is reported, the rows stay', function() {
+    storeFixture();
+    var t = installTarget(), b = newBatch(t);
+    launch(t, b.row);
+    var r = rm(t, 'getBatchStatus', { batch: b.key, reconcile: '1' }); ok(r.ok, r.error);
+    var before = REST.calls.length; ok(before > 0);
+    table(INST)[0].u_last_test_status = 'failed';
+    var blocked = rm(t, 'getBatchStatus', { batch: b.key, reconcile: '1' });
+    ok(blocked.ok, blocked.error); ok(blocked.data.reconcileError.indexOf('connection test') > 0, blocked.data.reconcileError);
+    eq(REST.calls.length, before, 'no call when blocked'); eq(logRow(b.row).u_status, 'queued');
+});
+test('2.11 remote cancel: only rows never claimed, without calling the target', function() {
+    storeFixture();
+    var t = installTarget(), b = newBatch(t);
+    launch(t, b.row);
+    var free = row({ batch: b.key, status: 'queued', started: NOW }); free.u_target_instance = t.id;
+    var claimed = row({ batch: b.key, status: 'queued', started: NOW }); claimed.u_target_instance = t.id;
+    claimed.u_error_message = 'Launching: claimed by the browser at ' + NOW + ' UTC';
+    var calls = REST.calls.length, r = rm(t, 'cancelRemaining', { batch: b.key }); ok(r.ok, r.error);
+    eq(r.data.cancelled, 1); eq(r.data.alreadyQueued, 1); eq(r.data.launching, 1); eq(REST.calls.length, calls);
+    eq(free.u_status, 'cancelled'); eq(claimed.u_status, 'queued'); eq(logRow(b.row).u_status, 'queued');
+    eq(ajax('cancelRemaining', { batch: b.key }).code, 'bad_request');
+});
+test('2.11 remote failRows: only never-launched rows of that instance, only for an interrupted launch', function() {
+    storeFixture();
+    var t = installTarget(), b = newBatch(t);
+    launch(t, b.row);
+    var free = row({ batch: b.key, status: 'queued', started: NOW }); free.u_target_instance = t.id;
+    var local = row({ batch: 'b_local', status: 'queued', started: NOW });
+    var ids = [b.row, free.sys_id, local.sys_id].join(',');
+    eq(rm(t, 'failRows', { log_sys_ids: ids, reason: 'launch_failed' }).code, 'bad_request');
+    var r = rm(t, 'failRows', { log_sys_ids: ids, reason: 'batch_timeout' }); ok(r.ok, r.error);
+    eq(r.data.failed, 1); eq(r.data.skipped, 2);
+    eq(free.u_status, 'failed'); eq(local.u_status, 'queued'); eq(logRow(b.row).u_status, 'queued');
+});
+
 console.log('\n' + (count - failures) + '/' + count + ' passed');
 process.exit(failures ? 1 : 0);

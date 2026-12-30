@@ -49,13 +49,15 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
 
     // ---- istanza di destinazione (AR1) ----
     // Ogni metodo accetta `instance` (vuoto = istanza locale). Solo quelli di
-    // REMOTE_METHODS (letture 2.6, batch e lancio 2.7, sync e coda 2.9) lavorano su un'altra istanza; per gli altri
+    // REMOTE_METHODS (letture 2.6, batch e lancio 2.7, sync e coda 2.9, Monitor 2.11) lavorano su un'altra istanza; per gli altri
     // un valore non vuoto e' rifiutato: non si deve mai eseguire in locale una
     // richiesta destinata a un'altra istanza. I metodi del registro lavorano sulla
     // console, e per testInstance `instance` e' il target.
     REGISTRY_METHODS: { listInstances: true, testInstance: true },
     REMOTE_METHODS:   { getHomeData: true, getUpdatableApps: true, getUpdateImpact: true, createBatch: true, launchRemote: true,
-                        syncStore: true, getSyncProgress: true, getQueueHealth: true },
+                        syncStore: true, getSyncProgress: true, getQueueHealth: true,
+                        listBatches: true, getMyLatestBatch: true, getActiveBatch: true, getBatchStatus: true,
+                        cancelRemaining: true, failRows: true },
 
     // Controlla l'istanza PRIMA di leggere (registro, allow-list, alias) e prepara
     // l'adapter remoto. Restituisce null o il risultato di rifiuto.

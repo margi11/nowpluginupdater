@@ -80,6 +80,20 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
         return res;
     },
 
+    // "Refresh now" di un batch remoto: la passata della sola istanza dell'adapter,
+    // con le stesse regole del job. Restituisce '' o perche' non e' stata fatta.
+    refreshRemote: function() {
+        var id = this._instanceId(), registry = new NPUInstances();
+        if (registry.accessBlocked(id)) { return 'Not checked: the last connection test of this instance failed. Test the connection again.'; }
+        try { this.runRemote(); }
+        catch (e) {
+            if (e.npuRemoteCode === 'auth' || e.npuRemoteCode === 'forbidden') { registry.recordAccessFailure(id, e.message); }
+            gs.warn('[PluginUpdater] remote monitor of instance ' + id + ' failed: ' + e);
+            return 'The remote instance could not be checked: ' + e.message;
+        }
+        return '';
+    },
+
     // Passata sull'istanza dell'adapter. Lancia se le letture comuni falliscono.
     runRemote: function() {
         var log = this._log();
@@ -663,7 +677,8 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
     cancelRemaining: function(batch) {
         batch = ('' + (batch || '')).trim();
         if (!batch) { return this._err('bad_request', 'batch required'); }
-        if (this._log().isRemoteBatch(batch)) { return this._err('bad_request', 'Cancel is not available for remote batches yet.'); }
+        if (this._log().otherInstanceBatch(batch)) { return this._err('bad_request', 'This batch belongs to another instance.'); }
+        if (this._instanceId()) { return this._cancelRemote(batch); }
         var rows = this._log().activeRows(batch, 'queued');
         var ops = this.loadOps(this._log().pidsOf(rows));
         var verifyCache = this.loadVersions(this._log().appIdsOf(rows));
@@ -721,6 +736,27 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
                 ' alreadyStarted=' + res.alreadyStarted + ' installed=' + res.installed + ' failed=' + res.failed +
                 ' launching=' + res.launching + ' changed=' + res.changed + ' stalePending=' + res.stalePending);
         if (res.cancelled || res.installed || res.failed) { this._log().refreshBatch(batch); }
+        return this._ok(res);
+    },
+
+    // Remoto: si annullano solo le righe mai reclamate. Una riga con un claim o un
+    // piano e' (o puo' essere) gia' sul target: la chiude il monitor. Nessuna
+    // chiamata al target.
+    _cancelRemote: function(batch) {
+        var log = this._log(), rows = log.activeRows(batch, 'queued'), who = '' + gs.getUserName();
+        var res = { cancelled: 0, alreadyQueued: 0, alreadyStarted: 0, installed: 0, failed: 0, launching: 0, changed: 0, stalePending: 0 };
+        for (var i = 0; i < rows.length; i++) {
+            var r = rows[i];
+            if (r.plan || r.pid) { res.alreadyQueued++; continue; }
+            if (log.isClaim(r.msg)) { res.launching++; continue; }
+            if (log.casRow(r, { u_status: 'cancelled', u_error_message: 'Cancelled by ' + who + ' before the install started',
+                                u_percent_complete: 100, u_completed_at: new GlideDateTime() })) { res.cancelled++; }
+            else { res.changed++; }
+        }
+        res.kept = 0;
+        gs.info('[PluginUpdater] cancelRemaining remote batch=' + batch + ' cancelled=' + res.cancelled + ' alreadyQueued=' + res.alreadyQueued +
+                ' launching=' + res.launching + ' changed=' + res.changed);
+        if (res.cancelled) { log.refreshBatch(batch); }
         return this._ok(res);
     },
 

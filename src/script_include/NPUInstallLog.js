@@ -177,7 +177,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         var gr = new GlideRecord(this.LOG_TABLE);
         gr.addQuery('u_triggered_by', gs.getUserID());
         gr.addNotNullQuery('u_session_id');
-        this._whereInstance(gr, '');
+        this._whereInstance(gr, this._instanceId());
         gr.orderByDesc('sys_created_on');
         gr.setLimit(1);
         gr.query();
@@ -194,6 +194,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
     //   4) nessuno: external=true se ci sono worker running (install avviata
     //      fuori da Now Plugin Updater).
     activeBatch: function() {
+        if (this._instanceId()) { return this._activeRemoteBatch(); }
         var running = this._reconciler().liveInstallWorkers('running');
         var gr;
         if (running.length > 0) {
@@ -221,6 +222,24 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         return this._ok({ batch: '', external: running.length > 0 });
     },
 
+    // Remoto: i worker della console non dicono nulla del target. Prima una riga
+    // installing di qualsiasi utente, poi una queued dell'utente.
+    _activeRemoteBatch: function() {
+        var tiers = [{ status: 'installing,in_progress', mine: false }, { status: 'queued', mine: true }];
+        for (var i = 0; i < tiers.length; i++) {
+            var gr = new GlideRecord(this.LOG_TABLE);
+            if (tiers[i].mine) { gr.addQuery('u_triggered_by', gs.getUserID()); }
+            gr.addQuery('u_status', 'IN', tiers[i].status);
+            gr.addNotNullQuery('u_session_id');
+            this._whereInstance(gr, this._instanceId());
+            gr.orderByDesc('u_started_at');
+            gr.setLimit(1);
+            gr.query();
+            if (gr.next()) { return this._ok({ batch: '' + gr.getValue('u_session_id'), external: false }); }
+        }
+        return this._ok({ batch: '', external: false });
+    },
+
     // listBatches — recent distinct batches for the current user (most recent 20),
     // each with app count and outcome so the selector is readable at a glance.
     // I batch con un record si leggono dalla tabella dei batch (gli ultimi 20
@@ -235,7 +254,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         if (this._batchTableOk()) {
             var bt = new GlideRecord(this.BATCH_TABLE);
             bt.addQuery('u_owner', gs.getUserID());
-            this._whereInstance(bt, '');
+            this._whereInstance(bt, this._instanceId());
             bt.orderByDesc('u_started_on');
             bt.setLimit(20);
             bt.query();
@@ -255,7 +274,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         var ag = new GlideAggregate(this.LOG_TABLE);
         ag.addQuery('u_triggered_by', gs.getUserID());
         ag.addNotNullQuery('u_session_id');
-        this._whereInstance(ag, '');
+        this._whereInstance(ag, this._instanceId());
         ag.addQuery('sys_created_on', '>=', gs.daysAgoStart(this.LIST_WINDOW_DAYS));
         ag.groupBy('u_session_id');
         ag.addAggregate('MAX', 'sys_created_on');
@@ -350,7 +369,8 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
     batchStatus: function(batch, wantReconcile, activeDepsOnly, opts) {
         batch = ('' + (batch || '')).trim();
         if (!batch) { return this._err('bad_request', 'batch required'); }
-        if (this.isRemoteBatch(batch)) { return this._err('bad_request', 'Monitoring of remote batches is not available yet.'); }
+        if (this.otherInstanceBatch(batch)) { return this._err('bad_request', 'This batch belongs to another instance.'); }
+        var remote = !!this._instanceId();
         var win = this._statusWindow(opts || {});
         if (win.error) { return this._err('bad_request', win.error); }
 
@@ -363,9 +383,14 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         // caricamento (deps=all, il default, compatibile con i client precedenti).
         wantReconcile = !!wantReconcile;
         activeDepsOnly = !!activeDepsOnly;
+        // Remoto: la passata riguarda l'istanza del batch; se non parte o fallisce la
+        // risposta lo dice (reconcileError), le righe restano quelle del log.
+        var reconcileError = '';
         if (wantReconcile) {
-            try { this._reconciler().run(batch); }
-            catch (er) { gs.warn('[PluginUpdater] getBatchStatus reconcile failed: ' + er); }
+            try {
+                if (remote) { reconcileError = this._reconciler().refreshRemote(); }
+                else { this._reconciler().run(batch); }
+            } catch (er) { gs.warn('[PluginUpdater] getBatchStatus reconcile failed: ' + er); }
         }
 
         // ---- Token di polling e risposta 'unchanged' ----
@@ -410,7 +435,8 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
                 var raw = gr.getValue('u_status') || 'queued';
                 var st = (raw === 'in_progress') ? 'installing' : raw;
                 if (['complete','failed','installing','cancelled','queued'].indexOf(st) < 0) { st = 'queued'; }
-                var pid = gr.getValue('u_progress_id');
+                // Gli alberi dei tracker stanno sul target: nessuna riga di dipendenza in remoto.
+                var pid = remote ? '' : gr.getValue('u_progress_id');
                 var rowFinal = (st === 'complete' || st === 'failed' || st === 'cancelled');
                 var skipDeps = activeDepsOnly && rowFinal;
                 if (pid && !skipDeps) { progressIds.push(pid); }
@@ -424,7 +450,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
                     pct:        parseInt(gr.getValue('u_percent_complete'), 10) || 0,
                     // Il claim di lancio e' un marcatore interno: in UI
                     // diventa una frase leggibile.
-                    message:    this.isClaim(gr.getValue('u_error_message')) ? 'Being launched from the browser.' : ('' + (gr.getValue('u_error_message') || '')),
+                    message:    this.isClaim(gr.getValue('u_error_message')) ? (remote ? 'The install request is being confirmed.' : 'Being launched from the browser.') : ('' + (gr.getValue('u_error_message') || '')),
                     startedAt:  gr.getDisplayValue('u_started_at'),
                     _pid:       skipDeps ? '' : pid,
                     _skipDeps:  skipDeps,
@@ -436,7 +462,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         }
 
         // ---- Dipendenze: un albero per tutto il batch ----
-        var tree = this._dependencyTreeForBatch(progressIds);
+        var tree = remote ? { byRoot: {}, truncated: false } : this._dependencyTreeForBatch(progressIds);
         var depScopeSet = {};
         for (var ri = 0; ri < rows.length; ri++) {
             rows[ri].deps = this._depRowsFor(tree.byRoot, rows[ri]._pid, rows[ri].scope, rows[ri]._snapshot);
@@ -459,7 +485,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         }
 
         var bStatus = this.batchState(counts);
-        return this._ok({
+        var out = {
             batch:    batch,
             status:   bStatus,
             counts:   counts,
@@ -475,7 +501,9 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
             // Ora del server nel fuso e formato dell'utente, come
             // "Checked" della scheda della coda: una sola convenzione per schermata.
             checkedAt: '' + new GlideDateTime().getDisplayValue()
-        });
+        };
+        if (reconcileError) { out.reconcileError = reconcileError; }
+        return this._ok(out);
     },
 
     // _dependencyTreeForBatch — risolve in UNA PASSATA l'albero dei
@@ -604,19 +632,18 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
     ACTIVE_PAGE:     500,
     ACTIVE_SCAN_CAP: 10000,
 
-    // Il batch ha righe di un'istanza remota?
-    isRemoteBatch: function(batch) {
+    // Il batch e' di un'istanza diversa da quella in vista? (Un batch ha righe di
+    // una sola istanza.) Un batch senza righe non e' di nessuno.
+    otherInstanceBatch: function(batch) {
         var gr = new GlideRecord(this.LOG_TABLE);
         gr.addQuery('u_session_id', batch);
-        gr.addNotNullQuery('u_target_instance');
         gr.setLimit(1);
         gr.query();
-        // Il valore si rilegge: una condizione su un campo assente verrebbe ignorata.
-        return gr.next() && !!this._sysId(gr.getValue('u_target_instance'));
+        return gr.next() && this._sysId(gr.getValue('u_target_instance')) !== this._instanceId();
     },
 
-    // Righe attive LOCALI: le remote le chiude il monitor remoto, mai la console
-    // con le proprie versioni.
+    // Righe attive dell'istanza in vista: le remote le chiude il monitor remoto,
+    // mai la console con le proprie versioni.
     activeRows: function(batch, statusCsv, limit) {
         var out = [], cap = limit || this.ACTIVE_SCAN_CAP, last = '', self = this;
         function page(n) {
@@ -1044,6 +1071,10 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         var raw = ('' + (idsCsv || '')).split(',');
         var msg = this.failMessage(reason, httpStatus);
         if (!msg) { return this._err('bad_request', 'unknown reason code'); }
+        // Remoto: solo righe mai lanciate di questa istanza, per un lancio che il
+        // browser ha interrotto. Le altre le giudica il monitor remoto.
+        var inst = this._instanceId();
+        if (inst && reason !== 'batch_timeout' && reason !== 'session_expired') { return this._err('bad_request', 'This reason does not apply to a remote instance.'); }
         var ids = [];
         for (var i = 0; i < raw.length && ids.length < 1000; i++) { var v = this._sysId(raw[i]); if (v) { ids.push(v); } }
         if (!ids.length) { return this._ok({ failed: 0, skipped: 0 }); }
@@ -1064,7 +1095,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         var bulk = [], single = [];
         for (var j = 0; j < rows.length; j++) {
             var r = rows[j];
-            if (r.status !== 'queued' || r.pid || r.inst) { skipped++; continue; }
+            if (r.status !== 'queued' || r.pid || r.inst !== inst || (inst && (r.plan || r.msg))) { skipped++; continue; }
             if (!r.msg && this._casTokenOk()) { bulk.push(r.id); } else { single.push(r); }
         }
         if (bulk.length) {
@@ -1075,6 +1106,8 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
                 u.addQuery('u_status', 'queued');
                 u.addNullQuery('u_progress_id');
                 u.addNullQuery('u_error_message');
+                // Un lancio concorrente lascia il messaggio vuoto e scrive il piano.
+                if (inst) { u.addNullQuery('u_remote_plan'); }
                 u.setValue('u_status', 'failed');
                 u.setValue('u_error_message', msg);
                 u.setValue('u_percent_complete', 100);
@@ -1265,7 +1298,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         ar.addNotNullQuery('u_progress_id');
         ar.setLimit(2000);
         ar.query();
-        while (ar.next()) { roots.push('' + ar.getValue('u_progress_id')); }
+        while (ar.next()) { if (!this._instanceId()) { roots.push('' + ar.getValue('u_progress_id')); } }
         var nodes = 0, treeMax = '';
         if (roots.length > 0) {
             this._trackerLevels(roots, { depth: 8, levelCap: 5000, onNode: function(node) {
