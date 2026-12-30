@@ -262,7 +262,7 @@ ctx.sn_cc = { ConnectionInfoProvider: function() {
     };
 } };
 ctx.Date = Date;
-['NPUBase', 'NPULocalAdapter', 'NPUCatalog', 'NPUStoreSync', 'NPUInstallLog', 'NPUReconciler', 'NPUQueueHealth', 'NPUInstances', 'NPURemote', 'NPURemoteAdapter'].forEach(function(n) {
+['NPUBase', 'NPULocalAdapter', 'NPUCatalog', 'NPUStoreSync', 'NPUInstallLog', 'NPUReconciler', 'NPUQueueHealth', 'NPUInstances', 'NPURemote', 'NPURemoteAdapter', 'NPUFleet'].forEach(function(n) {
     vm.runInContext(fs.readFileSync(path.join(SI, n + '.js'), 'utf8') + '\nthis.' + n + ' = ' + n + ';', ctx, { filename: n + '.js' });
 });
 var NPUReconciler = ctx.NPUReconciler, NPUInstallLog = ctx.NPUInstallLog;
@@ -3227,7 +3227,7 @@ test('2.4 check script: OAuth client without auth scope link or with the grant d
 
 console.log('\n2.5 — the data port: modules reach platform tables only through the adapter');
 var NPULocalAdapter = ctx.NPULocalAdapter;
-var CONSOLE_TABLES = { u_plugin_updater_install_log: 1, u_plugin_updater_batch: 1, u_plugin_updater_state: 1, u_plugin_updater_audit: 1, u_plugin_updater_instance: 1 };
+var CONSOLE_TABLES = { u_plugin_updater_install_log: 1, u_plugin_updater_batch: 1, u_plugin_updater_state: 1, u_plugin_updater_audit: 1, u_plugin_updater_instance: 1, u_plugin_updater_fleet_snapshot: 1 };
 // Adapter finto: inoltra al locale tenendo traccia di "sono dentro la porta". Fuori dalla porta,
 // ogni GlideRecord/GlideAggregate/allegato su una tabella non dell'app e' una violazione.
 function guarded(fn) {
@@ -4055,6 +4055,80 @@ test('FIX 3.1 reset: the fleet properties are removed and the fleet table is che
     var r = fxRun(RESET, { MODE: 'execute' });
     ok(!fxHas('sys_properties', p), 'npu.fleet.snapshot_minutes\n' + r.info);
     ok(fxRun(RESET, { MODE: 'verify' }).info.indexOf('u_plugin_updater_fleet_snapshot') >= 0, 'the fleet table is verified');
+});
+
+console.log('\n3.2 — fleet: snapshot per instance, cards from the console tables');
+var SNAP = 'u_plugin_updater_fleet_snapshot', LOCAL_SNAP = '6e70755f666c6565745f6c6f63616c31';
+function fleetRow(id) { return table(SNAP).filter(function(x) { return x.sys_id === id; })[0]; }
+function fleetFixture(route) {
+    catalogFixture();
+    var id = remoteTarget(route);
+    var inst = table('u_plugin_updater_instance')[0]; inst.u_active = 'true'; inst.u_name = 'Remote one';
+    put('sys_properties', { name: 'instance_name', value: 'target01' });
+    put('sys_properties', { name: 'sn_appclient.apps_last_sync_time', value: '2026-12-21 08:00:00' });
+    return id;
+}
+test('3.2 runSnapshot: one row per target with a fixed sys_id; the update count equals the Wizard list', function() {
+    var id = fleetFixture(), r = new ctx.NPUFleet().runSnapshot();
+    ok(r.ok, r.error); eq(r.data.targets, 2); eq(r.data.read, 2, 'read'); eq(table(SNAP).length, 2);
+    var l = fleetRow(LOCAL_SNAP), t = fleetRow(id), wizard = new NPUCatalog().updatableApps();
+    eq(l.u_status, 'ok'); eq(t.u_status, 'ok', t.u_error); eq(t.u_instance, id);
+    eq(l.u_updates, '' + wizard.apps.length); eq(t.u_updates, l.u_updates);
+    eq(l.u_up_to_date, '' + wizard.appsUpToDate); eq(t.u_up_to_date, '', 'no up-to-date from remote');
+    eq(t.u_installed, '' + appsOf('installed').length); eq(l.u_installed, '');
+    eq(t.u_last_sync, '2026-12-21 08:00:00'); eq(t.u_queue_status, 'healthy'); eq(t.u_data_on, NOW);
+});
+test('3.2 a fresh row is not read again; an old one is', function() {
+    var id = fleetFixture();
+    new ctx.NPUFleet().runSnapshot();
+    var calls = REST.calls.length, r = new ctx.NPUFleet().runSnapshot();
+    eq(r.data.fresh, 2); eq(REST.calls.length, calls, 'no call when fresh');
+    fleetRow(id).u_checked_on = '2026-12-21 09:45:00';
+    r = new ctx.NPUFleet().runSnapshot();
+    eq(r.data.read, 1); eq(r.data.fresh, 1); ok(REST.calls.length > calls);
+});
+test('3.2 an unreachable instance keeps its last data and does not stop the others', function() {
+    var down = false, id = fleetFixture(function(req) { return down ? { status: 0, err: 'Read timed out' } : fakeTarget(req); });
+    new ctx.NPUFleet().runSnapshot();
+    var updates = fleetRow(id).u_updates;
+    down = true; table(SNAP).forEach(function(x) { x.u_checked_on = '2026-12-21 09:00:00'; x.u_data_on = '2026-12-21 09:00:00'; });
+    var r = new ctx.NPUFleet().runSnapshot();
+    eq(r.data.read, 1); eq(r.data.failed, 1);
+    var t = fleetRow(id);
+    eq(t.u_status, 'unreachable'); eq(t.u_updates, updates); eq(t.u_data_on, '2026-12-21 09:00:00'); eq(t.u_error_since, NOW); ok(t.u_error, 'error text');
+    eq(fleetRow(LOCAL_SNAP).u_data_on, NOW);
+    down = false; t.u_checked_on = '2026-12-21 09:00:00';
+    new ctx.NPUFleet().runSnapshot();
+    eq(fleetRow(id).u_status, 'ok'); eq(fleetRow(id).u_error_since, ''); eq(fleetRow(id).u_error, '');
+});
+test('3.2 a 401 blocks the instance after one call', function() {
+    var id = fleetFixture({ status: 401, body: '{}' });
+    eq(new ctx.NPUFleet().snapshot(id), 'blocked'); eq(REST.calls.length, 1);
+    eq(table('u_plugin_updater_instance')[0].u_last_test_status, 'failed');
+    eq(new ctx.NPUFleet().snapshot(id), 'blocked'); eq(REST.calls.length, 1, 'no second call');
+});
+test('3.2 getFleet: local first, cards without any remote call, batches of each instance', function() {
+    var id = fleetFixture();
+    new ctx.NPUFleet().runSnapshot();
+    put('u_plugin_updater_batch', { u_batch_id: 'b_old', u_state: 'complete', u_started_on: '2026-12-20 09:00:00', u_total: '1', u_complete: '1', u_target_instance: id });
+    put('u_plugin_updater_batch', { u_batch_id: 'b_new', u_state: 'running', u_started_on: '2026-12-21 09:00:00', u_total: '2', u_target_instance: id, u_fleet_run: 'f_1' });
+    var calls = REST.calls.length, r = ajax('getFleet', { instance: 'ignored' });
+    ok(r.ok, r.error); eq(REST.calls.length, calls);
+    var d = r.data;
+    eq(d.remoteCount, 1); eq(d.instances.length, 2); eq(d.instances[0].id, ''); eq(d.instances[1].id, id);
+    eq(d.instances[1].lastBatch.batch, 'b_new'); eq(d.instances[1].running.length, 1); eq(d.instances[1].running[0].fleetRun, 'f_1');
+    eq(d.instances[0].lastBatch, null); eq(d.instances[1].stale, false); eq(d.snapshotMinutes, 15); eq(d.liveSeconds, 20);
+});
+test('3.2 inactive instances have no card and no read; refresh refuses them and bad ids', function() {
+    var id = fleetFixture();
+    table('u_plugin_updater_instance')[0].u_active = 'false';
+    var r = new ctx.NPUFleet().runSnapshot();
+    eq(r.data.targets, 1); eq(REST.calls.length, 0);
+    eq(ajax('getFleet', {}).data.remoteCount, 0);
+    eq(ajax('refreshSnapshot', { instance: id }).code, 'bad_request');
+    eq(ajax('refreshSnapshot', { instance: 'nope' }).code, 'bad_request');
+    eq(ajax('refreshSnapshot', {}).data.status, 'ok');
+    HAS_ROLE = []; eq(ajax('refreshSnapshot', {}).code, 'forbidden'); eq(new ctx.NPUFleet().runSnapshot().code, 'forbidden'); HAS_ROLE = ['admin'];
 });
 
 console.log('\n' + (count - failures) + '/' + count + ' passed');

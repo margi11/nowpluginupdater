@@ -62,6 +62,7 @@ NPUBase.prototype = {
     _log:         function() { return this._mod('log',        function(a, s) { return new NPUInstallLog(a, s); }); },
     _reconciler:  function() { return this._mod('reconciler', function(a, s) { return new NPUReconciler(a, s); }); },
     _queueHealth: function() { return this._mod('queue',      function(a, s) { return new NPUQueueHealth(a, s); }); },
+    _fleet:       function() { return this._mod('fleet',      function(a, s) { return new NPUFleet(a, s); }); },
 
     // ---- risultato dei metodi pubblici di modulo ----
     // code: ok | bad_request | not_found | conflict | error. conflict = la richiesta

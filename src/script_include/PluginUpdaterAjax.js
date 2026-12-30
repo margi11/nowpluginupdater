@@ -17,7 +17,7 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
     //
     // La logica vive nei moduli Global NPU* (non client-callable):
     //   NPUBase (base comune), NPUCatalog, NPUStoreSync, NPUInstallLog,
-    //   NPUReconciler, NPUQueueHealth, NPUInstances (registro e connection test,
+    //   NPUReconciler, NPUQueueHealth, NPUFleet (card e snapshot), NPUInstances (registro e connection test,
     //   che chiama le istanze remote tramite NPURemote).
     // I moduli leggono la piattaforma dall'adapter: NPULocalAdapter, oppure
     // NPURemoteAdapter quando un metodo di REMOTE_METHODS riceve `instance`.
@@ -43,6 +43,7 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
     _reconciler:  function() { return this._m()._reconciler(); },
     _queueHealth: function() { return this._m()._queueHealth(); },
     _instances:   function() { return new NPUInstances(null, this._ctx()); },
+    _fleet:       function() { return this._m()._fleet(); },
 
     // ---- guard ----
     _guard: function() { return gs.hasRole('admin'); },
@@ -52,8 +53,8 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
     // REMOTE_METHODS (letture 2.6, batch e lancio 2.7, sync e coda 2.9, Monitor 2.11) lavorano su un'altra istanza; per gli altri
     // un valore non vuoto e' rifiutato: non si deve mai eseguire in locale una
     // richiesta destinata a un'altra istanza. I metodi del registro lavorano sulla
-    // console, e per testInstance `instance` e' il target.
-    REGISTRY_METHODS: { listInstances: true, testInstance: true },
+    // console, e per testInstance e refreshSnapshot `instance` e' il target.
+    REGISTRY_METHODS: { listInstances: true, testInstance: true, getFleet: true, refreshSnapshot: true },
     REMOTE_METHODS:   { getHomeData: true, getUpdatableApps: true, getUpdateImpact: true, createBatch: true, launchRemote: true,
                         syncStore: true, getSyncProgress: true, getQueueHealth: true,
                         listBatches: true, getMyLatestBatch: true, getActiveBatch: true, getBatchStatus: true,
@@ -173,6 +174,20 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
 
     // =======================================================================
     // Store sync
+    // =======================================================================
+    // Flotta (Fase 3.2)
+    // =======================================================================
+
+    // getFleet — { instances:[card], remoteCount, snapshotMinutes, liveSeconds }. Solo tabelle della console.
+    getFleet: function() {
+        return this._run('getFleet', function() { return this._fleet().getFleet(); });
+    },
+
+    // refreshSnapshot — param: instance ('' = questa istanza). Rilegge subito lo snapshot.
+    refreshSnapshot: function() {
+        return this._run('refreshSnapshot', function() { return this._fleet().refresh(this._p('instance').trim()); });
+    },
+
     // =======================================================================
 
     syncStore: function() {
