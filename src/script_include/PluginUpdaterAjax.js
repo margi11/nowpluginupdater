@@ -33,7 +33,7 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
         if (!this._shared) { this._shared = { mods: {}, states: null }; }
         return this._shared;
     },
-    // Punto di innesto dell'adapter (AR1): oggi sempre locale (null = adapter locale).
+    // Punto di innesto dell'adapter (AR1): oggi sempre locale (null = NPULocalAdapter).
     _m: function() { return new NPUBase(null, this._ctx()); },
     _catalog:     function() { return this._m()._catalog(); },
     _storeSync:   function() { return this._m()._storeSync(); },
@@ -44,6 +44,13 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
 
     // ---- guard ----
     _guard: function() { return gs.hasRole('admin'); },
+
+    // ---- istanza di destinazione (AR1) ----
+    // Ogni metodo accetta `instance` (vuoto = istanza locale). Finche' il remoto non
+    // esiste (passo 2.6) un valore non vuoto e' rifiutato: non si deve mai eseguire in
+    // locale una richiesta destinata a un'altra istanza. I metodi del registro sono
+    // esclusi: lavorano sulla console, e per testInstance `instance` e' il target.
+    REGISTRY_METHODS: { listInstances: true, testInstance: true },
 
     // ---- parametri ----
     _p: function(name) {
@@ -71,6 +78,9 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
     _run: function(method, fn) {
         if (!this._guard()) { return this._send(this._errRes('forbidden', 'forbidden: admin role required')); }
         try {
+            if (!this.REGISTRY_METHODS.hasOwnProperty(method) && this._p('instance').trim()) {
+                return this._send(this._errRes('bad_request', 'Remote instances are not supported yet for this operation.'));
+            }
             return this._send(fn.call(this));
         } catch (e) {
             gs.error('[PluginUpdater] ' + method + ' failed: ' + e);

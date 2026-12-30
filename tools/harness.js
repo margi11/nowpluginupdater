@@ -260,7 +260,7 @@ ctx.sn_cc = { ConnectionInfoProvider: function() {
     };
 } };
 ctx.Date = Date;
-['NPUBase', 'NPUCatalog', 'NPUStoreSync', 'NPUInstallLog', 'NPUReconciler', 'NPUQueueHealth', 'NPUInstances', 'NPURemote'].forEach(function(n) {
+['NPUBase', 'NPULocalAdapter', 'NPUCatalog', 'NPUStoreSync', 'NPUInstallLog', 'NPUReconciler', 'NPUQueueHealth', 'NPUInstances', 'NPURemote'].forEach(function(n) {
     vm.runInContext(fs.readFileSync(path.join(SI, n + '.js'), 'utf8') + '\nthis.' + n + ' = ' + n + ';', ctx, { filename: n + '.js' });
 });
 var NPUReconciler = ctx.NPUReconciler, NPUInstallLog = ctx.NPUInstallLog;
@@ -2513,7 +2513,7 @@ test('C3: verify() answers matches and current only (exact was never read)', fun
     eq(J(new NPUReconciler().verify(a.sys_id, '2.0')), J({ matches: false, current: '1.5' }));
 });
 test('C3: _qhMessages has no redundant detail checks after the early return', function() {
-    var body = fnBody(siSource('NPUQueueHealth'), '_qhMessages');
+    var body = fnBody(siSource('NPULocalAdapter'), 'queueMessages');
     var after = body.substring(body.indexOf('var ga = '));
     ok(after.indexOf('if (detail)') < 0 && after.indexOf('if (!detail)') < 0, 'detail is tested again below the early return');
 });
@@ -3087,6 +3087,112 @@ test('2.4 check script: OAuth client without auth scope link or with the grant d
     ok(out.indexOf('has no auth scope link') >= 0 && out.indexOf('grant_type.enabled is not true') >= 0, out);
     reset(); out = runCheckScript();
     ok(out.indexOf('No user svc_npu_console') >= 0 && out.indexOf('RESULT 1 problem(s)') >= 0, out);
+});
+
+console.log('\n2.5 — the data port: modules reach platform tables only through the adapter');
+var NPULocalAdapter = ctx.NPULocalAdapter;
+var CONSOLE_TABLES = { u_plugin_updater_install_log: 1, u_plugin_updater_batch: 1, u_plugin_updater_state: 1, u_plugin_updater_audit: 1, u_plugin_updater_instance: 1 };
+// Adapter finto: inoltra al locale tenendo traccia di "sono dentro la porta". Fuori dalla porta,
+// ogni GlideRecord/GlideAggregate/allegato su una tabella non dell'app e' una violazione.
+function guarded(fn) {
+    var depth = 0, bad = [], used = {};
+    var real = new NPULocalAdapter(), fake = { kind: 'local', instanceId: '' };
+    Object.keys(NPULocalAdapter.prototype).forEach(function(k) {
+        if (typeof NPULocalAdapter.prototype[k] !== 'function' || k === 'initialize') { return; }
+        fake[k] = function() {
+            used[k] = true; depth++;
+            try {
+                var out = real[k].apply(real, arguments);
+                if (out && typeof out.fail === 'function') { var f = out.fail; out.fail = function() { depth++; try { return f.apply(out, arguments); } finally { depth--; } }; }
+                if (out && typeof out.remove === 'function') { var r = out.remove; out.remove = function() { depth++; try { return r.apply(out, arguments); } finally { depth--; } }; }
+                return out;
+            } finally { depth--; }
+        };
+    });
+    var saved = { gr: ctx.GlideRecord, ga: ctx.GlideAggregate, att: ctx.GlideSysAttachment, prop: gs.getProperty };
+    ctx.GlideRecord = function(n) { if (!depth && !CONSOLE_TABLES[n]) { bad.push(n); } return new saved.gr(n); };
+    ctx.GlideAggregate = function(n) { if (!depth && !CONSOLE_TABLES[n]) { bad.push(n); } return new saved.ga(n); };
+    ctx.GlideSysAttachment = function() { if (!depth) { bad.push('GlideSysAttachment'); } return new saved.att(); };
+    gs.getProperty = function(n, d) { if (!depth && n.indexOf('glide.') === 0) { bad.push('property ' + n); } return saved.prop(n, d); };
+    try { fn(fake); }
+    finally { ctx.GlideRecord = saved.gr; ctx.GlideAggregate = saved.ga; ctx.GlideSysAttachment = saved.att; gs.getProperty = saved.prop; }
+    eq(bad.join(','), '', 'platform access outside the port');
+    return used;
+}
+function usedAll(used, names) { names.forEach(function(n) { ok(used[n], 'port method not used: ' + n); }); }
+
+test('2.5 control: the guard does catch a platform read outside the port', function() {
+    var caught = '';
+    try { guarded(function() { ctx.GlideRecord('sys_store_app'); }); } catch (e) { caught = e.message; }
+    ok(caught.indexOf('sys_store_app') >= 0, 'guard silent: ' + caught);
+});
+test('2.5 catalog through the port', function() {
+    catalogFixture();
+    var used = guarded(function(a) {
+        var c = new NPUCatalog(a);
+        c.instanceInfo(); ok(c.updatableApps().apps.length > 0); c.updateImpact('x_a');
+    });
+    usedAll(used, ['identity', 'clusterNode', 'lastPlatformUpgrade', 'property', 'storeApps', 'appVersions', 'suiteConfigs', 'suiteMembers', 'installWorkers', 'inFlightTrackers', 'trackerStateChoices']);
+});
+test('2.5 install log and reconciler through the port', function() {
+    app('2.0.0');
+    put('sys_store_app', { sys_id: 'aaaa0000000000000000000000000009', name: 'Nine', scope: 'x_nine', version: '1.0.0', latest_version: '2.0.0', active: 'true' });
+    row({ batch: 'b_port', status: 'queued', pid: OP, started: '2026-12-21 09:00:00' });
+    var claimed = row({ batch: 'b_port2', status: 'queued', msg: CLAIM, started: '2026-12-21 09:00:00' });
+    put('sys_progress_worker', { sys_id: OP, name: 'CICDAppRepoService$CICDInstallWorker', state: 'running', sys_updated_on: NOW });
+    put('sys_execution_tracker', { sys_id: OP, state: '1', sys_updated_on: NOW, parent: '' });
+    put('sys_execution_tracker', { parent: OP, state: '1', name: 'Installing application x_dep:1.0', sys_updated_on: NOW });
+    var used = guarded(function(a) {
+        var l = new NPUInstallLog(a);
+        eq(l.batchStatus('b_port', true, false, {}).ok, true);
+        l.activeBatch(); l.findLaunch(claimed.sys_id);
+        l.createBatch([{ sysId: 'aaaa0000000000000000000000000009' }]);
+        var r = new NPUReconciler(a);
+        r.run(''); r.cancelRemaining('b_port'); r.verify(APP, '2.0.0');
+    });
+    usedAll(used, ['storeAppsById', 'storeApp', 'installedVersions', 'workerStatus', 'trackerStatus', 'trackerChildren', 'closedTrackers', 'rootOperation']);
+});
+test('2.5 queue health and release through the port', function() {
+    releaseFixture();
+    var used = guarded(function(a) {
+        var q = new NPUQueueHealth(a);
+        eq(q.health(true).status, 'blocked'); q.health(false); q.treesLastUpdated([TRK]);
+        eq(q.release(TRK).released, true);
+    });
+    usedAll(used, ['schemaMissing', 'queueMessages', 'padlocks', 'padlockStats', 'countPadlocks', 'padlockCopies', 'tracker', 'trackerCopy', 'trackerForUpdate', 'padlockForDelete', 'saveBackup', 'storeApp']);
+});
+test('2.5 store sync through the port', function() {
+    sqProps();
+    var used = guarded(function(a) {
+        var s = new NPUStoreSync(a);
+        eq(s.start().ok, true); s.progress();
+    });
+    usedAll(used, ['property', 'properties', 'propertyRecord', 'insertSyncJob', 'syncJobScope', 'cleanupSyncJobs']);
+});
+test('2.5 a non-local adapter cannot release or start the sync job, and writes nothing', function() {
+    releaseFixture();
+    var remote = { kind: 'remote', instanceId: 'x' }, msgs = [];
+    [function() { new NPUQueueHealth(remote).release(TRK); }, function() { new NPUStoreSync(remote).start(); }].forEach(function(fn) {
+        try { fn(); } catch (e) { msgs.push(e.message); }
+    });
+    eq(msgs.length, 2); msgs.forEach(function(m) { ok(m.indexOf('only available on the local instance') > 0, m); });
+    eq(auditRows().length, 0); eq(table('sys_padlock').length, 3);
+});
+test('2.5 façade: a non-empty instance is refused, after the admin guard; the registry methods take it', function() {
+    var f = Object.create(Facade.prototype), ran = [];
+    f.getParameter = function(n) { return n === 'sysparm_instance' ? 'ab000000000000000000000000000001' : null; };
+    ['_catalog', '_storeSync', '_log', '_reconciler', '_queueHealth', '_m'].forEach(function(k) { f[k] = function() { ran.push(k); return {}; }; });
+    Object.keys(Facade.prototype).filter(function(k) {
+        return typeof Facade.prototype[k] === 'function' && k.charAt(0) !== '_' && !Facade.prototype.REGISTRY_METHODS[k] && String(Facade.prototype[k]).indexOf('this._run(') >= 0;
+    }).forEach(function(k) {
+        var r = JSON.parse(f[k]());
+        eq(r.code, 'bad_request', k); eq(r.error, 'Remote instances are not supported yet for this operation.', k);
+    });
+    eq(ran.join(','), '', 'no module reached');
+    f._instances = function() { return { listInstances: function() { return { ok: true, code: 'ok', data: { instances: [] } }; } }; };
+    eq(JSON.parse(f.listInstances()).code, 'ok');
+    HAS_ROLE = [];
+    try { eq(JSON.parse(f.getHomeData()).code, 'forbidden'); } finally { HAS_ROLE = ['admin']; }
 });
 
 console.log('\n' + (count - failures) + '/' + count + ' passed');

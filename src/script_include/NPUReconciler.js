@@ -332,30 +332,11 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
             if (p && !seen.hasOwnProperty(p)) { seen[p] = true; uniq.push(p); }
         }
         for (var c = 0; c < uniq.length; c += 400) {
-            var chunk = uniq.slice(c, c + 400).join(',');
-            var w = new GlideRecord('sys_progress_worker');
-            w.addQuery('sys_id', 'IN', chunk);
-            w.query();
-            while (w.next()) {
-                res.w['' + w.getUniqueValue()] = {
-                    state:   '' + (w.getValue('state') || ''),
-                    message: '' + (w.getValue('message') || ''),
-                    error:   '' + (w.getValue('error_message') || ''),
-                    pct:     parseInt(w.getValue('percent_complete'), 10) || 0,
-                    updated: '' + (w.getValue('sys_updated_on') || '')
-                };
-            }
-            var t = new GlideRecord('sys_execution_tracker');
-            t.addQuery('sys_id', 'IN', chunk);
-            t.query();
-            while (t.next()) {
-                res.t['' + t.getUniqueValue()] = {
-                    state:   '' + (t.getValue('state') || ''),
-                    message: '' + (t.getValue('message') || ''),
-                    pct:     parseInt(t.getValue('percent_complete'), 10) || 0,
-                    updated: '' + (t.getValue('sys_updated_on') || '')
-                };
-            }
+            var chunk = uniq.slice(c, c + 400);
+            var w = this.adapter.workerStatus(chunk);
+            for (var wk in w) { if (w.hasOwnProperty(wk)) { res.w[wk] = w[wk]; } }
+            var t = this.adapter.trackerStatus(chunk);
+            for (var tk in t) { if (t.hasOwnProperty(tk)) { res.t[tk] = t[tk]; } }
         }
         return res;
     },
@@ -365,23 +346,10 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
     // regola di _opState: con il tracker radice chiuso vale il tracker.
     // Un worker senza tracker resta attivo.
     liveInstallWorkers: function(states) {
-        var ids = [];
-        var w = new GlideRecord('sys_progress_worker');
-        w.addQuery('name', this.CICD_WORKER);
-        w.addQuery('state', 'IN', states);
-        w.setLimit(200);
-        w.query();
-        while (w.next()) { ids.push('' + w.getUniqueValue()); }
+        var ids = this.adapter.installWorkers(this.CICD_WORKER, states, 200);
         if (!ids.length) { return ids; }
-        var dead = {}, ts = this._trackerStates();
-        var t = new GlideRecord('sys_execution_tracker');
-        if (t.isValid()) {
-            t.addQuery('sys_id', 'IN', ids.join(','));
-            t.addQuery('state', 'IN', ts.v.failed + ',' + ts.v.cancelled);
-            t.setLimit(ids.length);
-            t.query();
-            while (t.next()) { dead['' + t.getUniqueValue()] = true; }
-        }
+        var ts = this._trackerStates();
+        var dead = this.adapter.closedTrackers(ids, ts.v.failed + ',' + ts.v.cancelled);
         var out = [];
         for (var i = 0; i < ids.length; i++) { if (!dead.hasOwnProperty(ids[i])) { out.push(ids[i]); } }
         return out;
@@ -447,10 +415,8 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
             if (a && !cache.hasOwnProperty(a)) { cache[a] = null; uniq.push(a); }
         }
         for (var c = 0; c < uniq.length; c += 400) {
-            var g = new GlideRecord('sys_store_app');
-            g.addQuery('sys_id', 'IN', uniq.slice(c, c + 400).join(','));
-            g.query();
-            while (g.next()) { cache['' + g.getUniqueValue()] = '' + (g.getValue('version') || ''); }
+            var found = this.adapter.installedVersions(uniq.slice(c, c + 400));
+            for (var k in found) { if (found.hasOwnProperty(k)) { cache[k] = found[k]; } }
         }
         return cache;
     },
@@ -466,8 +432,8 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
         if (cache && cache.hasOwnProperty(appSysId)) {
             cur = cache[appSysId];
         } else {
-            var gr = new GlideRecord('sys_store_app');
-            cur = gr.get(appSysId) ? (gr.getValue('version') || '') : null;
+            var found = this.adapter.storeApp(appSysId);
+            cur = found ? found.version : null;
             if (cache) { cache[appSysId] = cur; }
         }
         if (cur === null) { return { matches: false, current: '' }; }

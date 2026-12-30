@@ -165,9 +165,10 @@ NPUStoreSync.prototype = Object.extendsObject(NPUBase, {
     // transazione GlideAjax.
     // -----------------------------------------------------------------------
     start: function() {
+        this._requireLocal('the Store sync job');
 
         var startedAt = new GlideDateTime();
-        var prevSync  = this._platformProp('sn_appclient.apps_last_sync_time', '');
+        var prevSync  = this.adapter.property('sn_appclient.apps_last_sync_time', '');
 
         // Lock esplicito: copre anche la finestra in cui il job e' creato
         // ma apps_sync_progress e' ancora 0.
@@ -220,49 +221,31 @@ NPUStoreSync.prototype = Object.extendsObject(NPUBase, {
         // run_type=once inserito inattivo e attivato con un update non riceve
         // nessun sys_trigger (run_start e' gia' passato) e non parte mai.
         var jobId = this._sysId(gs.generateGUID());
-        var job = new GlideRecord('sysauto_script');
-        job.initialize();
-        if (jobId) { job.setNewGuidValue(jobId); }
-        job.setValue('name', this.SYNC_JOB_NAME);
-        job.setValue('script', this._syncJobScript('' + startedAt, jobId));
-        job.setValue('active', true);
-        job.setValue('run_type', 'once');
-        job.setValue('run_start', startedAt);
-        job.setValue('run_as', gs.getUserID());
-        job.setValue('conditional', false);
-        // Il job deve girare in Global. Senza scope esplicito l'insert
-        // prende lo scope dell'applicazione corrente dell'admin: su buildagentitalia
-        // (2026-11-20) il job e' nato in "Marketing Tender Portal", ha
-        // loggato con source x_snc_mar_ten_por e non ha scritto l'esito. In uno
-        // scope applicativo la scrittura di sys_properties puo' essere negata: il
-        // lock resterebbe 'running' fino al TTL (30 min).
-        job.setValue('sys_scope', 'global');
-        job.setValue('sys_package', 'global');
         var scopeError = '';
-        var ins = jobId ? this._sysId(job.insert()) : '';
+        var ins = this._sysId(this.adapter.insertSyncJob({
+            sysId: jobId, name: this.SYNC_JOB_NAME, script: this._syncJobScript('' + startedAt, jobId), runStart: startedAt
+        }));
         if (!jobId || ins !== jobId) {
             // Se la piattaforma ignora setNewGuidValue, l'insert crea un job con un
             // altro sys_id: quel job resterebbe attivo (jobId non esiste), eseguirebbe
             // la sync e non si autocancellerebbe; si cancellano quindi jobId e ins.
             var strayIds = [jobId, ins];
             for (var si = 0; si < strayIds.length; si++) {
-                if (!strayIds[si]) { continue; }
-                var stray = new GlideRecord('sysauto_script');
-                if (stray.get(strayIds[si])) { stray.deleteRecord(); }
+                if (strayIds[si]) { this.adapter.deleteSyncJob(strayIds[si]); }
             }
             if (ins) { gs.error('[PluginUpdater] syncStore: job inserted as ' + ins + ' instead of ' + jobId + ': removed'); }
             jobId = '';
         } else {
             // Verifica sul record: se la piattaforma ha ignorato lo scope esplicito,
             // il job viene tolto subito, prima che lo scheduler lo prenda in carico.
-            var chk = new GlideRecord('sysauto_script');
-            if (chk.get(jobId) && chk.getValue('sys_scope') !== 'global') {
+            var scope = this.adapter.syncJobScope(jobId);
+            if (scope !== null && scope !== 'global') {
                 gs.error('[PluginUpdater] syncStore: job one-shot creato nello scope ' +
-                         chk.getValue('sys_scope') + ' invece di global: rimosso');
-                chk.deleteRecord();
+                         scope + ' invece di global: rimosso');
+                this.adapter.deleteSyncJob(jobId);
                 jobId = '';
                 scopeError = 'Could not start the sync job in the Global scope (current application: ' +
-                             this._currentAppName() + '). Switch the application picker to Global and try again.';
+                             this.adapter.currentAppName() + '). Switch the application picker to Global and try again.';
             }
         }
 
@@ -312,18 +295,6 @@ NPUStoreSync.prototype = Object.extendsObject(NPUBase, {
             + "})();\n";
     },
 
-    // Nome dell'applicazione corrente della sessione, per il messaggio
-    // d'errore di syncStore. gs.getCurrentApplicationId() restituisce il sys_id
-    // del record sys_scope selezionato nell'application picker.
-    _currentAppName: function() {
-        try {
-            var id = '' + (gs.getCurrentApplicationId() || '');
-            var sc = new GlideRecord('sys_scope');
-            if (id && sc.get(id)) { return '' + sc.getValue('name'); }
-            return id || 'unknown';
-        } catch (e) { return 'unknown'; }
-    },
-
     // Una sync è in corso? apps_sync_progress è > 0 solo durante l'elaborazione
     // (a fine corsa la piattaforma la riporta a 0).
     // Un valore > 0 non aggiornato da piu' di SYNC_LOCK_TTL_MS non e'
@@ -333,7 +304,7 @@ NPUStoreSync.prototype = Object.extendsObject(NPUBase, {
     // Brazil Patch 3w51, 2026-12-21: sys_mod_count 4480).
     // rec (facoltativo): il record di apps_sync_progress gia' letto dal chiamante.
     _syncRunning: function(rec) {
-        if (rec === undefined) { rec = this._platformPropRec('sn_appclient.apps_sync_progress'); }
+        if (rec === undefined) { rec = this.adapter.propertyRecord('sn_appclient.apps_sync_progress'); }
         var raw = rec ? parseFloat(rec.value) : 0;
         if (isNaN(raw) || !(raw > 0)) { return false; }
         if (rec.updated) {
@@ -361,14 +332,7 @@ NPUStoreSync.prototype = Object.extendsObject(NPUBase, {
     _cleanupSyncJobs: function() {
         var cutoff = new GlideDateTime();
         cutoff.addSeconds(-3600);
-        var gr = new GlideRecord('sysauto_script');
-        gr.addQuery('name', this.SYNC_JOB_NAME);
-        gr.addQuery('sys_created_on', '<', cutoff);
-        gr.addQuery('run_start', '<', new GlideDateTime()); // gia' scaduto = gia' eseguito
-        gr.setLimit(50);
-        gr.query();
-        var n = 0;
-        while (gr.next()) { gr.deleteRecord(); n++; }
+        var n = this.adapter.cleanupSyncJobs(this.SYNC_JOB_NAME, cutoff);
         if (n) { gs.info('[PluginUpdater] cleaned up ' + n + ' stale one-shot sync job(s)'); }
         return n;
     },
@@ -391,7 +355,7 @@ NPUStoreSync.prototype = Object.extendsObject(NPUBase, {
     // lettura a parte.
     progress: function() {
 
-        var props = this._platformProps(['sn_appclient.apps_sync_progress', 'sn_appclient.apps_last_sync_time']);
+        var props = this.adapter.properties(['sn_appclient.apps_sync_progress', 'sn_appclient.apps_last_sync_time']);
         var progRec = props.hasOwnProperty('sn_appclient.apps_sync_progress') ? props['sn_appclient.apps_sync_progress'] : null;
         var pct = parseFloat(progRec ? progRec.value : '0');
         if (isNaN(pct)) { pct = 0; }

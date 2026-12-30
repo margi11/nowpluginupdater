@@ -78,7 +78,7 @@ NPUInstances.prototype = Object.extendsObject(NPUBase, {
     // ---- allow-list (R2) ----------------------------------------------------
     // { patterns:[{exact}|{suffix}], invalid:[...], source:'default'|'property' }
     allowedPatterns: function() {
-        var rec = this._platformPropRec(this.ALLOWED_HOSTS_PROP);
+        var rec = this._local().propertyRecord(this.ALLOWED_HOSTS_PROP);
         var raw = rec ? rec.value : this.ALLOWED_HOSTS_DEFAULT;
         var out = { patterns: [], invalid: [], source: rec ? 'property' : 'default' };
         var parts = ('' + raw).split(',');

@@ -14,8 +14,9 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
     instanceInfo: function() {
         var info = {};
 
-        var buildtag  = gs.getProperty('glide.buildtag', '');
-        var buildname = gs.getProperty('glide.buildname', '');
+        var identity  = this.adapter.identity();
+        var buildtag  = identity.buildTag;
+        var buildname = identity.buildName;
         info.rawBuild = buildtag;
 
         var family = '';
@@ -36,7 +37,7 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
 
         // Una sola lettura dell'ultimo upgrade della piattaforma,
         // usata sia per la versione di riserva sia per "Last upgraded".
-        var lastUp = this._lastPlatformUpgrade();
+        var lastUp = this.adapter.lastPlatformUpgrade();
 
         if (family) {
             var label = family;
@@ -59,23 +60,20 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
         info.installsRunning = this._reconciler().liveInstallWorkers('running').length;
 
         // --- Header context (instance identity) ---
-        info.instanceName = gs.getProperty('instance_name', '');
+        info.instanceName = identity.instanceName;
 
         // Data center: parse the cluster node system_id (e.g. "app133037.ams101.service-now.com:inst001")
         // -> 2nd DNS label "ams101" -> "AMS101". Same host shown on stats.do.
         info.dataCenter = '';
-        var cs = new GlideRecord('sys_cluster_state');
-        cs.orderBy('system_id');
-        cs.setLimit(1);
-        cs.query();
-        if (cs.next()) {
-            var host = (cs.getValue('system_id') || '').split(':')[0];
+        var nodeId = this.adapter.clusterNode();
+        if (nodeId) {
+            var host = nodeId.split(':')[0];
             var labels = host.split('.');
             if (labels.length >= 2 && labels[1]) { info.dataCenter = labels[1].toUpperCase(); }
         }
 
         // Database engine (glide.db.rdbms); PostgreSQL is branded RaptorDB.
-        var rdbms = (gs.getProperty('glide.db.rdbms', '') || '').toLowerCase();
+        var rdbms = (identity.dbms || '').toLowerCase();
         if (rdbms === 'mysql') {
             info.dbType = 'MySQL';
         } else if (rdbms === 'postgres' || rdbms === 'postgresql') {
@@ -98,32 +96,9 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
         }
 
         // Last successful sync with the ServiceNow Store (App Manager parity).
-        info.lastStoreSync = this._platformProp('sn_appclient.apps_last_sync_time', '');
+        info.lastStoreSync = this.adapter.property('sn_appclient.apps_last_sync_time', '');
 
         return info;
-    },
-
-    // Ultimo upgrade della PIATTAFORMA.
-    //  - su sys_upgrade_history i campi si chiamano upgrade_finished/upgrade_started
-    //    ('completed'/'started' non esistono);
-    //  - sys_upgrade_history registra anche le installazioni delle app
-    //    (from_version 'n/a', to_version = scope), e la riga piu' recente e'
-    //    quasi sempre un'app. Solo gli upgrade della piattaforma hanno
-    //    to_version che inizia per 'glide-' (verificato su empgmarongiu1,
-    //    Brazil Patch 2, 2026-11-22).
-    _lastPlatformUpgrade: function() {
-        var res = { toVersion: '', when: '' };
-        var uh = new GlideRecord('sys_upgrade_history');
-        uh.addQuery('to_version', 'STARTSWITH', 'glide-');
-        uh.orderByDesc('sys_created_on');
-        uh.setLimit(1);
-        uh.query();
-        if (uh.next()) {
-            res.toVersion = '' + (uh.getValue('to_version') || '');
-            res.when = '' + (uh.getValue('upgrade_finished') || uh.getValue('upgrade_started') ||
-                             uh.getValue('sys_created_on') || '');
-        }
-        return res;
     },
 
     // updatableApps — { apps:[...], appsUpToDate, inFlight:[...], impact, impactError? }.
@@ -167,38 +142,35 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
     //   upToDate — app attive, senza update, visibili (KPI della Home);
     //   truncated — la tabella supera STORE_CAP righe.
     _loadStore: function() {
-        var out = { index: {}, apps: [], upToDate: 0, truncated: false }, n = 0;
-        var sa = new GlideRecord('sys_store_app');
-        sa.orderBy('name');
-        sa.setLimit(this.STORE_CAP);
-        sa.query();
-        while (sa.next()) {
-            n++;
-            var saActive = this._isTrue(sa.getValue('active'));
-            var hide = this._isTrue(sa.getValue('hide_on_ui'));
-            var upd = this._isTrue(sa.getValue('update_available'));
+        var out = { index: {}, apps: [], upToDate: 0, truncated: false };
+        var rows = this.adapter.storeApps(this.STORE_CAP), n = rows.length;
+        for (var i = 0; i < n; i++) {
+            var sa = rows[i];
+            var saActive = this._isTrue(sa.active);
+            var hide = this._isTrue(sa.hideOnUi);
+            var upd = this._isTrue(sa.updateAvailable);
             // Condizioni equivalenti a due query separate: lista = active=true,
             // update_available=true, hide_on_ui=false; KPI = active=true,
             // update_available=false, hide_on_ui=false (NULL escluso in entrambe).
-            if (saActive && this._isFalse(sa.getValue('hide_on_ui'))) {
+            if (saActive && this._isFalse(sa.hideOnUi)) {
                 if (upd) {
                     out.apps.push({
-                        sysId:    sa.getUniqueValue(),
-                        name:     sa.getValue('name') || '',
-                        scope:    sa.getValue('scope') || '',
-                        current:  sa.getValue('version') || '',
-                        latest:   sa.getValue('latest_version') || ''
+                        sysId:    sa.sysId,
+                        name:     sa.name || '',
+                        scope:    sa.scope || '',
+                        current:  sa.version || '',
+                        latest:   sa.latestVersion || ''
                     });
-                } else if (this._isFalse(sa.getValue('update_available'))) { out.upToDate++; }
+                } else if (this._isFalse(sa.updateAvailable)) { out.upToDate++; }
             }
-            var scope = ('' + (sa.getValue('scope') || '')).trim();
+            var scope = ('' + (sa.scope || '')).trim();
             if (!scope) { continue; }
             if (out.index.hasOwnProperty(scope) && out.index[scope].active && !saActive) { continue; }
             out.index[scope] = {
                 active:          saActive,
-                name:            sa.getValue('name') || scope,
-                current:         sa.getValue('version') || '',
-                latest:          sa.getValue('latest_version') || '',
+                name:            sa.name || scope,
+                current:         sa.version || '',
+                latest:          sa.latestVersion || '',
                 hideOnUi:        hide,
                 updateAvailable: upd
             };
@@ -249,31 +221,23 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
         // (^NQ = A OR (B AND C AND D)).
         var rootIds = this._reconciler().liveInstallWorkers('pending,running');
 
-        var tr = new GlideRecord('sys_execution_tracker');
-        if (tr.isValid() && tr.isValidField('detail_message') && tr.isValidField('type')) {
-            var ts = this._trackerStates();
-            // Il ramo delle radici pending/running e' limitato agli ultimi
-            // TRACKER_WINDOW_DAYS giorni. Il ramo dei worker
-            // e' per sys_id e non ne ha bisogno.
-            var q = 'sys_idIN' + (rootIds.length ? rootIds.join(',') : '-') +
-                    '^NQparentISEMPTY^type=' + this.QH_SUBJECT + '^stateIN' + ts.v.pending + ',' + ts.v.running +
-                    '^sys_created_on>=javascript:gs.daysAgoStart(' + this.TRACKER_WINDOW_DAYS + ')';
-            tr.addEncodedQuery(q);
-            tr.setLimit(400);
-            tr.query();
-            var nowMs = new GlideDateTime().getNumericValue(), staleMs = this.PENDING_STALE_HOURS * 3600000;
-            while (tr.next()) {
-                var d = this._parseOpDetail(tr.getValue('detail_message'));
-                var s = '' + tr.getValue('state');
-                // Un'operazione Pending ferma da piu' di PENDING_STALE_HOURS
-                // non e' in corso: terrebbe l'app non selezionabile nel Wizard e,
-                // poiche' createBatch salta le app in corso sulla piattaforma,
-                // rifiutata per sempre. Vale per entrambi i rami
-                // della query (worker e tracker radice).
-                var upd = '' + (tr.getValue('sys_updated_on') || '');
-                if (s === ts.v.pending && upd && (nowMs - new GlideDateTime(upd).getNumericValue()) > staleMs) { continue; }
-                add(d.appId, (s === ts.v.running) ? 'installing' : 'queued', 'platform');
-            }
+        var ts = this._trackerStates();
+        // Il ramo delle radici pending/running e' limitato agli ultimi
+        // TRACKER_WINDOW_DAYS giorni. Il ramo dei worker
+        // e' per sys_id e non ne ha bisogno.
+        var ops = this.adapter.inFlightTrackers(rootIds, this.QH_SUBJECT, ts.v.pending + ',' + ts.v.running, this.TRACKER_WINDOW_DAYS, 400);
+        var nowMs = new GlideDateTime().getNumericValue(), staleMs = this.PENDING_STALE_HOURS * 3600000;
+        for (var i = 0; i < ops.length; i++) {
+            var d = this._parseOpDetail(ops[i].detail);
+            var s = '' + ops[i].state;
+            // Un'operazione Pending ferma da piu' di PENDING_STALE_HOURS
+            // non e' in corso: terrebbe l'app non selezionabile nel Wizard e,
+            // poiche' createBatch salta le app in corso sulla piattaforma,
+            // rifiutata per sempre. Vale per entrambi i rami
+            // della query (worker e tracker radice).
+            var upd = '' + (ops[i].updated || '');
+            if (s === ts.v.pending && upd && (nowMs - new GlideDateTime(upd).getNumericValue()) > staleMs) { continue; }
+            add(d.appId, (s === ts.v.running) ? 'installing' : 'queued', 'platform');
         }
         return out;
     },
@@ -335,34 +299,27 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
         // memoria la versione piu' alta con _cmpVer PER NOME di suite, e si
         // uniscono i membri di tutte le famiglie.
         var bestByName = {}, names = [];
-        var sc = new GlideRecord('sys_suite_config');
-        sc.addQuery('compatible', true);
-        sc.setLimit(1000);
-        sc.query();
-        while (sc.next()) {
-            var sName = ('' + (sc.getValue('name') || 'Suite')).trim();
-            var sVer  = ('' + (sc.getValue('version') || '')).trim();
+        var configs = this.adapter.suiteConfigs(1000);
+        for (var c0 = 0; c0 < configs.length; c0++) {
+            var sName = ('' + (configs[c0].name || 'Suite')).trim();
+            var sVer  = ('' + (configs[c0].version || '')).trim();
             if (!bestByName.hasOwnProperty(sName)) { names.push(sName); }
             else if (this._cmpVer(sVer, bestByName[sName].version) <= 0) { continue; }
-            bestByName[sName] = { id: '' + sc.getUniqueValue(), name: sName, version: sVer };
+            bestByName[sName] = { id: configs[c0].sysId, name: sName, version: sVer };
         }
         // I membri di tutte le config scelte in UNA query (a blocchi di
         // IN_CHUNK config), raggruppati in memoria per config. Il tetto e' 5000 righe per config, sommato sul blocco.
         var cfgIds = [], members = {}, truncated = false;
         for (var ci = 0; ci < names.length; ci++) { cfgIds.push(bestByName[names[ci]].id); members[bestByName[names[ci]].id] = []; }
         for (var cc = 0; cc < cfgIds.length; cc += this.IN_CHUNK) {
-            var chunk = cfgIds.slice(cc, cc + this.IN_CHUNK), lim = 5000 * chunk.length, got = 0;
-            var m2m = new GlideRecord('sys_suite_config_app_version_m2m');
-            m2m.addQuery('suite_config', 'IN', chunk.join(','));
-            m2m.setLimit(lim);
-            m2m.query();
-            while (m2m.next()) {
-                got++;
-                var owner = '' + (m2m.getValue('suite_config') || '');
+            var chunk = cfgIds.slice(cc, cc + this.IN_CHUNK), lim = 5000 * chunk.length;
+            var rows = this.adapter.suiteMembers(chunk, lim);
+            for (var m0 = 0; m0 < rows.length; m0++) {
+                var owner = '' + (rows[m0].config || '');
                 if (!members.hasOwnProperty(owner)) { continue; }
-                members[owner].push({ scope: ('' + (m2m.getValue('app_scope') || '')).trim(), target: ('' + (m2m.getValue('app_version') || '')).trim() });
+                members[owner].push({ scope: ('' + (rows[m0].scope || '')).trim(), target: ('' + (rows[m0].version || '')).trim() });
             }
-            if (got >= lim) { truncated = true; }
+            if (rows.length >= lim) { truncated = true; }
         }
         var suiteApps = [], byScope = {}, usedNames = [], usedVersion = '';
         for (var sn = 0; sn < names.length; sn++) {
@@ -490,21 +447,16 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
                     if (!sSet.hasOwnProperty(slice[i].scope)) { sSet[slice[i].scope] = true; sList.push(slice[i].scope); }
                     if (!vSet.hasOwnProperty(slice[i].version)) { vSet[slice[i].version] = true; vList.push(slice[i].version); }
                 }
-                var av = new GlideRecord('sys_app_version');
-                av.addQuery('scope', 'IN', sList.join(','));
-                av.addQuery('version', 'IN', vList.join(','));
-                av.setLimit(self.STORE_CAP);
-                av.query();
-                var n = 0;
-                while (av.next()) {
-                    n++;
+                var found = self.adapter.appVersions(sList, vList, self.STORE_CAP);
+                var n = found.length;
+                for (var f = 0; f < n; f++) {
                     // '' + : valori Glide come stringhe JS; trim di scope,
                     // versione e di ogni voce "scope:minVersion" della glide_list.
-                    var avScope = ('' + (av.getValue('scope') || '')).trim();
-                    var avVersion = ('' + (av.getValue('version') || '')).trim();
+                    var avScope = ('' + (found[f].scope || '')).trim();
+                    var avVersion = ('' + (found[f].version || '')).trim();
                     var key = avScope + '@' + avVersion;
                     if (!avScope || !avVersion || !want.hasOwnProperty(key)) { continue; }
-                    var deps = parseDeps('' + (av.getValue('dependencies') || ''));
+                    var deps = parseDeps('' + (found[f].dependencies || ''));
                     versionIndex[key] = deps;
                     for (var dq = 0; dq < deps.length; dq++) {
                         var pk = deps[dq].scope + '@' + deps[dq].minVersion;

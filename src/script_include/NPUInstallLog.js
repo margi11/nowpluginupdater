@@ -41,17 +41,16 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         for (var k = 0; k < apps.length; k++) { var vid = this._sysId((apps[k] || {}).sysId); if (vid) { ids.push(vid); } }
         var store = {};
         if (ids.length) {
-            var sa = new GlideRecord('sys_store_app');
-            sa.addQuery('sys_id', 'IN', ids.join(','));
-            sa.setLimit(CAP);
-            sa.query();
-            while (sa.next()) {
-                store['' + sa.getUniqueValue()] = {
-                    name:    '' + (sa.getValue('name') || ''),
-                    scope:   '' + (sa.getValue('scope') || ''),
-                    current: '' + (sa.getValue('version') || ''),
-                    latest:  '' + (sa.getValue('latest_version') || ''),
-                    ok:      ('' + sa.getValue('active')) === '1' || ('' + sa.getValue('active')) === 'true'
+            var found = this.adapter.storeAppsById(ids, CAP);
+            for (var sk in found) {
+                if (!found.hasOwnProperty(sk)) { continue; }
+                var s = found[sk];
+                store[sk] = {
+                    name:    s.name,
+                    scope:   s.scope,
+                    current: s.version,
+                    latest:  s.latestVersion,
+                    ok:      s.active === '1' || s.active === 'true'
                 };
             }
         }
@@ -435,12 +434,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         var depScopeList = [];
         for (var ds in depScopeSet) { depScopeList.push(ds); }
         if (depScopeList.length) {
-            var nameByScope = {};
-            var sa = new GlideRecord('sys_store_app');
-            sa.addQuery('scope', 'IN', depScopeList.join(','));
-            sa.setLimit(5000);
-            sa.query();
-            while (sa.next()) { nameByScope[sa.getValue('scope')] = sa.getValue('name') || sa.getValue('scope'); }
+            var nameByScope = this.adapter.storeAppNames(depScopeList, 5000);
             for (var rj = 0; rj < rows.length; rj++) {
                 for (var dj = 0; dj < rows[rj].deps.length; dj++) {
                     var dep = rows[rj].deps[dj];
@@ -510,16 +504,16 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         // La lista e' spezzata in blocchi da IN_CHUNK (NPUBase._trackerLevels), per non
         // produrre un unico IN fino a 5000 id. Il tetto di 5000 nodi vale per livello,
         // sommato sui blocchi.
-        var lv = this._trackerLevels(roots, { depth: 8, levelCap: 5000, onNode: function(gr, rootOf) {
-            var m = re.exec(gr.getValue('name') || '');
+        var lv = this._trackerLevels(roots, { depth: 8, levelCap: 5000, onNode: function(node, rootOf) {
+            var m = re.exec(node.name || '');
             if (!m) { return; }
             var depScope = m[1];
             if (byRoot[rootOf][depScope]) { return; }  // primo nodo vince
             byRoot[rootOf][depScope] = {
                 scope:   depScope,
                 version: m[2],
-                status:  statusOf[ts.name['' + parseInt(gr.getValue('state'), 10)]] || 'queued',
-                pct:     parseInt(gr.getValue('percent_complete'), 10) || 0
+                status:  statusOf[ts.name['' + parseInt(node.state, 10)]] || 'queued',
+                pct:     parseInt(node.percent, 10) || 0
             };
         } });
         res.truncated = lv.truncated;
@@ -1070,9 +1064,9 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         while (ar.next()) { roots.push('' + ar.getValue('u_progress_id')); }
         var nodes = 0, treeMax = '';
         if (roots.length > 0) {
-            this._trackerLevels(roots, { depth: 8, levelCap: 5000, onNode: function(gr) {
+            this._trackerLevels(roots, { depth: 8, levelCap: 5000, onNode: function(node) {
                 nodes++;
-                var u = '' + (gr.getValue('sys_updated_on') || '');
+                var u = '' + (node.updated || '');
                 if (u > treeMax) { treeMax = u; }
             } });
         }

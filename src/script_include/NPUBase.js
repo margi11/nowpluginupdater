@@ -5,11 +5,10 @@
  *
  * Cosa contiene:
  *  - initialize(adapter, shared): punto di innesto dell'adapter di accesso ai dati
- *    (AR1). Per ora l'unico adapter e' quello locale e i moduli usano ancora
- *    GlideRecord direttamente: l'interfaccia vera dell'adapter si disegna in Fase 2,
- *    sui contratti REST verificati in Fase 1 (spec §9 V5). Un modulo creato con un
- *    adapter non locale oggi lancia un errore gia' nel costruttore (_requireLocal),
- *    invece di leggere in silenzio l'istanza locale.
+ *    (AR1). Le tabelle di piattaforma si leggono e scrivono SOLO tramite this.adapter
+ *    (default NPULocalAdapter); le tabelle dell'app restano nei moduli. Cio' che
+ *    esiste solo in locale (rilascio di un blocco, job di sync) e' protetto metodo
+ *    per metodo da _requireLocal.
  *  - shared: stato condiviso fra i moduli creati da una stessa richiesta (istanze
  *    dei moduli, stati del tracker letti da sys_choice). Nessuna cache statica: lo
  *    Script Include puo' restare in memoria fra transazioni diverse.
@@ -24,17 +23,21 @@ NPUBase.prototype = {
     LOCAL_ADAPTER_KIND: 'local',
 
     initialize: function(adapter, shared) {
-        this.adapter = adapter || { kind: this.LOCAL_ADAPTER_KIND, instanceId: '' };
+        this.adapter = adapter || new NPULocalAdapter();
         this._shared = shared || { mods: {}, states: null };
         if (!this._shared.mods) { this._shared.mods = {}; }
-        this._requireLocal();
     },
 
-    // Fase 0: solo l'adapter locale e' implementato (vedi l'intestazione).
-    _requireLocal: function() {
+    // Per le operazioni che un adapter remoto non offre.
+    _requireLocal: function(what) {
         if (this.adapter.kind !== this.LOCAL_ADAPTER_KIND) {
-            throw new Error('NPU: data adapter "' + this.adapter.kind + '" is not implemented yet');
+            throw new Error('NPU: ' + what + ' is only available on the local instance');
         }
+    },
+
+    // Dati della CONSOLE (per esempio l'allow-list), anche quando l'adapter e' remoto.
+    _local: function() {
+        return (this.adapter.kind === this.LOCAL_ADAPTER_KIND) ? this.adapter : new NPULocalAdapter();
     },
 
     // ---- moduli condivisi (creati alla prima richiesta, una volta per richiesta) ----
@@ -116,54 +119,13 @@ NPUBase.prototype = {
         } catch (e) { return '' + raw; }
     },
 
-    // Property di piattaforma della sync lette dal record, non da
-    // gs.getProperty: la piattaforma le riscrive senza invalidare la cache delle
-    // property, e gs.getProperty restituiva il valore vecchio (misurato su Brazil
-    // Patch 2, 2026-11-12, spec v1 §15.23).
-    _platformProp: function(name, dflt) {
-        var p = new GlideRecord('sys_properties');
-        p.addQuery('name', name);
-        p.setLimit(1);
-        p.query();
-        if (!p.next()) { return dflt; }
-        var v = p.getValue('value');
-        return (v === null || v === undefined) ? dflt : ('' + v);
-    },
-
-    // Come _platformProp, con l'ora dell'ultima scrittura (UTC).
-    // { value, updated } o null se la property non esiste.
-    _platformPropRec: function(name) {
-        var p = new GlideRecord('sys_properties');
-        p.addQuery('name', name);
-        p.setLimit(1);
-        p.query();
-        if (!p.next()) { return null; }
-        return { value: '' + (p.getValue('value') || ''), updated: '' + (p.getValue('sys_updated_on') || '') };
-    },
-
-    // Piu' property di piattaforma in UNA query: { nome: { value, updated } },
-    // senza la chiave se la property non esiste.
-    _platformProps: function(names) {
-        var out = {};
-        var p = new GlideRecord('sys_properties');
-        p.addQuery('name', 'IN', names.join(','));
-        p.setLimit(names.length * 2);
-        p.query();
-        while (p.next()) {
-            var n = '' + p.getValue('name');
-            if (out.hasOwnProperty(n)) { continue; }
-            out[n] = { value: '' + (p.getValue('value') || ''), updated: '' + (p.getValue('sys_updated_on') || '') };
-        }
-        return out;
-    },
-
     // Visita per livelli dei tracker sotto un insieme di radici:
     // una query per livello ("parent IN" a blocchi di IN_CHUNK), condivisa da
     // tutte le radici. opts:
     //   depth    — livelli da leggere;
     //   levelCap — nodi massimi per livello (somma dei blocchi); raggiunto il
     //              tetto il livello si ferma e truncated = true;
-    //   onNode(gr, rootId, level) — chiamata per ogni nodo (level da 0).
+    //   onNode(node, rootId, level) — chiamata per ogni nodo dell'adapter (level da 0).
     // Restituisce { truncated, frontier } (frontier = nodi dell'ultimo livello letto).
     _trackerLevels: function(rootIds, opts) {
         var owner = {}, frontier = [], truncated = false;
@@ -174,18 +136,15 @@ NPUBase.prototype = {
         for (var level = 0; level < opts.depth && frontier.length; level++) {
             var next = [], levelCount = 0, full = false;
             for (var c = 0; c < frontier.length && !full; c += this.IN_CHUNK) {
-                var gr = new GlideRecord('sys_execution_tracker');
-                gr.addQuery('parent', 'IN', frontier.slice(c, c + this.IN_CHUNK).join(','));
-                gr.setLimit(opts.levelCap - levelCount);
-                gr.query();
-                while (gr.next()) {
+                var nodes = this.adapter.trackerChildren(frontier.slice(c, c + this.IN_CHUNK), opts.levelCap - levelCount);
+                for (var k = 0; k < nodes.length; k++) {
                     levelCount++;
-                    var childId = '' + gr.getUniqueValue();
-                    var rootOf = owner['' + gr.getValue('parent')];
+                    var childId = nodes[k].sysId;
+                    var rootOf = owner['' + nodes[k].parent];
                     if (!rootOf || owner.hasOwnProperty(childId)) { continue; }
                     owner[childId] = rootOf;
                     next.push(childId);
-                    opts.onNode(gr, rootOf, level);
+                    opts.onNode(nodes[k], rootOf, level);
                 }
                 if (levelCount >= opts.levelCap) { full = true; truncated = true; }
             }
@@ -205,18 +164,11 @@ NPUBase.prototype = {
         if (this._shared.states) { return this._shared.states; }
         var DEF = { pending: '0', running: '1', successful: '2', failed: '3', cancelled: '4' };
         var v = { pending: DEF.pending, running: DEF.running, successful: DEF.successful, failed: DEF.failed, cancelled: DEF.cancelled };
-        var c = new GlideRecord('sys_choice');
-        c.addQuery('name', 'sys_execution_tracker');
-        c.addQuery('element', 'state');
-        c.addQuery('language', 'en');
-        c.addQuery('inactive', false);
-        c.orderBy('sequence');
-        c.setLimit(20);
-        c.query();
+        var choices = this.adapter.trackerStateChoices();
         var got = {};
-        while (c.next()) {
-            var k = ('' + c.getValue('label')).toLowerCase();
-            if (v.hasOwnProperty(k) && !got.hasOwnProperty(k)) { v[k] = '' + c.getValue('value'); got[k] = true; }
+        for (var i = 0; i < choices.length; i++) {
+            var k = ('' + choices[i].label).toLowerCase();
+            if (v.hasOwnProperty(k) && !got.hasOwnProperty(k)) { v[k] = '' + choices[i].value; got[k] = true; }
         }
         var distinct = {}, nDistinct = 0;
         for (var dk in v) { if (v.hasOwnProperty(dk) && !distinct.hasOwnProperty(v[dk])) { distinct[v[dk]] = true; nDistinct++; } }
@@ -258,20 +210,7 @@ NPUBase.prototype = {
     // { available: false } se la tabella o i campi non esistono su questa release,
     // altrimenti { available: true, id: '<sys_id della piu' recente>' | '' }.
     _findRootOperation: function(appId, fromMs) {
-        var tr = new GlideRecord('sys_execution_tracker');
-        if (!tr.isValid() || !tr.isValidField('detail_message') || !tr.isValidField('type')) { return { available: false, id: '' }; }
-        appId = this._sysId(appId);
-        if (!appId || !fromMs) { return { available: true, id: '' }; }
-        var from = new GlideDateTime();
-        from.setNumericValue(fromMs - 120000);
-        tr.addNullQuery('parent');
-        tr.addQuery('type', this.QH_SUBJECT);
-        tr.addQuery('detail_message', 'CONTAINS', 'app=' + appId);
-        tr.addQuery('sys_created_on', '>=', from);
-        tr.orderByDesc('sys_created_on');
-        tr.setLimit(1);
-        tr.query();
-        return { available: true, id: tr.next() ? ('' + tr.getUniqueValue()) : '' };
+        return this.adapter.rootOperation(this._sysId(appId), fromMs, this.QH_SUBJECT);
     },
 
     // Ore trascorse da un datetime interno (UTC); -1 se vuoto. Non arrotondato:

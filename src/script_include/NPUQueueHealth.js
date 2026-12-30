@@ -97,17 +97,7 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
 
     // Tabelle e campi attesi (verificati su Brazil). Restituisce cio' che manca.
     _qhSchemaMissing: function() {
-        var miss = [];
-        for (var t in this.QH_SCHEMA) {
-            if (!this.QH_SCHEMA.hasOwnProperty(t)) { continue; }
-            var gr = new GlideRecord(t);
-            if (!gr.isValid()) { miss.push(t); continue; }
-            var f = this.QH_SCHEMA[t];
-            for (var i = 0; i < f.length; i++) {
-                if (!gr.isValidField(f[i])) { miss.push(t + '.' + f[i]); }
-            }
-        }
-        return miss;
+        return this.adapter.schemaMissing(this.QH_SCHEMA);
     },
 
     // Soglia in ore oltre la quale un albero senza aggiornamenti e' "fermo".
@@ -119,54 +109,37 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
         return (this.QH_HOURS_MIN > h) ? this.QH_HOURS_MIN : h;
     },
 
-    // Copia di un record in un oggetto (solo campi valorizzati): forma del backup.
-    _recordToObj: function(gr) {
-        var o = { _table: '' + gr.getTableName() }, els = gr.getElements(), n = els.size ? els.size() : els.length;
-        for (var i = 0; i < n; i++) {
-            var el = els.get ? els.get(i) : els[i], name = '' + el.getName(), val = gr.getValue(name);
-            if (val !== null && val !== '') { o[name] = '' + val; }
-        }
-        return o;
-    },
-
     // Albero dei tracker sotto una radice, un livello per query (come
     // _dependencyTreeForBatch). truncated=true se supera QH_TREE_CAP o
     // QH_TREE_DEPTH: in quel caso l'albero non e' verificabile per intero.
-    _isOurFail: function(gr) {
-        return ('' + (gr.getValue('message') || '')).indexOf(this.QH_FAIL_NOTE) === 0;
+    _isOurFail: function(node) {
+        return ('' + (node.message || '')).indexOf(this.QH_FAIL_NOTE) === 0;
     },
 
     opTree: function(rootId) {
-        var root = new GlideRecord('sys_execution_tracker');
-        if (!root.get(rootId)) { return null; }
-        var nodes = [{ sysId: rootId, state: '' + root.getValue('state'), updated: '' + root.getValue('sys_updated_on'),
+        var root = this.adapter.tracker(rootId);
+        if (!root) { return null; }
+        var nodes = [{ sysId: rootId, state: '' + root.state, updated: '' + root.updated,
                        ours: this._isOurFail(root) }];
         var seen = {}, frontier = [rootId], truncated = false;
         seen[rootId] = true;
         for (var depth = 0; depth < this.QH_TREE_DEPTH && frontier.length && !truncated; depth++) {
-            var gr = new GlideRecord('sys_execution_tracker');
-            gr.addQuery('parent', 'IN', frontier.join(','));
-            gr.setLimit(this.QH_TREE_CAP + 1);
-            gr.query();
+            var children = this.adapter.trackerChildren(frontier, this.QH_TREE_CAP + 1);
             var next = [];
-            while (gr.next()) {
-                var id = gr.getUniqueValue();
+            for (var c = 0; c < children.length; c++) {
+                var id = children[c].sysId;
                 if (seen[id]) { continue; }
                 if (nodes.length >= this.QH_TREE_CAP) { truncated = true; break; }
                 seen[id] = true;
-                nodes.push({ sysId: id, state: '' + gr.getValue('state'), updated: '' + gr.getValue('sys_updated_on'),
-                             ours: this._isOurFail(gr) });
+                nodes.push({ sysId: id, state: '' + children[c].state, updated: '' + children[c].updated,
+                             ours: this._isOurFail(children[c]) });
                 next.push(id);
             }
             frontier = next;
         }
         if (!truncated && frontier.length) {
             // profondita' esaurita: se c'e' ancora un livello sotto, non lo conosciamo
-            var more = new GlideRecord('sys_execution_tracker');
-            more.addQuery('parent', 'IN', frontier.join(','));
-            more.setLimit(1);
-            more.query();
-            truncated = more.hasNext();
+            truncated = this.adapter.trackerChildren(frontier, 1).length > 0;
         }
         var last = '';
         for (var i = 0; i < nodes.length; i++) { if (nodes[i].updated > last) { last = nodes[i].updated; } }
@@ -186,12 +159,12 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
             if (id) { out[id] = { lastMs: 0, truncated: false, _last: '' }; count[id] = 1; }
         }
         var lv = this._trackerLevels(rootIds, { depth: this.QH_TREE_DEPTH + 1, levelCap: (this.QH_TREE_CAP + 1) * rootIds.length,
-            onNode: function(gr, rootOf, level) {
+            onNode: function(node, rootOf, level) {
                 var o = out[rootOf];
                 if (level >= self.QH_TREE_DEPTH) { o.truncated = true; return; }   // un livello in piu' esiste
                 count[rootOf]++;
                 if (count[rootOf] > self.QH_TREE_CAP) { o.truncated = true; }
-                var u = '' + (gr.getValue('sys_updated_on') || '');
+                var u = '' + (node.updated || '');
                 if (u > o._last) { o._last = u; }
             } });
         for (var k in out) {
@@ -203,54 +176,14 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
         return out;
     },
 
-    // Messaggi della coda NowMQ delle operazioni. waiting = non DELIVERED.
+    // Messaggi della coda NowMQ delle operazioni (adapter.queueMessages), con le
+    // date del piu' vecchio nel formato dell'utente.
     _qhMessages: function(detail) {
-        var out = { waiting: 0 };
-        if (!detail) {
-            // Versione leggera (Home): un solo COUNT, niente groupBy.
-            var lc = new GlideAggregate('sys_nowmq_message');
-            lc.addQuery('subject', this.QH_SUBJECT);
-            lc.addQuery('state', '!=', 'DELIVERED');
-            lc.addAggregate('COUNT');
-            lc.query();
-            out.waiting = lc.next() ? (parseInt(lc.getAggregate('COUNT'), 10) || 0) : 0;
-            return out;
-        }
-        var ga = new GlideAggregate('sys_nowmq_message');
-        ga.addQuery('subject', this.QH_SUBJECT);
-        ga.addAggregate('COUNT');
-        ga.addAggregate('MAX', 'attempt_count');
-        ga.groupBy('state');
-        ga.query();
-        var byState = {}, maxAtt = 0;
-        while (ga.next()) {
-            var st = '' + ga.getValue('state'), n = parseInt(ga.getAggregate('COUNT'), 10) || 0;
-            byState[st] = n;
-            if (st === 'DELIVERED') { continue; }
-            out.waiting += n;
-            var a = parseInt(ga.getAggregate('MAX', 'attempt_count'), 10) || 0;
-            if (a > maxAtt) { maxAtt = a; }
-        }
-        out.byState = byState;
-        out.maxAttempts = maxAtt;
-        out.oldest = null;
-        if (out.waiting > 0) {
-            var h = new GlideRecord('sys_nowmq_message');
-            h.addQuery('subject', this.QH_SUBJECT);
-            h.addQuery('state', '!=', 'DELIVERED');
-            h.orderBy('sequence');
-            h.setLimit(1);
-            h.query();
-            if (h.next()) {
-                var body = '' + (h.getValue('body') || '');
-                out.oldest = {
-                    since:         this._fmtDateTime(h.getValue('sys_created_on')),
-                    attempts:      parseInt(h.getValue('attempt_count'), 10) || 0,
-                    lastAttempted: this._fmtDateTime(h.getValue('last_attempted')),
-                    expires:       this._fmtDateTime(h.getValue('queue_expiration')),
-                    trackerId:     (body.match(/"sys_execution_tracker_id"\s*:\s*"([0-9a-f]{32})"/) || [])[1] || ''
-                };
-            }
+        var out = this.adapter.queueMessages(this.QH_SUBJECT, detail);
+        if (out.oldest) {
+            out.oldest.since = this._fmtDateTime(out.oldest.since);
+            out.oldest.lastAttempted = this._fmtDateTime(out.oldest.lastAttempted);
+            out.oldest.expires = this._fmtDateTime(out.oldest.expires);
         }
         return out;
     },
@@ -260,24 +193,19 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
     // ...) non vengono nemmeno letti.
     _qhLockOwners: function(detail, hours) {
         var st = this._trackerStates();
-        var p = new GlideRecord('sys_padlock');
-        p.addQuery('lock_key', 'STARTSWITH', 'r*');
-        p.orderBy('sys_created_on');
-        p.setLimit(this.QH_LOCK_CAP);
-        p.query();
-        var byKey = {}, keys = [], lockRows = 0;
-        while (p.next()) {
-            lockRows++;
-            var k = '' + p.getValue('lock_key');
+        var rows = this.adapter.padlocks(this.QH_LOCK_CAP);
+        var byKey = {}, keys = [], lockRows = rows.length;
+        for (var r = 0; r < rows.length; r++) {
+            var k = rows[r].key;
             // hasOwnProperty, non !byKey[k]: nel Rhino dello scope global un array
             // vuoto e' falsy (verificato su Brazil), quindi mai testare un array.
             if (!byKey.hasOwnProperty(k)) { byKey[k] = []; keys.push(k); }
             byKey[k].push({
-                sysId:    p.getUniqueValue(),
-                type:     '' + (p.getValue('resource_type') || ''),
-                resource: '' + (p.getValue('resource_id') || ''),
-                created:  '' + (p.getValue('sys_created_on') || ''),
-                updated:  '' + (p.getValue('sys_updated_on') || '')
+                sysId:    rows[r].sysId,
+                type:     rows[r].type,
+                resource: rows[r].resource,
+                created:  rows[r].created,
+                updated:  rows[r].updated
             });
         }
         // Il setLimit sopra vale per TUTTI i lock insieme: lockCount e l'eta' dei lock
@@ -303,37 +231,20 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
     // Per ogni lock_key: { count, newest, oldest } su TUTTI i suoi lock (una
     // query aggregata, raggruppata per lock_key).
     _qhLockStats: function(keys) {
-        var out = {};
-        if (!keys.length) { return out; }
-        var ga = new GlideAggregate('sys_padlock');
-        ga.addQuery('lock_key', 'IN', keys.join(','));
-        ga.addAggregate('COUNT');
-        ga.addAggregate('MAX', 'sys_created_on');
-        ga.addAggregate('MAX', 'sys_updated_on');
-        ga.addAggregate('MIN', 'sys_created_on');
-        ga.groupBy('lock_key');
-        ga.query();
-        while (ga.next()) {
-            var mc = '' + (ga.getAggregate('MAX', 'sys_created_on') || ''), mu = '' + (ga.getAggregate('MAX', 'sys_updated_on') || '');
-            out['' + ga.getValue('lock_key')] = {
-                count:  parseInt(ga.getAggregate('COUNT'), 10) || 0,
-                newest: (mu > mc) ? mu : mc,
-                oldest: '' + (ga.getAggregate('MIN', 'sys_created_on') || '')
-            };
-        }
-        return out;
+        if (!keys.length) { return {}; }
+        return this.adapter.padlockStats(keys);
     },
 
     // Controlli di struttura dello sblocco, condivisi da card (_qhLockOwner)
     // e azione (_releasePlan).
-    // root: GlideRecord del tracker radice. Restituisce { code, text } o null.
+    // root: tracker radice (adapter.tracker). Restituisce { code, text } o null.
     _releaseRefusal: function(root, tree, lockCount, st) {
-        var rs = '' + root.getValue('state');
+        var rs = '' + root.state;
         if (lockCount >= this.QH_LOCK_CAP) {
             return { code: 'too_many_locks', text: 'Too many locks to verify (' + lockCount + ', limit ' + (this.QH_LOCK_CAP - 1) + ').' };
         }
-        if (('' + (root.getValue('parent') || '')).length) { return { code: 'not_root', text: 'The tracker is not the root of the operation.' }; }
-        if ('' + root.getValue('type') !== this.QH_SUBJECT) { return { code: 'not_install', text: 'The tracker is not an application install operation.' }; }
+        if (('' + (root.parent || '')).length) { return { code: 'not_root', text: 'The tracker is not the root of the operation.' }; }
+        if ('' + root.type !== this.QH_SUBJECT) { return { code: 'not_install', text: 'The tracker is not an application install operation.' }; }
         if (rs !== st.v.running) { return { code: 'not_running', text: 'The operation is not running (state: ' + this._stateLabel(rs, st) + ').' }; }
         if (tree.truncated) { return { code: 'too_large', text: 'The operation is too large to verify (more than ' + this.QH_TREE_CAP + ' trackers).' }; }
         return null;
@@ -369,7 +280,7 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
             o.reason = id ? 'The operation that holds the lock no longer exists. Release it manually (see the README).'
                           : 'Unrecognised lock owner.';
         } else {
-            var root = tree.root, rs = '' + root.getValue('state'), idle = this._ageHours(tree.lastUpdated);
+            var root = tree.root, rs = '' + root.state, idle = this._ageHours(tree.lastUpdated);
             o.state = st.name[rs] || ('state ' + rs);
             o.idleHours = this._round1(idle);
             o.treeSize = tree.nodes.length;
@@ -390,19 +301,19 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
                 o.releasable = true;
             }
             if (detail) {
-                var d = this._parseOpDetail(root.getValue('detail_message'));
+                var d = this._parseOpDetail(root.detail);
                 o.lastUpdated = this._fmtDateTime(tree.lastUpdated);
-                o.node = '' + (root.getValue('node') || '');
-                o.percent = parseInt(root.getValue('percent_complete'), 10) || 0;
+                o.node = '' + (root.node || '');
+                o.percent = parseInt(root.percent, 10) || 0;
                 o.operation = d.operation;
                 o.appId = d.appId;
                 o.version = d.version;
                 o.app = '';
                 if (d.appId) {
-                    var a = new GlideRecord('sys_store_app');
-                    if (a.get(d.appId)) { o.app = '' + (a.getValue('name') || ''); o.scope = '' + (a.getValue('scope') || ''); }
+                    var a = this.adapter.storeApp(d.appId);
+                    if (a) { o.app = a.name; o.scope = a.scope; }
                 }
-                o.message = ('' + (root.getValue('message') || '')).substring(0, 300);
+                o.message = ('' + (root.message || '')).substring(0, 300);
             }
         }
         if (detail) {
@@ -426,21 +337,12 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
         var hours = this._stuckHours(), st = this._trackerStates(), key = 'r*' + id;
         // Si conta PRIMA di leggere: oltre il tetto non si puo'
         // verificare ogni lock, quindi si rifiuta invece di lavorare su un sottoinsieme.
-        var lc = new GlideAggregate('sys_padlock');
-        lc.addQuery('lock_key', key);
-        lc.addAggregate('COUNT');
-        lc.query();
-        var lockCount = lc.next() ? (parseInt(lc.getAggregate('COUNT'), 10) || 0) : 0;
+        var lockCount = this.adapter.countPadlocks(key);
         if (!lockCount) { return { ok: true, nothing: true, message: 'Nothing to release: this operation holds no resource lock.' }; }
         if (lockCount >= this.QH_LOCK_CAP) {
             return { ok: false, error: 'Too many locks to verify (' + lockCount + ', limit ' + (this.QH_LOCK_CAP - 1) + ').' + NOTHING };
         }
-        var locks = [];
-        var p = new GlideRecord('sys_padlock');
-        p.addQuery('lock_key', key);
-        p.setLimit(this.QH_LOCK_CAP);
-        p.query();
-        while (p.next()) { locks.push(this._recordToObj(p)); }
+        var locks = this.adapter.padlockCopies(key, this.QH_LOCK_CAP);
         if (!locks.length) { return { ok: true, nothing: true, message: 'Nothing to release: this operation holds no resource lock.' }; }
 
         var tree = this.opTree(id);
@@ -470,7 +372,7 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
             }
         }
         return { ok: true, rootId: id, key: key, hours: hours, toFail: toFail, locks: locks, nodes: tree.nodes, treeSize: tree.nodes.length,
-                 lastUpdated: tree.lastUpdated, detail: this._parseOpDetail(root.getValue('detail_message')) };
+                 lastUpdated: tree.lastUpdated, detail: this._parseOpDetail(root.detail) };
     },
 
     // L'albero e' ancora quello del piano? Rilegge ogni tracker
@@ -513,6 +415,7 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
     // 'refused' (best effort: non modificano nulla). Nessuna retention (decisione
     // 2026-12-21): e' una traccia di audit.
     release: function(id) {
+        this._requireLocal('releasing a blocked operation');
         var aud = { id: '', plan: null };
         var res;
         try { res = this._releaseRun(id, aud); }
@@ -526,8 +429,8 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
     _auditApp: function(plan) {
         var d = (plan && plan.detail) || {}, id = this._sysId(d.appId), out = { app: '' + (d.appId || ''), version: '' + (d.version || '') };
         if (id) {
-            var a = new GlideRecord('sys_store_app');
-            if (a.get(id)) { out.app = ('' + (a.getValue('name') || '')) + ' (' + ('' + (a.getValue('scope') || '')) + ')'; }
+            var a = this.adapter.storeApp(id);
+            if (a) { out.app = a.name + ' (' + a.scope + ')'; }
         }
         return out;
     },
@@ -623,8 +526,8 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
         // 1. Backup: solo i record che verranno modificati o cancellati.
         var trackers = [];
         for (var i = 0; i < plan.toFail.length; i++) {
-            var t = new GlideRecord('sys_execution_tracker');
-            if (t.get(plan.toFail[i])) { trackers.push(this._recordToObj(t)); }
+            var copy = this.adapter.trackerCopy(plan.toFail[i]);
+            if (copy) { trackers.push(copy); }
         }
         var backup = {
             _note: 'Now Plugin Updater - backup taken before releaseStuckOperation. trackers_to_fail are shown with their state ' +
@@ -635,8 +538,7 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
         var fileName = this.QH_BACKUP_PREFIX + now.replace(/[^0-9]/g, '') + '.json';
         var attId = '';
         try {
-            var rootGr = new GlideRecord('sys_execution_tracker');
-            if (rootGr.get(id)) { attId = '' + (new GlideSysAttachment().write(rootGr, fileName, 'application/json', JSON.stringify(backup)) || ''); }
+            attId = this.adapter.saveBackup(id, fileName, JSON.stringify(backup));
         } catch (eB) {
             gs.error('[PluginUpdater] releaseStuckOperation tracker=' + id + ' backup error: ' + eB);
         }
@@ -675,15 +577,13 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
         // da sola, i lock non si toccano.
         var order = plan.toFail.slice().reverse();
         for (var k = 0; k < order.length && !failErr; k++) {
-            var u = new GlideRecord('sys_execution_tracker');
-            if (!planned.hasOwnProperty(order[k]) || !u.get(order[k])) { failErr++; break; }
-            var s = '' + u.getValue('state');
+            var u = planned.hasOwnProperty(order[k]) ? this.adapter.trackerForUpdate(order[k]) : null;
+            if (!u) { failErr++; break; }
+            var s = u.state;
             if (s === st.v.failed) { failed++; continue; }
             if (order[k] !== id && (s === st.v.successful || s === st.v.cancelled)) { settled++; continue; }
             if (s !== st.v.running && s !== st.v.pending) { failErr++; break; }
-            u.setValue('state', st.v.failed);
-            u.setValue('message', note);
-            if (u.update()) { failed++; } else { failErr++; }
+            if (u.fail(st.v.failed, note)) { failed++; } else { failErr++; }
         }
         if (failErr) {
             gs.error('[PluginUpdater] releaseStuckOperation tracker=' + id + ' by=' + user + ': ' + failErr +
@@ -705,19 +605,14 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
         //    essere gia' stati rilasciati dalla piattaforma al passo 2.
         var del = 0, delErr = 0, gone = 0;
         for (var q = 0; q < plan.locks.length; q++) {
-            var lk = plan.locks[q], pg = new GlideRecord('sys_padlock');
-            if (!pg.get(lk.sys_id)) { gone++; continue; }
-            if ('' + pg.getValue('lock_key') !== plan.key || '' + (pg.getValue('sys_updated_on') || '') !== (lk.sys_updated_on || '')) { delErr++; continue; }
-            pg.setWorkflow(false);
-            if (pg.deleteRecord()) { del++; } else { delErr++; }
+            var lk = plan.locks[q], pg = this.adapter.padlockForDelete(lk.sys_id);
+            if (!pg) { gone++; continue; }
+            if (pg.key !== plan.key || pg.updated !== (lk.sys_updated_on || '')) { delErr++; continue; }
+            if (pg.remove()) { del++; } else { delErr++; }
         }
 
         // 4. Verifica finale.
-        var ga = new GlideAggregate('sys_padlock');
-        ga.addQuery('lock_key', plan.key);
-        ga.addAggregate('COUNT');
-        ga.query();
-        var left = ga.next() ? (parseInt(ga.getAggregate('COUNT'), 10) || 0) : 0;
+        var left = this.adapter.countPadlocks(plan.key);
 
         gs.info('[PluginUpdater] releaseStuckOperation tracker=' + id + ' by=' + user + ' app=' + plan.detail.appId +
                 ' version=' + plan.detail.version + ' idleSince=' + plan.lastUpdated + 'Z trackersFailed=' + failed + '/' +
