@@ -1886,7 +1886,7 @@ function contextSandbox() {
     var ctx = {
         S: { ctx: { id: '', name: '', url: '' }, ctxGen: 0, instances: [], selected: { a: true }, confirmLoading: true, launching: false, syncing: false, releasing: false, appData: { apps: [1] } },
         Render: { $: function(id) { return els[id] || (els[id] = fakeEl()); }, h: H.h, raw: H.raw, closeModal: function() {}, announce: function() {} },
-        Monitor: { reset: function() { calls.push('reset'); } }, Router: { showView: function(v) { calls.push('view ' + v); }, refresh: function() { calls.push('refresh'); } },
+        Monitor: { reset: function() { calls.push('reset'); } }, Router: { showView: function(v) { calls.push('view ' + v); }, refresh: function() { calls.push('refresh'); }, activeView: function() { return 'home'; } },
         Sync: { attach: function() { calls.push('attach'); } }
     };
     vm.runInNewContext('var Context;\n' + uiModule('Context') + '\nthis.__c = Context;', ctx);
@@ -1908,6 +1908,73 @@ test('2.11b context switch: state of the previous instance is cleared, data relo
     var bar = x.el('ctx-bar'); eq(bar.style.display, 'flex'); ok(bar.innerHTML.indexOf('Demo &lt;b&gt;') >= 0, bar.innerHTML);
     eq(x.c.switchTo(INST), true); eq(x.S.ctxGen, 1, 'same instance: nothing happens');
     x.c.switchTo(null); eq(x.S.ctx.id, ''); eq(bar.style.display, 'none', 'no registered instance in this sandbox');
+});
+function fleetSandbox(opts) {
+    opts = opts || {};
+    var els = {}, sent = [], calls = [], view = opts.view || 'home';
+    var H = uiHelpers();
+    var ctx = {
+        S: { ctx: { id: '', name: '', url: '' }, fleetOn: false },
+        Render: { $: function(id) { return els[id] || (els[id] = fakeEl()); }, h: H.h, raw: H.raw, plural: function(n, a, b) { return n + ' ' + (n === 1 ? a : b); }, announce: function() {} },
+        Api: { ajax: function(method, params, cb) { sent.push({ method: method, params: params, cb: cb }); } },
+        Router: { activeView: function() { return view; }, showView: function(v) { view = v; calls.push('view ' + v); }, refresh: function() { calls.push('refresh'); } },
+        Context: { paint: function() {}, switchTo: function() { return true; }, blocker: function() { return ''; } }, Monitor: {}
+    };
+    vm.runInNewContext('var Fleet;\n' + uiModule('Fleet') + '\nthis.__f = Fleet;', ctx);
+    return { S: ctx.S, f: ctx.__f, sent: sent, calls: calls, view: function() { return view; }, html: function() { return els['fleet-body'].innerHTML; },
+        of: function(m) { return sent.filter(function(x) { return x.method === m; }); } };
+}
+function fleetCard(id, snap, extra) {
+    var c = { id: id, name: id ? 'Demo <b>' : 'console', url: 'https://x.service-now.com', snapshot: snap, stale: false, lastBatch: null, running: [] };
+    for (var k in (extra || {})) { c[k] = extra[k]; }
+    return c;
+}
+var SNAP_OK = { status: 'ok', dataOn: '2026-12-30 10:00', family: 'Australia', patch: '2', updates: 3, upToDate: 70, installed: 80, lastSync: '', queueStatus: 'healthy', queueWaiting: 0, installsRunning: 0, error: '', errorSince: '' };
+test('3.3 fleet: with remote instances Home becomes the fleet view, a later load does not drop it', function() {
+    var x = fleetSandbox();
+    x.f.start(); x.f.sync();   // Instances.load() arriva mentre il primo getFleet e' in volo
+    var r = { instances: [fleetCard('', SNAP_OK), fleetCard('i1', SNAP_OK)], remoteCount: 1 };
+    x.sent[0].cb(null, r); eq(x.view(), 'home', 'superseded reply ignored');
+    x.sent[1].cb(null, r); eq(x.view(), 'fleet'); eq(x.S.fleetOn, true); eq(x.of('refreshSnapshot').length, 0);
+    var html = x.html(); ok(html.indexOf('Demo &lt;b&gt;') >= 0, html); ok(html.indexOf('Demo <b>') < 0);
+    ok(html.indexOf('70') >= 0 && html.indexOf('80 store applications') >= 0, 'local: up to date; remote: installed');
+});
+test('3.3 fleet: no remote instance, or a reply without instances, leaves the old Home', function() {
+    var x = fleetSandbox();
+    x.f.start(); x.sent[0].cb(null, {}); eq(x.view(), 'home'); eq(x.calls.length, 0);
+    x.f.sync(); x.sent[1].cb(null, { instances: [fleetCard('', SNAP_OK)], remoteCount: 0 }); eq(x.view(), 'home'); eq(x.S.fleetOn, false);
+});
+test('3.3 fleet: the last remote goes away while the fleet view is open: back to Home', function() {
+    var x = fleetSandbox({ view: 'fleet' });
+    x.f.sync(); x.sent[0].cb(null, { instances: [fleetCard('', SNAP_OK)], remoteCount: 0 });
+    eq(x.calls.join(','), 'view home,refresh');
+});
+test('3.3 fleet: unread instances are read once, at most 3 in parallel; unreachable card keeps its data', function() {
+    var x = fleetSandbox();
+    var cards = ['', 'i1', 'i2', 'i3', 'i4'].map(function(id) { return fleetCard(id, null); });
+    x.f.start(); x.sent[0].cb(null, { instances: cards, remoteCount: 4 });
+    eq(x.of('refreshSnapshot').length, 3);
+    x.of('refreshSnapshot')[0].cb('timeout', null); eq(x.of('refreshSnapshot').length, 4);
+    for (var i = 1; i < x.of('refreshSnapshot').length; i++) { x.of('refreshSnapshot')[i].cb(null, {}); }
+    eq(x.of('refreshSnapshot').length, 5);
+    var last = x.of('getFleet'); last[last.length - 1].cb(null, { instances: cards, remoteCount: 4 });
+    eq(x.of('refreshSnapshot').length, 5, 'no retry loop');
+    var down = {}; for (var k in SNAP_OK) { down[k] = SNAP_OK[k]; }
+    down.status = 'unreachable'; down.error = 'No route <x>'; down.errorSince = '2026-12-30 09:00';
+    x.f.sync(); var g = x.of('getFleet'); g[g.length - 1].cb(null, { instances: [fleetCard('i1', down, { stale: true })], remoteCount: 1 });
+    var html = x.html();
+    ok(html.indexOf('Unreachable since 2026-12-30 09:00.') >= 0, html); ok(html.indexOf('No route &lt;x&gt;') >= 0, html);
+    ok(html.indexOf('80 store applications') >= 0 && html.indexOf('outdated') >= 0, html);
+});
+test('3.3 fleet: running batches and installs started outside the app', function() {
+    var x = fleetSandbox({ view: 'fleet' });
+    var busy = {}; for (var k in SNAP_OK) { busy[k] = SNAP_OK[k]; } busy.installsRunning = 2;
+    x.f.sync(); x.sent[0].cb(null, { remoteCount: 1, instances: [
+        fleetCard('', busy),
+        fleetCard('i1', SNAP_OK, { running: [{ batch: 'b<1>', startedOn: 'now', complete: 1, total: 4, failed: 1 }] }) ] });
+    var html = x.html();
+    ok(html.indexOf('2 installs are running, started outside Now Plugin Updater') >= 0, html);
+    ok(html.indexOf('1 of 4 complete, 1 failed') >= 0 && html.indexOf('data-batch="b&lt;1&gt;"') >= 0, html);
 });
 function remoteLaunch(replies) {
     var sent = [], H = uiHelpers();
@@ -1955,7 +2022,7 @@ test('2.11b sync: attach follows a running sync; a finished one is not followed'
 test('2.11b UI: every Module.member used in the page is exported by that module', function() {
     var code = uiSrc.slice(uiSrc.indexOf('<script>')).replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
     var missing = [];
-    ['Render', 'Api', 'Router', 'Home', 'Sync', 'Wizard', 'Launch', 'Monitor', 'Queue', 'Guide', 'Context', 'Instances'].forEach(function(m) {
+    ['Render', 'Api', 'Router', 'Home', 'Sync', 'Wizard', 'Launch', 'Monitor', 'Queue', 'Guide', 'Context', 'Instances', 'Fleet'].forEach(function(m) {
         var src = uiModule(m), ret = src.slice(src.lastIndexOf('return {'));
         var re = new RegExp('\\b' + m + '\\.([A-Za-z_$][\\w$]*)', 'g'), hit;
         while ((hit = re.exec(code))) { if (!new RegExp('[{,]\\s*' + hit[1].replace('$', '\\$') + '\\s*:').test(ret)) { missing.push(m + '.' + hit[1]); } }

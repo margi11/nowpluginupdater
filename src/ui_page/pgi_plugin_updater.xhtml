@@ -305,6 +305,29 @@ html,body{background:#f5f5f7;margin:0}
 #app a.btn{text-decoration:none}
 #app .npu-inst-url{font-size:12px;color:var(--text-3);white-space:nowrap}
 #app .npu-inst-msg{white-space:normal;max-width:360px}
+#app .npu-ctx .btn ~ .btn{margin-left:0}
+
+/* --- Fleet: una card per istanza --- */
+#app .npu-fleet-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px;margin-bottom:28px}
+#app .npu-fc{background:var(--surface);border-radius:var(--r-lg);box-shadow:var(--sh-sm);padding:20px 22px;display:flex;flex-direction:column;gap:10px;cursor:pointer;transition:box-shadow .2s,transform .2s}
+#app .npu-fc:hover{transform:translateY(-2px);box-shadow:var(--sh-md)}
+#app .npu-fc-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+#app .npu-fc-name{background:none;border:none;padding:0;font:inherit;font-size:16px;font-weight:600;letter-spacing:-.01em;color:var(--text);text-align:left;cursor:pointer}
+#app .npu-fc-name:hover{color:var(--accent)}
+#app .npu-fc-sub{font-size:12px;color:var(--text-2)}
+#app .npu-fc-err{font-size:12px;color:#d0021b;background:rgba(255,59,48,.08);border-radius:8px;padding:8px 10px;overflow-wrap:anywhere}
+#app .npu-fc-big{font-size:34px;font-weight:700;letter-spacing:-.03em;line-height:1;margin-right:8px}
+#app .npu-fc-big.warning{color:var(--warning)}
+#app .npu-fc-list{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:13px;margin:0}
+#app .npu-fc-list dt{color:var(--text-3)}
+#app .npu-fc-list dd{margin:0;text-align:right}
+#app .npu-dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;background:var(--text-3)}
+#app .npu-dot-ok{background:#34c759}
+#app .npu-dot-busy{background:#ff9f0a}
+#app .npu-dot-bad{background:#ff3b30}
+#app .npu-fc-foot{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:auto;padding-top:10px;border-top:1px solid var(--border);font-size:12px;color:var(--text-3)}
+#app .npu-fleet-run{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 18px;border-bottom:1px solid var(--border);font-size:13px}
+#app .npu-fleet-run:last-child{border-bottom:none}
 </style>
 <div id="app">
   <div id="mon-live" class="sr-only" role="status" aria-live="polite"></div>
@@ -334,6 +357,12 @@ html,body{background:#f5f5f7;margin:0}
     <!-- HOME -->
     <div class="view active" data-view="home">
       <div id="home-body"></div>
+    </div>
+
+    <!-- FLEET -->
+    <div class="view" data-view="fleet">
+      <div class="section-title">Fleet</div>
+      <div id="fleet-body"></div>
     </div>
 
     <!-- WIZARD 1 — Discover -->
@@ -423,6 +452,7 @@ html,body{background:#f5f5f7;margin:0}
         </div>
         <div class="guide-section mt16">
           <h3>1 &#183; Home</h3>
+          <p>When at least one other instance is registered and active, Home shows the&#160;<strong>Fleet</strong>: one card per instance, this one first, with its release, connection status, updates available, installs running, install queue, last Store sync and last batch, plus the activity running now. The data are read by a server job every few minutes (15 by default, system property&#160;<code>npu.fleet.snapshot_minutes</code>);&#160;<strong>Refresh</strong>&#160;reads one instance at once and&#160;<strong>Refresh all</strong>&#160;reads every instance. An instance that cannot be read keeps its last data and says since when. Click a card to work on that instance;&#160;<strong>Back to fleet</strong>&#160;returns. The rest of this section describes the Home of one instance.</p>
           <p>Shows the instance name and release, its data center and database, the signed-in admin, and the last upgrade date, plus four app indicators that reconcile:&#160;<strong>Apps</strong>&#160;(total managed = up&#8209;to&#8209;date + updates available),&#160;<strong>Up to Date</strong>,&#160;<strong>Updates Available</strong>, and&#160;<strong>Installing</strong>&#160;(running right now). Use&#160;<strong>Start Wizard</strong>&#160;to begin,&#160;<strong>Refresh Data</strong>&#160;to reload, or&#160;<strong>Monitor installs</strong>&#160;to open the monitor. Clicking the&#160;<strong>Installing</strong>&#160;card opens the batch currently running; if that install was started outside Now Plugin Updater, the Monitor says so and shows the install queue.</p>
         </div>
         <div class="guide-section mt16">
@@ -526,13 +556,14 @@ html,body{background:#f5f5f7;margin:0}
     // 2.11b (R10): istanza su cui lavora la pagina ('' = questa). ctxGen cresce a
     // ogni cambio: le risposte partite prima vengono scartate. Dopo un reload si
     // riparte sempre dall'istanza locale.
-    ctx:{id:'',name:'',url:''}, ctxGen:0, instances:[], testing:{}
+    ctx:{id:'',name:'',url:''}, ctxGen:0, instances:[], testing:{},
+    fleetOn:false   // almeno un'istanza remota attiva: Home e' la vista Fleet (da getFleet)
   };
 
 
   // ---- Moduli. Ogni modulo dichiara cio' che esporta; i riferimenti tra moduli sono Modulo.nome. ----
   // State = S (sopra). Gli alias (var $ = Render.$ ...) sono presi alla costruzione: Render e Api vengono per primi.
-  var Render, Api, Router, Home, Sync, Wizard, Launch, Monitor, Queue, Guide, Context, Instances;
+  var Render, Api, Router, Home, Sync, Wizard, Launch, Monitor, Queue, Guide, Context, Instances, Fleet;
 
   // ---- Render: Helper di rendering e di interazione condivisi: escaping, pill, dialog, ordinamento, paginazione. ----
   Render = (function(){
@@ -845,10 +876,10 @@ html,body{background:#f5f5f7;margin:0}
     // client darebbe l'errore mentre il server completa il lavoro.
     var AJAX_TIMEOUT=45000, AJAX_WRITE_TIMEOUT=180000;
     // launchRemote e testInstance chiamano il target piu' volte: stesso timeout lungo.
-    var WRITE_METHODS={ createBatch:1, releaseStuckOperation:1, cancelRemaining:1, failRows:1, launchRemote:1, testInstance:1 };
+    var WRITE_METHODS={ createBatch:1, releaseStuckOperation:1, cancelRemaining:1, failRows:1, launchRemote:1, testInstance:1, refreshSnapshot:1 };
     // Metodi del registro: lavorano sulla console, non ricevono l'istanza corrente
     // e la loro risposta non viene scartata dopo un cambio di contesto.
-    var REGISTRY_METHODS={ listInstances:1, testInstance:1 };
+    var REGISTRY_METHODS={ listInstances:1, testInstance:1, getFleet:1, refreshSnapshot:1 };
     // Ogni risposta del server e' { ok, code, error, data, apiVersion }.
     // Il callback riceve cb(err, data, env):
     //   ok:true  -> err=null, data=env.data
@@ -922,10 +953,11 @@ html,body{background:#f5f5f7;margin:0}
       var tabs=document.querySelectorAll('.nav-tab');
       for(i=0;i<tabs.length;i++){
         var t=tabs[i].getAttribute('data-tab');
-        var on=(t===v || (t==='wizard' && v.indexOf('wizard')===0));
+        var on=(t===v || (t==='wizard' && v.indexOf('wizard')===0) || (t==='home' && v==='fleet'));
         tabs[i].classList.toggle('active', on);
         if(on){ tabs[i].setAttribute('aria-current','page'); } else { tabs[i].removeAttribute('aria-current'); }
       }
+      Context.paint();
     }
 
     function refresh(){ Home.loadHome(); if(S.syncGaveUp){ Sync.attach(); } }
@@ -940,6 +972,7 @@ html,body{background:#f5f5f7;margin:0}
     function refreshCurrentView(){
       if(Monitor.monitorActive()){ refreshMonitor(); return; }
       if(activeView()==='instances'){ Instances.load(); return; }
+      if(activeView()==='fleet'){ Fleet.refreshAll(); return; }
       refresh();
     }
     function activeView(){ var el=document.querySelector('.view.active'); return el?el.getAttribute('data-view'):''; }
@@ -952,6 +985,7 @@ html,body{background:#f5f5f7;margin:0}
       // Data a mano. monitorActive() va controllato PRIMA di showView('home'),
       // che disattiva la vista monitor cambiando la classe .active.
       $('tab-home').onclick=function(){
+        if(S.fleetOn){ Fleet.open(); return; }
         var fromMonitor=Monitor.monitorActive();
         showView('home');
         if(fromMonitor){ refresh(); }
@@ -960,6 +994,7 @@ html,body{background:#f5f5f7;margin:0}
       $('tab-monitor').onclick=function(){ Monitor.openMonitor(S.currentBatch||''); };
       Guide.init();
       Instances.init();
+      Fleet.init();
       $('btn-refresh').onclick=refreshCurrentView;
       // Debounce: senza, ogni carattere digitato ricostruisce l'intera tabella.
       $('sel-filter').oninput=debounce(function(){ Render.resetPage('sel'); Wizard.renderSelect(); }, 150);
@@ -986,6 +1021,7 @@ html,body{background:#f5f5f7;margin:0}
       };
       refresh();
       Instances.load();   // decide se mostrare la barra di contesto
+      Fleet.start();      // con istanze remote attive la Home e' la vista Fleet
     }
 
     return { refresh:refresh, showView:showView, activeView:activeView, init:init };
@@ -1066,6 +1102,7 @@ html,body{background:#f5f5f7;margin:0}
         + '<button class="btn btn-secondary" id="home-refresh">Refresh Data</button>'
         + '<button class="btn btn-secondary" id="home-sync"{}>{}</button>'
         + '<button class="btn btn-secondary" id="home-monitor">Monitor installs</button>'
+        + '{}'
         + '</div>'
         + '<div id="sync-status" style="margin-top:14px">{}</div>'
         + '{}'
@@ -1084,6 +1121,7 @@ html,body{background:#f5f5f7;margin:0}
           (avail>0 && !S.launching)?'':' disabled',
           S.syncing?' disabled':'',
           raw(S.syncing?'Syncing&#8230;':'Sync with Store'),
+          raw((!remote && !S.fleetOn)?'<button class="btn btn-ghost" id="home-add">Add instance</button>':''),
           raw((S.syncView&&S.syncView.html)||''),
           raw(err?h('<div class="alert alert-danger mt16">{}</div>', err):''),
           raw(S.version));
@@ -1092,6 +1130,7 @@ html,body{background:#f5f5f7;margin:0}
       $('home-refresh').onclick=Router.refresh;
       $('home-sync').onclick=Sync.syncStore;
       $('home-monitor').onclick=function(){ Monitor.openMonitor(S.currentBatch||''); };
+      var ha=$('home-add'); if(ha){ ha.onclick=function(){ $('tab-instances').click(); }; }
       var hq=$('home-queue'); if(hq){ hq.onclick=function(){ Monitor.openMonitor(S.currentBatch||''); }; }
       var ip=$('kpi-inprogress');
       if(ip && inProg>0){
@@ -3000,12 +3039,16 @@ html,body{background:#f5f5f7;margin:0}
     function paint(){
       var bar=$('ctx-bar'); if(!bar){ return; }
       var remote=!!S.ctx.id;
-      bar.style.display=(remote || S.instances.length)?'flex':'none';
+      // La vista Fleet riguarda tutte le istanze: niente "Working on".
+      if(Router.activeView()==='fleet'){ bar.style.display='none'; return; }
+      var toFleet=S.fleetOn?'<button class="btn btn-secondary btn-sm" id="ctx-fleet">Back to fleet</button>':'';
+      bar.style.display=(remote || S.instances.length || S.fleetOn)?'flex':'none';
       bar.className='npu-ctx'+(remote?' npu-ctx-remote':'');
       bar.innerHTML=remote
         ? h('<span>Working on: <strong>{}</strong> <span class="npu-inst-url">{}</span></span>'
-            + '<button class="btn btn-secondary btn-sm" id="ctx-local">Back to this instance</button>', S.ctx.name, S.ctx.url)
-        : '<span>Working on: <strong>this instance</strong></span>';
+            + '{}<button class="btn btn-secondary btn-sm" id="ctx-local">Back to this instance</button>', S.ctx.name, S.ctx.url, raw(toFleet))
+        : h('<span>Working on: <strong>this instance</strong></span>{}', raw(toFleet));
+      if(toFleet){ $('ctx-fleet').onclick=Fleet.open; }
       var back=$('ctx-local');
       if(back){ back.onclick=function(){
         if(!switchTo(null)){ Render.announce('You cannot switch instance while '+blocker()+'.'); back.textContent='Busy: '+blocker(); }
@@ -3032,6 +3075,7 @@ html,body{background:#f5f5f7;margin:0}
         if(!e){ S.instances=(d&&d.instances)||[]; }
         Context.paint();
         render();
+        Fleet.sync();   // un'istanza aggiunta o disattivata cambia la Home
       });
     }
 
@@ -3113,6 +3157,184 @@ html,body{background:#f5f5f7;margin:0}
     }
 
     return { init:init, load:load };
+  })();
+
+  // ---- Fleet: una card per istanza dallo snapshot della console (spec v2 H1-H3, H6). ----
+  Fleet = (function(){
+    var $=Render.$, plural=Render.plural; var ajax=Api.ajax; var h=Render.h, raw=Render.raw;
+    var STATUS={ ok:['complete','Connected'], unreachable:['failed','Unreachable'], blocked:['failed','Access blocked'], error:['failed','Error'] };
+    var QUEUE={ healthy:['ok','Healthy'], busy:['busy','Busy'], blocked:['bad','Blocked'], unavailable:['off','Unavailable'] };
+    var PARALLEL=3;
+    var data=null, error='', notice='', seq=0, reading={}, waiting=[], tried={}, starting=false;
+
+    // Vale solo la risposta piu' recente; una risposta senza `instances` non cambia nulla.
+    function load(){
+      var mine=++seq;
+      ajax('getFleet',{},function(e,d){
+        if(mine!==seq){ return; }
+        if(e){ error='The fleet could not be read: '+e; render(); return; }
+        if(!d || !d.instances){ return; }
+        error=''; data=d; S.fleetOn=d.remoteCount>0;
+        var view=Router.activeView();
+        // All'avvio, con istanze remote attive la Home diventa la vista Fleet.
+        if(starting){
+          starting=false;
+          if(S.fleetOn && !S.ctx.id && view==='home'){ Router.showView('fleet'); }
+        } else if(!S.fleetOn && view==='fleet'){ Router.showView('home'); Router.refresh(); }
+        render();
+        Context.paint();
+        if(Router.activeView()==='fleet'){ readMissing(); }
+      });
+    }
+
+    function start(){ starting=true; load(); }
+    function open(){ notice=''; Router.showView('fleet'); render(); load(); }
+
+    // Le istanze mai lette non aspettano il job; un solo tentativo per pagina.
+    function readMissing(){
+      data.instances.forEach(function(c){
+        if(!c.snapshot && !tried['i'+c.id]){ tried['i'+c.id]=true; read(c.id); }
+      });
+    }
+
+    // Lettura di uno snapshot, al massimo PARALLEL insieme. Chiave 'i'+id: la locale ha id ''.
+    function read(id){
+      if(reading['i'+id] || waiting.indexOf(id)>=0){ return; }
+      waiting.push(id);
+      next();
+      render();
+    }
+    function next(){
+      while(waiting.length && Object.keys(reading).length<PARALLEL){ one(waiting.shift()); }
+    }
+    function one(id){
+      reading['i'+id]=true;
+      ajax('refreshSnapshot',{ instance:id },function(e){
+        delete reading['i'+id];
+        if(e){ notice='The instance could not be refreshed: '+e; }
+        next();
+        if(!waiting.length && !Object.keys(reading).length){ Render.announce(notice||'Fleet refreshed.'); }
+        load();
+      });
+    }
+    function refreshAll(){
+      notice='';
+      if(!data){ load(); return; }
+      data.instances.forEach(function(c){ read(c.id); });
+    }
+
+    function cardById(id){
+      var l=(data&&data.instances)||[];
+      for(var i=0;i<l.length;i++){ if(l[i].id===id){ return l[i]; } }
+      return null;
+    }
+
+    // Drill-down (H6): la Home di quell'istanza, oppure il suo Monitor su un batch.
+    function enter(id, batch){
+      var c=cardById(id); if(!c){ return; }
+      var same=(id===S.ctx.id);
+      if(!Context.switchTo(id?{ id:id, name:c.name, url:c.url }:null)){
+        notice='You cannot switch instance while '+Context.blocker()+'.'; Render.announce(notice); render(); return;
+      }
+      if(same){ Router.showView('home'); Router.refresh(); }
+      if(batch){ Monitor.openMonitor(batch); }
+    }
+
+    function row(label, value){ return h('<dt>{}</dt><dd>{}</dd>', label, raw(value)); }
+    function dash(v){ return (v===null || v===undefined || v==='')?'—':v; }
+
+    function lastBatch(c){
+      var b=c.lastBatch;
+      if(!b){ return 'None'; }
+      return h('<span class="pill pill-{}">{}</span> {} of {} '
+        + '<button class="link-btn" data-inst="{}" data-batch="{}">View</button>',
+          b.state, b.state, b.complete, b.total, c.id, b.batch);
+    }
+
+    function cardHtml(c){
+      var x=c.snapshot, local=!c.id, busy=!!reading['i'+c.id] || waiting.indexOf(c.id)>=0;
+      var st=x?(STATUS[x.status]||['pending',x.status||'Reading']):['pending','Not read yet'];
+      var release=(x&&x.family)?(x.family+(x.patch?(' · Patch '+x.patch):'')):'';
+      var sub=[local?'This instance':c.url, release].filter(Boolean).join(' · ');
+      var err='';
+      if(x && x.status && x.status!=='ok'){
+        err=h('<div class="npu-fc-err">{}{}</div>', raw(x.errorSince?h('<strong>{} since {}.</strong> ', st[1], x.errorSince):''), x.error);
+      }
+      var has=!!(x && x.dataOn), list='', top='';
+      if(has){
+        var q=QUEUE[x.queueStatus]||['off','Unknown'];
+        top=h('<div><span class="npu-fc-big{}">{}</span>{}</div>', raw(x.updates>0?' warning':''), dash(x.updates), x.updates===1?'update available':'updates available');
+        list=h('<dl class="npu-fc-list">{}{}{}{}{}</dl>',
+          raw(local?row('Up to date', h('{}', dash(x.upToDate))):row('Installed', h('{} store applications', dash(x.installed)))),
+          raw(row('Installs running', h('{}', dash(x.installsRunning)))),
+          raw(row('Install queue', h('<span class="npu-dot npu-dot-{}"></span>{}{}', q[0], q[1], x.queueWaiting?(' · '+x.queueWaiting+' waiting'):''))),
+          raw(row('Last Store sync', h('{}', dash(x.lastSync)))),
+          raw(row('Last batch', lastBatch(c))));
+      }
+      var asOf=has?('As of '+x.dataOn+(c.stale?' · outdated':'')):'No data yet';
+      return h('<article class="npu-fc" data-card="{}">'
+        + '<div class="npu-fc-head"><button class="npu-fc-name" data-open="{}">{}</button><span class="pill pill-{}">{}</span></div>'
+        + '<div class="npu-fc-sub">{}</div>'
+        + '{}{}{}'
+        + '<div class="npu-fc-foot"><span>{}</span><button class="btn btn-ghost btn-sm" data-read="{}"{}>{}</button></div>'
+        + '</article>',
+          c.id, c.id, c.name, st[0], st[1], sub, raw(err), raw(top), raw(list), asOf,
+          c.id, raw(busy?' disabled':''), busy?'Refreshing…':'Refresh');
+    }
+
+    // H2: batch di Now Plugin Updater in corso e install avviati fuori dall'app.
+    function activity(){
+      var rows='';
+      data.instances.forEach(function(c){
+        c.running.forEach(function(b){
+          rows+=h('<div class="npu-fleet-run"><span><strong>{}</strong> · batch started {} · {} of {} complete{}</span>'
+            + '<button class="btn btn-ghost btn-sm" data-inst="{}" data-batch="{}">Open in Monitor</button></div>',
+              c.name, b.startedOn, b.complete, b.total, b.failed?(', '+b.failed+' failed'):'', c.id, b.batch);
+        });
+        var n=c.snapshot?c.snapshot.installsRunning:0;
+        if(n>0 && !c.running.length){
+          rows+=h('<div class="npu-fleet-run"><span><strong>{}</strong> · {} running, started outside Now Plugin Updater</span></div>', c.name, plural(n,'install is','installs are'));
+        }
+      });
+      return h('<div class="section-title">Running activity</div><div class="card">{}</div>',
+        raw(rows||'<div class="empty">Nothing is running.</div>'));
+    }
+
+    function render(){
+      var box=$('fleet-body'); if(!box){ return; }
+      var body='<div class="loading"><div class="spinner"></div> Loading the fleet&#8230;</div>';
+      if(data){
+        var cards=data.instances.map(cardHtml).join('');
+        body=h('<div class="npu-fleet-grid">{}</div>{}', raw(cards), raw(activity()));
+      } else if(error){ body=''; }
+      box.innerHTML=h('<div class="top-actions">'
+        + '<button class="btn btn-primary" id="fleet-refresh">Refresh all</button>'
+        + '<button class="btn btn-secondary" id="fleet-add">Add instance</button>'
+        + '</div>{}{}{}',
+          raw(error?h('<div class="alert alert-danger" role="alert"><div>{}</div></div>', error):''),
+          raw(notice?h('<div class="alert npu-alert-warn" role="alert"><div>{}</div></div>', notice):''),
+          raw(body));
+    }
+
+    function init(){
+      $('fleet-body').onclick=function(e){
+        if(!e.target.closest){ return; }
+        var b=e.target.closest('button');
+        if(b){
+          if(b.disabled){ return; }
+          if(b.id==='fleet-refresh'){ refreshAll(); return; }
+          if(b.id==='fleet-add'){ $('tab-instances').click(); return; }
+          var r=b.getAttribute('data-read'); if(r!==null){ notice=''; read(r); return; }
+          var o=b.getAttribute('data-open'); if(o!==null){ enter(o); return; }
+          var k=b.getAttribute('data-batch'); if(k!==null){ enter(b.getAttribute('data-inst'), k); }
+          return;
+        }
+        var card=e.target.closest('.npu-fc');
+        if(card){ enter(card.getAttribute('data-card')); }
+      };
+    }
+
+    return { init:init, start:start, open:open, sync:load, refreshAll:refreshAll };
   })();
 
   // ---- Guide: Vista Guide (contenuto statico nel markup; qui solo il collegamento della scheda e il piede). ----
