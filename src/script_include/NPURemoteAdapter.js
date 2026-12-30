@@ -6,7 +6,8 @@
  * Stesso contratto di NPULocalAdapter (oggetti semplici, valori stringa); ogni lettura
  * passa da NPURemote.call. Fase 2.6: discovery, impatto e info istanza. Fase 2.7:
  * install (installBatch, l'unica scrittura sul target) e ricerca del piano. Fase 2.8:
- * versioni installate e stato dei piani per il monitor. Gli altri
+ * versioni installate e stato dei piani per il monitor. Fase 2.9: avvio e stato
+ * della sync dello Store e letture della coda di installazione. Gli altri
  * metodi lanciano "non disponibile" invece di leggere i dati della console.
  *
  * Errori: una lettura fallita lancia un Error con npuRemoteCode (codice di NPURemote);
@@ -89,14 +90,14 @@ NPURemoteAdapter.prototype = {
         return out;
     },
 
-    // { nome: valore } per le property presenti, in una sola chiamata.
+    // { nome: { value, updated } } per le property presenti, in una sola chiamata.
     _props: function(names) {
         var key = names.join(',');
         if (!this._propCache.hasOwnProperty(key)) {
-            var rows = this._page('sys_properties', 'nameIN' + key, 'name,value', names.length * 2).rows, out = {};
+            var rows = this._page('sys_properties', 'nameIN' + key, 'name,value,sys_updated_on', names.length * 2).rows, out = {};
             for (var i = 0; i < rows.length; i++) {
                 var n = this._s(rows[i].name);
-                if (!out.hasOwnProperty(n)) { out[n] = this._s(rows[i].value); }
+                if (!out.hasOwnProperty(n)) { out[n] = { value: this._s(rows[i].value), updated: this._s(rows[i].sys_updated_on) }; }
             }
             this._propCache[key] = out;
         }
@@ -110,8 +111,9 @@ NPURemoteAdapter.prototype = {
     identity: function() {
         var p = this._props(['glide.buildtag.last', 'glide.war', 'instance_name']);
         // glide.war = <build tag>_MM-GG-AAAA_HHMM.zip
-        var tag = p['glide.buildtag.last'] || this._s(p['glide.war']).replace(/(_\d{2}-\d{2}-\d{4}_\d{4})?\.zip$/, '');
-        return { buildTag: tag, buildName: '', instanceName: p.instance_name || '', dbms: '' };
+        var v = function(n) { return p.hasOwnProperty(n) ? p[n].value : ''; };
+        var tag = v('glide.buildtag.last') || v('glide.war').replace(/(_\d{2}-\d{2}-\d{4}_\d{4})?\.zip$/, '');
+        return { buildTag: tag, buildName: '', instanceName: v('instance_name'), dbms: '' };
     },
 
     clusterNode: function() {
@@ -129,8 +131,15 @@ NPURemoteAdapter.prototype = {
 
     property: function(name, dflt) {
         var p = this._props([name]);
-        return p.hasOwnProperty(name) ? p[name] : dflt;
+        return p.hasOwnProperty(name) ? p[name].value : dflt;
     },
+
+    propertyRecord: function(name) {
+        var p = this._props([name]);
+        return p.hasOwnProperty(name) ? p[name] : null;
+    },
+
+    properties: function(names) { return this._props(names); },
 
     // =======================================================================
     // Applicazioni dello Store, versioni e suite
@@ -359,15 +368,135 @@ NPURemoteAdapter.prototype = {
         return '';
     },
 
+    // =======================================================================
+    // Sync dello Store (R9) — endpoint App Manager non documentato
+    // =======================================================================
+
+    // Scrive sul target. Come installBatch: non lancia e non ricorda l'errore,
+    // perche' dopo un esito incerto le property devono ancora potersi leggere.
+    triggerStoreSync: function() {
+        if (this._down) { return { ok: false, code: 'refused', status: 0, data: null, error: this._down.message }; }
+        if (!this._transport) { this._transport = new NPURemote(); }
+        return this._transport.call(this.instanceId, 'appmanager.sync_trigger', { allowWrite: true });
+    },
+
+    // { complete } del worker di sync. appsSyncProgress della risposta non si usa:
+    // e' vecchio (spec §9 V8).
+    storeSyncStatus: function(trackerId) {
+        var res = this._call('appmanager.sync_status', { query: { tracker_id: trackerId } });
+        var d = res.data ? (res.data.result || res.data) : null;
+        if (!d || !d.hasOwnProperty('isComplete')) { throw this._error('bad_response', 'The sync status of the remote instance has no completion flag.'); }
+        return { complete: this._s(d.isComplete) === 'true' };
+    },
+
+    // =======================================================================
+    // Coda di installazione e lock (R9), sola lettura
+    // =======================================================================
+
+    // La Table API ignora una condizione su un campo assente e non restituisce il
+    // campo: una riga senza un campo atteso rende la coda non verificabile.
+    _require: function(row, tableName, fields) {
+        for (var i = 0; i < fields.length; i++) {
+            if (!row.hasOwnProperty(fields[i])) {
+                throw this._error('bad_response', 'The remote instance does not expose ' + tableName + '.' + fields[i] + ': the install queue cannot be checked.');
+            }
+        }
+    },
+
+    // I campi si controllano su ogni riga letta (_require).
+    schemaMissing: function() { return []; },
+
+    LOCK_FIELDS: ['sys_id', 'lock_key', 'resource_type', 'resource_id', 'sys_created_on', 'sys_updated_on'],
+
+    _lockRows: function(query, cap) {
+        var rows = this._all('sys_padlock', query, this.LOCK_FIELDS.join(','), cap), out = [];
+        for (var i = 0; i < rows.length; i++) {
+            this._require(rows[i], 'sys_padlock', this.LOCK_FIELDS);
+            if (this._s(rows[i].lock_key).indexOf('r*') === 0) { out.push(rows[i]); }
+        }
+        return out;
+    },
+
+    padlocks: function(limit) {
+        var rows = this._lockRows('lock_keySTARTSWITHr*^ORDERBYsys_created_on', limit), out = [];
+        for (var i = 0; i < rows.length; i++) {
+            out.push({ sysId: this._s(rows[i].sys_id), key: this._s(rows[i].lock_key), type: this._s(rows[i].resource_type),
+                       resource: this._s(rows[i].resource_id), created: this._s(rows[i].sys_created_on), updated: this._s(rows[i].sys_updated_on) });
+        }
+        return out;
+    },
+
+    // Come in locale, ma aggregato qui: la Aggregate API ammessa non ha MIN/MAX.
+    // Le righe arrivano dalla piu' recente, cosi' newest e' giusto anche oltre PAGE.
+    padlockStats: function(keys) {
+        var rows = this._lockRows('lock_keyIN' + keys.join(',') + '^ORDERBYDESCsys_updated_on', this.PAGE), out = {};
+        for (var i = 0; i < rows.length; i++) {
+            var k = this._s(rows[i].lock_key), c = this._s(rows[i].sys_created_on), u = this._s(rows[i].sys_updated_on);
+            if (!out.hasOwnProperty(k)) { out[k] = { count: 0, newest: '', oldest: '' }; }
+            var o = out[k], t = (u > c) ? u : c;
+            o.count++;
+            if (t > o.newest) { o.newest = t; }
+            if (!o.oldest || o.oldest > c) { o.oldest = c; }
+        }
+        return out;
+    },
+
+    TRACKER_FIELDS: ['sys_id', 'parent', 'name', 'type', 'state', 'sys_updated_on', 'message', 'detail_message', 'node', 'percent_complete'],
+
+    _remoteNode: function(r) {
+        this._require(r, 'sys_execution_tracker', ['parent', 'type', 'state', 'sys_updated_on', 'message', 'detail_message']);
+        return { sysId: this._s(r.sys_id), parent: this._s(r.parent), name: this._s(r.name), type: this._s(r.type), state: this._s(r.state),
+                 updated: this._s(r.sys_updated_on), message: this._s(r.message), detail: this._s(r.detail_message),
+                 node: this._s(r.node), percent: this._s(r.percent_complete) };
+    },
+
+    tracker: function(id) {
+        var rows = this._page('sys_execution_tracker', 'sys_id=' + id, this.TRACKER_FIELDS.join(','), 1).rows;
+        return rows.length ? this._remoteNode(rows[0]) : null;
+    },
+
+    trackerChildren: function(parentIds, limit) {
+        var out = [], parts = this._chunks(parentIds), wanted = {}, p;
+        for (p = 0; p < parentIds.length; p++) { wanted[this._s(parentIds[p])] = true; }
+        for (var c = 0; c < parts.length && limit > out.length; c++) {
+            var rows = this._all('sys_execution_tracker', 'parentIN' + parts[c].join(',') + '^ORDERBYsys_id', this.TRACKER_FIELDS.join(','), limit - out.length);
+            for (var i = 0; i < rows.length; i++) {
+                var n = this._remoteNode(rows[i]);
+                if (wanted.hasOwnProperty(n.parent)) { out.push(n); }
+            }
+        }
+        return out;
+    },
+
+    storeApp: function(id) {
+        var rows = this._page('sys_scope', 'sys_class_name=sys_store_app^sys_id=' + id, 'sys_id,name,scope,version', 1).rows;
+        return rows.length ? { name: this._s(rows[0].name), scope: this._s(rows[0].scope), version: this._s(rows[0].version) } : null;
+    },
+
+    // sys_nowmq_message risponde 403 al service user (spec §9 V6): in attesa =
+    // tracker radice di install Pending creati negli ultimi QUEUE_DAYS giorni.
+    QUEUE_DAYS: 7,
+    queueMessages: function(subject, detail, pendingState) {
+        var q = 'parentISEMPTY^type=' + subject + '^state=' + pendingState +
+                '^sys_created_on>=javascript:gs.daysAgoStart(' + this.QUEUE_DAYS + ')';
+        var rows = this._all('sys_execution_tracker', q, 'sys_id,parent,type,state', this.PAGE), n = 0;
+        for (var i = 0; i < rows.length; i++) {
+            this._require(rows[i], 'sys_execution_tracker', ['parent', 'type', 'state']);
+            if (!this._s(rows[i].parent) && this._s(rows[i].type) === subject && this._s(rows[i].state) === '' + pendingState) { n++; }
+        }
+        return { waiting: n, source: 'trackers' };
+    },
+
     type: 'NPURemoteAdapter'
 };
 
 // Metodi della porta non ancora disponibili in remoto, con il passo che li porta.
-// Release e job di sync restano solo locali (li protegge NPUBase._requireLocal).
+// Release e job di sync restano solo locali (li protegge NPUBase._requireLocal);
+// countPadlocks serve solo al release.
 (function() {
     var later = {
-        '2.11': ['storeApp', 'storeAppNames', 'workerStatus', 'trackerStatus', 'tracker', 'trackerChildren'],
-        '2.9': ['properties', 'propertyRecord', 'schemaMissing', 'queueMessages', 'padlocks', 'padlockStats', 'countPadlocks']
+        '2.11': ['storeAppNames', 'workerStatus', 'trackerStatus'],
+        'remote release': ['countPadlocks']
     };
     function stub(name, step) {
         return function() {

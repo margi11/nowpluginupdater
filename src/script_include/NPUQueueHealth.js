@@ -55,6 +55,9 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
     // rilascio: serve a riconoscerli in un nuovo tentativo (_isOurFail).
     QH_FAIL_NOTE:     'Marked Failed by Now Plugin Updater',
 
+    QH_REMOTE_REASON: 'A blocked operation cannot be released from this console. Release it on that instance: ' +
+                      'run the release_orphan_install_lock.js background script there (see the README).',
+
     QH_SCHEMA: {
         sys_padlock:           ['resource_type', 'resource_id', 'lock_key'],
         sys_execution_tracker: ['state', 'parent', 'node', 'type', 'message', 'detail_message', 'percent_complete'],
@@ -77,6 +80,8 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
         }
         var q = this._qhMessages(detail);
         res.waiting = q.waiting;
+        // Senza NowMQ (remoto) non ci sono stati ne' tentativi dei messaggi.
+        if (q.source === 'trackers') { res.source = q.source; q = null; }
         var owners = this._qhLockOwners(detail, hours);
         var stale = false, releasable = false;
         for (var i = 0; i < owners.list.length; i++) {
@@ -91,6 +96,7 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
             res.owners = owners.list;
             res.ownersTruncated = owners.truncated;
             res.releasable = releasable;
+            if (this.adapter.kind !== this.LOCAL_ADAPTER_KIND) { res.readOnly = true; }
         }
         return res;
     },
@@ -179,7 +185,7 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
     // Messaggi della coda NowMQ delle operazioni (adapter.queueMessages), con le
     // date del piu' vecchio nel formato dell'utente.
     _qhMessages: function(detail) {
-        var out = this.adapter.queueMessages(this.QH_SUBJECT, detail);
+        var out = this.adapter.queueMessages(this.QH_SUBJECT, detail, this._trackerStates().v.pending);
         if (out.oldest) {
             out.oldest.since = this._fmtDateTime(out.oldest.since);
             out.oldest.lastAttempted = this._fmtDateTime(out.oldest.lastAttempted);
@@ -315,6 +321,11 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
                 }
                 o.message = ('' + (root.message || '')).substring(0, 300);
             }
+        }
+        // Remoto: sola lettura (R9).
+        if (o.stale && this.adapter.kind !== this.LOCAL_ADAPTER_KIND) {
+            o.releasable = false;
+            o.reason = this.QH_REMOTE_REASON;
         }
         if (detail) {
             o.lockedSince = this._fmtDateTime(oldestLock);

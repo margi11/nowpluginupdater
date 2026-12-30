@@ -60,11 +60,26 @@ NPUStoreSync.prototype = Object.extendsObject(NPUBase, {
 
     SYNC_LOCK_TTL_MS:  1800000,   // 30 min: oltre, un 'running' e' considerato morto
 
+    // Remoto (R9): senza tracker (risposta della POST persa) l'esito si aspetta
+    // dalle sole property per questo tempo.
+    REMOTE_NO_TRACKER_MS: 300000,
+    PROP_PROGRESS:  'sn_appclient.apps_sync_progress',
+    PROP_LAST_SYNC: 'sn_appclient.apps_last_sync_time',
+
+    // Una riga di stato per istanza, con sys_id fisso (stesso insert atomico).
+    _remote: function() { return this.adapter.kind !== this.LOCAL_ADAPTER_KIND; },
+    _syncId: function() {
+        return this._remote() ? '73796e63' + this._instanceId().substring(8) : this.SYNC_STATE_ID;
+    },
+    _syncKey: function() {
+        return this._remote() ? 'sync:' + this._instanceId() : this.SYNC_STATE_KEY;
+    },
+
     // Istantanea della riga di stato (null se assente):
     // { state, startedAt, finishedAt, message, by } piu' id e token.
     _readSyncState: function() {
         var g = new GlideRecord(this.SYNC_STATE_TABLE);
-        if (!g.get(this.SYNC_STATE_ID)) { return null; }
+        if (!g.get(this._syncId())) { return null; }
         return {
             id: '' + g.getUniqueValue(),
             state: '' + (g.getValue('u_state') || ''),
@@ -89,8 +104,8 @@ NPUStoreSync.prototype = Object.extendsObject(NPUBase, {
             if (!expect) {
                 var ins = new GlideRecord(this.SYNC_STATE_TABLE);
                 ins.initialize();
-                ins.setNewGuidValue(this.SYNC_STATE_ID);
-                ins.setValue('u_key', this.SYNC_STATE_KEY);
+                ins.setNewGuidValue(this._syncId());
+                ins.setValue('u_key', this._syncKey());
                 this._setSyncFields(ins, st, tok);
                 ins.setWorkflow(false);
                 ins.insert();
@@ -165,6 +180,7 @@ NPUStoreSync.prototype = Object.extendsObject(NPUBase, {
     // transazione GlideAjax.
     // -----------------------------------------------------------------------
     start: function() {
+        if (this._remote()) { return this._startRemote(); }
         this._requireLocal('the Store sync job');
 
         var startedAt = new GlideDateTime();
@@ -266,6 +282,87 @@ NPUStoreSync.prototype = Object.extendsObject(NPUBase, {
         });
     },
 
+    // -----------------------------------------------------------------------
+    // Remoto (R9): una sola richiesta sync_apps al target, mai ripetuta; nessun
+    // job sulla console, l'esito si calcola quando lo stato viene letto. Nel
+    // campo u_message, finche' lo stato e' 'running': { base, tracker }, dove
+    // base e' l'ultima sync del target prima della richiesta (orologio del target).
+    // -----------------------------------------------------------------------
+    _startRemote: function() {
+        var snap = this._readSyncState();
+        // Una sync nostra gia' finita ma mai letta si chiude prima (status, poi property).
+        // Uno stato scaduto non si valuta: un tracker che il target non legge piu'
+        // bloccherebbe ogni nuova sync.
+        if (this._syncLocked(snap) && this._evaluateRemote(snap)) { snap = this._readSyncState(); }
+        var props = this.adapter.properties([this.PROP_PROGRESS, this.PROP_LAST_SYNC]);
+        var progRec = props.hasOwnProperty(this.PROP_PROGRESS) ? props[this.PROP_PROGRESS] : null;
+        var prevSync = props.hasOwnProperty(this.PROP_LAST_SYNC) ? props[this.PROP_LAST_SYNC].value : '';
+        var startedAt = '' + new GlideDateTime();
+        var locked = this._syncLocked(snap);
+        if (locked || this._syncRunning(progRec)) {
+            return this._ok({ queued: false, alreadyRunning: true, external: !locked,
+                              startedAt: locked ? snap.startedAt : startedAt, lastSync: prevSync });
+        }
+        var st = { state: 'running', startedAt: startedAt, finishedAt: '', by: gs.getUserName(),
+                   message: JSON.stringify({ base: prevSync, tracker: '' }) };
+        var lockRes = this._casSyncState(st, snap);
+        if (lockRes === 'lost') {
+            var now = this._readSyncState() || {};
+            return this._ok({ queued: false, alreadyRunning: true, external: false,
+                              startedAt: now.startedAt || startedAt, lastSync: prevSync });
+        }
+        if (lockRes !== 'won') {
+            return this._err('error', 'Could not record the sync state. Check that the table ' + this.SYNC_STATE_TABLE + ' exists and is writable.',
+                             { queued: false, startedAt: startedAt, lastSync: prevSync });
+        }
+        var res = this.adapter.triggerStoreSync();
+        var d = (res.ok && res.data) ? (res.data.result || res.data) : null;
+        var tracker = this._sysId(d ? d.trackerId : '');
+        // Rifiuto certo: stessa classificazione del lancio di un install (NPUInstallLog).
+        var rejected = !res.ok && ({ '400': 1, '401': 1, '403': 1, '404': 1, '405': 1, '409': 1, '429': 1 }.hasOwnProperty('' + res.status) ||
+                       (!res.status && { bad_request: 1, not_found: 1, refused: 1, auth: 1 }.hasOwnProperty(res.code)));
+        if (rejected) {
+            var msg = 'The remote instance did not accept the Store sync request: ' + res.error;
+            this.finish(startedAt, 'error', msg);
+            return this._err('error', msg, { queued: false, startedAt: startedAt, lastSync: prevSync });
+        }
+        if (tracker) {
+            st.message = JSON.stringify({ base: prevSync, tracker: tracker });
+            var cur = this._readSyncState();
+            if (cur && cur.startedAt === startedAt) { this._casSyncState(st, cur); }
+        }
+        gs.info('[PluginUpdater] remote Store sync on ' + this._instanceId() + ' requested by ' + gs.getUserName() +
+                (tracker ? ' (tracker ' + tracker + ')' : ' (not confirmed)'));
+        return this._ok({ queued: true, jobId: tracker, unverified: !tracker, startedAt: startedAt, lastSync: prevSync });
+    },
+
+    // Chiude lo stato 'running' se il target mostra che la sync e' finita.
+    // Restituisce true se ha scritto l'esito. Una lettura fallita lancia: non
+    // chiude nulla. Lo stato del worker si legge PRIMA delle property.
+    _evaluateRemote: function(st) {
+        var info = {};
+        try { info = JSON.parse(st.message) || {}; } catch (e) { info = {}; }
+        var tracker = this._sysId(info.tracker);
+        var age = new GlideDateTime().getNumericValue() - new GlideDateTime(st.startedAt).getNumericValue();
+        var complete = false;
+        if (tracker) {
+            complete = this.adapter.storeSyncStatus(tracker).complete;
+            if (!complete) { return false; }
+        }
+        var props = this.adapter.properties([this.PROP_PROGRESS, this.PROP_LAST_SYNC]);
+        var progRec = props.hasOwnProperty(this.PROP_PROGRESS) ? props[this.PROP_PROGRESS] : null;
+        var last = props.hasOwnProperty(this.PROP_LAST_SYNC) ? props[this.PROP_LAST_SYNC].value : '';
+        if (this._syncRunning(progRec)) { return false; }
+        var stuck = progRec && parseFloat(progRec.value) > 0;
+        var advanced = !!last && last > ('' + (info.base || ''));
+        if (advanced && !stuck) { return this.finish(st.startedAt, 'done', ''); }
+        if (!complete && !(age > this.REMOTE_NO_TRACKER_MS)) { return false; }
+        return this.finish(st.startedAt, 'error', complete
+            ? 'The sync worker on the remote instance ended, but the last Store sync time did not change. ' +
+              'The update mutex may be busy, Store calls may be disabled, or there was nothing to do.'
+            : 'The Store sync request was not confirmed and the remote instance shows no new Store sync.');
+    },
+
     // Script del job one-shot. Scrive l'esito nella tabella di stato
     // (NPUStoreSync.finish, scrittura condizionata, solo se lo stato e' ancora quello
     // della propria sync) e si autocancella con il proprio sys_id incorporato.
@@ -355,6 +452,10 @@ NPUStoreSync.prototype = Object.extendsObject(NPUBase, {
     // lettura a parte.
     progress: function() {
 
+        if (this._remote()) {
+            var run = this._readSyncState();
+            if (this._syncLocked(run)) { this._evaluateRemote(run); }
+        }
         var props = this.adapter.properties(['sn_appclient.apps_sync_progress', 'sn_appclient.apps_last_sync_time']);
         var progRec = props.hasOwnProperty('sn_appclient.apps_sync_progress') ? props['sn_appclient.apps_sync_progress'] : null;
         var pct = parseFloat(progRec ? progRec.value : '0');
@@ -367,7 +468,8 @@ NPUStoreSync.prototype = Object.extendsObject(NPUBase, {
         var outcome = 'idle', message = '', startedAt = '', finishedAt = '';
         if (st) {
             outcome    = st.state || 'idle';
-            message    = st.message || '';
+            // In remoto, durante la corsa u_message porta { base, tracker }.
+            message    = (this._remote() && outcome === 'running') ? '' : (st.message || '');
             startedAt  = st.startedAt || '';
             finishedAt = st.finishedAt || '';
             // Un 'running' scaduto non e' piu' credibile: il job e' morto senza

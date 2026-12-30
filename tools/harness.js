@@ -3171,13 +3171,13 @@ test('2.5 store sync through the port', function() {
     });
     usedAll(used, ['property', 'properties', 'propertyRecord', 'insertSyncJob', 'syncJobScope', 'cleanupSyncJobs']);
 });
-test('2.5 a non-local adapter cannot release or start the sync job, and writes nothing', function() {
+test('2.5 a non-local adapter cannot release, and writes nothing', function() {
     releaseFixture();
     var remote = { kind: 'remote', instanceId: 'x' }, msgs = [];
-    [function() { new NPUQueueHealth(remote).release(TRK); }, function() { new NPUStoreSync(remote).start(); }].forEach(function(fn) {
+    [function() { new NPUQueueHealth(remote).release(TRK); }].forEach(function(fn) {
         try { fn(); } catch (e) { msgs.push(e.message); }
     });
-    eq(msgs.length, 2); msgs.forEach(function(m) { ok(m.indexOf('only available on the local instance') > 0, m); });
+    eq(msgs.length, 1); msgs.forEach(function(m) { ok(m.indexOf('only available on the local instance') > 0, m); });
     eq(auditRows().length, 0); eq(table('sys_padlock').length, 3);
 });
 test('2.5 façade: a non-empty instance is refused, after the admin guard; the registry and remote read methods take it', function() {
@@ -3352,7 +3352,7 @@ test('2.6 every port method is implemented or refused on a remote instance; loca
         if (typeof NPULocalAdapter.prototype[k] !== 'function') { return; }
         eq(typeof NPURemoteAdapter.prototype[k], localOnly.indexOf(k) >= 0 ? 'undefined' : 'function', k);
     });
-    var e = thrown(function() { new NPURemoteAdapter('x').tracker('y'); });
+    var e = thrown(function() { new NPURemoteAdapter('x').workerStatus('y'); });
     ok(e && e.message.indexOf('not available on a remote instance yet') > 0, e && e.message);
 });
 test('2.6 façade: getHomeData, getUpdatableApps and getUpdateImpact read the target and no console platform table', function() {
@@ -3361,7 +3361,7 @@ test('2.6 façade: getHomeData, getUpdatableApps and getUpdateImpact read the ta
     put('sys_properties', { name: 'instance_name', value: 'target01' });
     var h = ajax('getHomeData', { instance: id });
     ok(h.ok, h.error); eq(h.data.info.instanceName, 'target01'); ok(!h.data.appsError && !h.data.infoError, h.data.appsError || h.data.infoError);
-    eq(h.data.queueHealth.status, 'unavailable'); ok(h.data.queueHealthError.indexOf('remote') > 0);
+    eq(h.data.queueHealth.status, 'healthy'); ok(!h.data.queueHealthError, h.data.queueHealthError);
     ok(h.data.appData.apps.length > 0); eq(h.data.appData.appsUpToDate, null);
     eq(ajax('getUpdatableApps', { instance: id }).data.apps.length, h.data.appData.apps.length);
     ok(ajax('getUpdateImpact', { instance: id, scopes: 'x_a' }).ok);
@@ -3377,7 +3377,7 @@ test('2.6 façade: bad or unusable instance refused before any call; other metho
     eq(ajax('getHomeData', { instance: 'nope' }).code, 'bad_request');
     eq(ajax('getHomeData', { instance: 'ab000000000000000000000000000099' }).code, 'not_found');
     eq(REST.calls.length, 0);
-    var r = ajax('getQueueHealth', { instance: id });
+    var r = ajax('releaseStuckOperation', { instance: id, tracker_id: TRK, confirm_no_active_tx: 'true' });
     eq(r.code, 'bad_request'); eq(REST.calls.length, 0);
     reset(); id = remoteTarget({ status: 401, body: '{}' });
     var u = ajax('getUpdatableApps', { instance: id });
@@ -3710,6 +3710,107 @@ test('2.8 nothing remote to check: no call; runJob reports the remote pass', fun
     var r = new NPUReconciler().runJob(); eq(r.ok, true); eq(r.data.remote.instances, 0); eq(REST.calls.length, 0);
     m.row.u_status = 'queued';
     eq(new NPUReconciler().runJob().data.remote.finalized, 1);
+});
+
+console.log('\n2.9 — remote Store sync and queue health');
+var SYNC_TRK = 'dddd0000000000000000000000000029';
+function setProp(name, value) {
+    var r = table('sys_properties').filter(function(x) { return x.name === name; })[0];
+    if (!r) { r = put('sys_properties', { name: name }); }
+    r.value = value; r.sys_updated_on = NOW;
+}
+// trigger / status: risposte dell'endpoint sync_apps; il resto e' il target finto.
+function syncTarget(opt) {
+    var st = { triggers: 0, complete: false };
+    st.id = remoteTarget(function(req) {
+        if (req.endpoint.indexOf('sync_apps') > 0) {
+            if (fakeQuery(req).request_type === 'trigger_apps_sync') {
+                st.triggers++;
+                return opt && opt.trigger ? opt.trigger : { status: 200, body: JSON.stringify({ result: { trackerId: SYNC_TRK } }) };
+            }
+            return opt && opt.status ? opt.status : { status: 200, body: JSON.stringify({ result: { isComplete: st.complete, appsSyncProgress: '0.0' } }) };
+        }
+        return fakeTarget(req);
+    });
+    setProp('sn_appclient.apps_sync_progress', '0'); setProp('sn_appclient.apps_last_sync_time', '2026-12-20 08:00:00');
+    return st;
+}
+function syncRow(id) { return table(STATE).filter(function(x) { return x.u_key === 'sync:' + id; })[0]; }
+
+test('2.9 remote sync: one POSTless trigger, own state row, no job; done only when complete, idle and last sync advanced', function() {
+    var t = syncTarget();
+    var r = ajax('syncStore', { instance: t.id });
+    ok(r.ok, r.error); eq(r.data.queued, true); eq(r.data.jobId, SYNC_TRK); eq(r.data.lastSync, '2026-12-20 08:00:00');
+    eq(t.triggers, 1); eq(table('sysauto_script').length, 0); eq(table(STATE).length, 1); ok(syncRow(t.id).sys_id !== SYNC_ID, 'own row');
+    setProp('sn_appclient.apps_sync_progress', '95'); setProp('sn_appclient.apps_last_sync_time', '2026-12-21 10:00:30');
+    var p = ajax('getSyncProgress', { instance: t.id }).data;
+    eq(p.outcome, 'running'); eq(p.pct, 95); eq(p.message, ''); eq(p.external, false);
+    var again = ajax('syncStore', { instance: t.id }).data; eq(again.alreadyRunning, true); eq(t.triggers, 1, 'not repeated');
+    t.complete = true; setProp('sn_appclient.apps_sync_progress', '0');
+    p = ajax('getSyncProgress', { instance: t.id }).data;
+    eq(p.outcome, 'done'); eq(p.pct, 100); eq(p.lastSync, '2026-12-21 10:00:30');
+});
+test('2.9 worker ended but last sync unchanged: error with the reason', function() {
+    var t = syncTarget(); ajax('syncStore', { instance: t.id }); t.complete = true;
+    var p = ajax('getSyncProgress', { instance: t.id }).data;
+    eq(p.outcome, 'error'); ok(p.message.indexOf('did not change') > 0, p.message);
+});
+test('2.9 refused trigger (403): error, state closed; uncertain (500): running, not repeated, error after 5 minutes', function() {
+    var t = syncTarget({ trigger: { status: 403, body: '{}' } });
+    var r = ajax('syncStore', { instance: t.id }); eq(r.ok, false); eq(syncRow(t.id).u_state, 'error'); eq(t.triggers, 1);
+    reset(); t = syncTarget({ trigger: { status: 500, body: '{}' } });
+    r = ajax('syncStore', { instance: t.id }); ok(r.ok, r.error); eq(r.data.unverified, true);
+    eq(ajax('getSyncProgress', { instance: t.id }).data.outcome, 'running');
+    withClock(function() { tick(301); eq(ajax('getSyncProgress', { instance: t.id }).data.outcome, 'error'); });
+    eq(t.triggers, 1);
+});
+test('2.9 status read fails: nothing is closed', function() {
+    var t = syncTarget({ status: { status: 403, body: '{}' } });
+    ajax('syncStore', { instance: t.id });
+    eq(ajax('getSyncProgress', { instance: t.id }).ok, false); eq(syncRow(t.id).u_state, 'running');
+});
+test('2.9 an expired running state is not evaluated: a new sync can start even if the old tracker cannot be read', function() {
+    var t = syncTarget({ status: { status: 403, body: '{}' } });
+    ajax('syncStore', { instance: t.id });
+    withClock(function() {
+        tick(1801);
+        eq(ajax('getSyncProgress', { instance: t.id }).data.outcome, 'error');
+        var r = ajax('syncStore', { instance: t.id }); ok(r.ok, r.error); eq(r.data.queued, true); eq(t.triggers, 2);
+    });
+});
+test('2.9 a sync started outside the app is external; the console state row is not touched', function() {
+    var t = syncTarget(); setProp('sn_appclient.apps_sync_progress', '20');
+    var r = ajax('syncStore', { instance: t.id }).data; eq(r.alreadyRunning, true); eq(r.external, true); eq(t.triggers, 0);
+    var p = ajax('getSyncProgress', { instance: t.id }).data; eq(p.outcome, 'running'); eq(p.external, true); eq(table(STATE).length, 0);
+});
+
+function remoteQueue() { var id = remoteTarget(); releaseFixture(); return id; }
+function padlockFields() { table('sys_execution_tracker').forEach(function(t) { ['message', 'detail_message', 'node', 'parent'].forEach(function(f) { if (t[f] === undefined) { t[f] = ''; } }); }); }
+test('2.9 remote queue: blocked like local but read only; waiting from recent pending root trackers, NowMQ never read', function() {
+    var id = remoteQueue(); padlockFields();
+    put('sys_execution_tracker', { state: '0', type: 'sys.applifecycle.operation', parent: '', sys_created_on: NOW });
+    put('sys_execution_tracker', { state: '0', type: 'sys.applifecycle.operation', parent: '', sys_created_on: '2026-12-01 00:00:00' });
+    var local = new NPUQueueHealth().health(true);
+    var r = ajax('getQueueHealth', { instance: id }); ok(r.ok, r.error);
+    var q = r.data;
+    eq(q.status, 'blocked', q.reason || q.error); eq(q.releasable, false); eq(q.readOnly, true); eq(q.source, 'trackers'); eq(q.queue, null); eq(q.waiting, 1);
+    eq(q.owners[0].releasable, false); ok(q.owners[0].reason.indexOf('cannot be released from this console') > 0, q.owners[0].reason);
+    eq(q.owners[0].lockCount, local.owners[0].lockCount); eq(q.owners[0].app, 'App One'); eq(q.owners[0].treeSize, local.owners[0].treeSize);
+    ok(!('readOnly' in local), 'local answer unchanged'); eq(local.releasable, true);
+    ok(REST.calls.every(function(c) { return c.endpoint.indexOf('nowmq') < 0; }), 'NowMQ read');
+    var h = ajax('getHomeData', { instance: id }); eq(h.data.queueHealth.status, 'blocked'); eq(h.data.queueHealth.waiting, 1);
+});
+test('2.9 remote queue: a missing field or a 403 is unavailable, never healthy', function() {
+    // il target non restituisce il campo message dei tracker
+    var id = remoteTarget(function(req) {
+        var r = fakeTarget(req);
+        if (req.endpoint.indexOf('sys_execution_tracker') > 0) { var b = JSON.parse(r.body); b.result.forEach(function(x) { delete x.message; }); r.body = JSON.stringify(b); }
+        return r;
+    });
+    releaseFixture();
+    var q = ajax('getQueueHealth', { instance: id }).data; eq(q.status, 'unavailable'); ok(q.error.indexOf('does not expose') > 0, q.error);
+    reset(); id = remoteTarget({ status: 403, body: '{}' });
+    eq(ajax('getQueueHealth', { instance: id }).data.status, 'unavailable');
 });
 
 console.log('\n' + (count - failures) + '/' + count + ' passed');

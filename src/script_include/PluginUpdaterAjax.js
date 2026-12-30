@@ -49,12 +49,13 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
 
     // ---- istanza di destinazione (AR1) ----
     // Ogni metodo accetta `instance` (vuoto = istanza locale). Solo quelli di
-    // REMOTE_METHODS (letture 2.6, batch e lancio 2.7) lavorano su un'altra istanza; per gli altri
+    // REMOTE_METHODS (letture 2.6, batch e lancio 2.7, sync e coda 2.9) lavorano su un'altra istanza; per gli altri
     // un valore non vuoto e' rifiutato: non si deve mai eseguire in locale una
     // richiesta destinata a un'altra istanza. I metodi del registro lavorano sulla
     // console, e per testInstance `instance` e' il target.
     REGISTRY_METHODS: { listInstances: true, testInstance: true },
-    REMOTE_METHODS:   { getHomeData: true, getUpdatableApps: true, getUpdateImpact: true, createBatch: true, launchRemote: true },
+    REMOTE_METHODS:   { getHomeData: true, getUpdatableApps: true, getUpdateImpact: true, createBatch: true, launchRemote: true,
+                        syncStore: true, getSyncProgress: true, getQueueHealth: true },
 
     // Controlla l'istanza PRIMA di leggere (registro, allow-list, alias) e prepara
     // l'adapter remoto. Restituisce null o il risultato di rifiuto.
@@ -147,15 +148,9 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
             catch (e) { out.info = {}; out.infoError = '' + e; }
             try { out.appData = this._catalog().updatableApps(); }
             catch (e2) { out.appData = { apps: [], inFlight: [], appsUpToDate: this._remoteAdapter ? null : 0 }; out.appsError = '' + e2; }
-            // Stato della coda in versione leggera ({ status, waiting }). In remoto
-            // arriva al passo 2.9: la coda della console non va mostrata al suo posto.
-            if (this._remoteAdapter) {
-                out.queueHealth = { status: 'unavailable', waiting: 0 };
-                out.queueHealthError = 'The install queue is not available for remote instances yet.';
-            } else {
-                try { out.queueHealth = this._queueHealth().health(false); }
-                catch (e3) { out.queueHealth = { status: 'unavailable', waiting: 0 }; out.queueHealthError = '' + e3; }
-            }
+            // Stato della coda in versione leggera ({ status, waiting }).
+            try { out.queueHealth = this._queueHealth().health(false); }
+            catch (e3) { out.queueHealth = { status: 'unavailable', waiting: 0 }; out.queueHealthError = '' + e3; }
             return this._okRes(out);
         });
     },
