@@ -781,11 +781,11 @@ Steps: 3.0 read-only probes, 3.1 data model, 3.2 snapshot and job, 3.3 fleet Hom
   - `createBatch(apps, fleet_run)`: `fleet_run` (`f_` + 6–30 lowercase letters or digits) is stored on the batch record only; the batch key gets a 4-character random suffix.
   - `getFleetRun`: the batches of one run with instance, name, state and counters (console tables only). No UI change.
   - Live: SHA-256 equal to the repository; the Ajax reads identical before and after; `getFleetRun` read-only (`bad_request`, `not_found`). `createBatch` not called live: first real use in 3.7.
-- **3.7 ◐ (2026-12-30)** — fleet run confirm and parallel launch on `empgmarongiu1`, update set "Now Plugin Updater 2.0.0 - Phase 3.7" (`c9736ce0…`, in progress, 1 entry: UI Page). Code commit `47220fb` (harness 357/357).
+- **3.7 ✔ (2026-12-30)** — fleet run confirm and parallel launch on `empgmarongiu1`, update set "Now Plugin Updater 2.0.0 - Phase 3.7" (`c9736ce0…`, in progress, 1 entry: UI Page). Code commit `47220fb` (harness 357/357).
   - Matrix: row and header checkboxes, *Install N updates on M instances* (visible columns). Before the confirm, per instance: `getUpdatableApps` (own `sys_id`, versions, in-flight), `getUpdateImpact`, `getQueueHealth`; an instance that fails is excluded with the reason, a blocked queue is a warning. One confirm grouped by instance.
   - Launch: one queue per instance in parallel, apps in sequence, `createBatch` with `fleet_run`; every call carries its instance (an explicit `instance` overrides the context in `Api.ajax`); 401/403 or session expiry stops its queue only; *Open in Monitor* per instance when all queues are done.
   - Live: SHA-256 equal to the repository. Browser test with real reads and simulated writes and CICD POST (in-page, plus network block): confirm, cancel, three parallel queues, a 403 queue stopping alone; nothing left the browser. Golden master 44/44 identical to 3.5 (id on the launch steps, one Guide sentence).
-  - Open: first real fleet run (needs the user's approval with apps and instances).
+  - First real fleet run, approved by the user (`f_mya9dzs9fgg0`, launched from the matrix): `sn_uibtk_commons` on Australia 29.6.7 → 29.6.8 and Brazil 30.1.3 → 30.1.23. One batch per instance, both `complete` within about 2 minutes of watching; installed version confirmed on `sys_scope` of each instance. No dependency was added by the impact.
 
 ---
 
