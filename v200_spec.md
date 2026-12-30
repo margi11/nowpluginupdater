@@ -772,6 +772,11 @@ Steps: 3.0 read-only probes, 3.1 data model, 3.2 snapshot and job, 3.3 fleet Hom
   - Live: SHA-256 equal to the repository; the Ajax reads identical before and after. Browser test with a simulated running batch in `getFleet` and real `refreshLive` on the three instances: all `ok`, a round every 20 s, no call while hidden, on Monitor or without a batch. Golden master 44/44 identical to 3.3 (one Guide sentence added).
   - Note for browser tests: the Ajax calls of the first page load do not go through the Playwright route; reload the data with a click before patching replies.
   - Not tested with a real batch (step 3.9).
+- **3.5 ✔ (2026-12-30)** — version matrix (H5) on `empgmarongiu1`, update set "Now Plugin Updater 2.0.0 - Phase 3.5" (`837e186c…`, in progress, 3 entries: Script Include 2, UI Page 1). Code commit `b9f567a` (harness 351/351).
+  - `NPUFleet.matrixColumn` / `getMatrixColumn`: active, visible applications of one instance as `[scope, name, installed version, update version]`; "updatable" = in that instance's Wizard list; nothing saved; a blocked instance is not called, a 401/403 blocks it.
+  - View *Version matrix* (from the Fleet view): rows by scope, one column per instance, filters *Only updatable* (default) / *Only differences* / *All applications*, column toggles, *Reload*. No name search (not in H5).
+  - Live: SHA-256 equal to the repository; the Ajax reads identical before and after. Real reads on the three instances: 391 updatable rows, 1,152 with differences, 1,626 in all; 931 highlighted cells = 236 + 342 + 353 as on the cards; all columns read within about 7 s (responses 94–165 KB). Golden master 44/44 identical to 3.4 (one Guide text changed).
+  - Not tested live: a column that cannot be read (harness only).
 
 ---
 
