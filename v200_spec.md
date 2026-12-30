@@ -760,6 +760,12 @@ Steps: 3.0 read-only probes, 3.1 data model, 3.2 snapshot and job, 3.3 fleet Hom
   - Data, not in the set: the console loopback instance is `active=false` (decision A). Scheduled Job "Plugin Updater - Fleet Snapshot" (every minute, run as the monitor's user, `new global.NPUBase()._fleet().runSnapshot();`): not captured in update sets, open for Phase 7 like the monitor job.
   - Live: SHA-256 of the 3 Script Includes equal to the repository; the Ajax reads identical before and after except the loopback `active` flag in `listInstances`; after the first job run `getFleet` gives 3 cards `ok` (console 236 updates / 308 up to date, Australia 342 / 870 installed, Brazil 353 / 935), no NPU warning or error in `syslog`.
   - Not tested live: unreachable and blocked rows, `refreshSnapshot` (harness only).
+- **3.3 ✔ (2026-12-30)** — fleet Home (UI Page) on `empgmarongiu1`, update set "Now Plugin Updater 2.0.0 - Phase 3.3" (`38185460…`, in progress, 1 entry: UI Page). Code commit `ae9ee16` (harness 343/343).
+  - With `remoteCount > 0` Home opens on the *Fleet* view: one card per instance, *Running activity*, *Refresh all* (3 in parallel), per-card *Refresh*, *Add instance*; a card opens that instance's Home, *Back to fleet* returns; *View* on the last batch opens its Monitor. Without remote instances the old Home, plus the *Add instance* button.
+  - Live UI test (writes allowed: `refreshSnapshot` only): 3 cards, drill-down on Australia and on the local card, Monitor of the last batch, Refresh, Refresh all; no page errors, nothing blocked. Brazil moved from Patch 3w51 to Patch 4 during the test: confirmed on the instance (`glide.war` changed at 13:55 UTC).
+  - Golden master 44/44 identical to the 3.2 page except the declared additions (Fleet view, *Add instance* in Home, one Guide paragraph); the runners now answer `getFleet` with no remote instance.
+  - Seen, not changed: the card shows the patch as stored by `parseBuild` ("3w51", as the Instances view), the instance Home shows "Patch 3".
+  - Not tested live: unreachable and blocked cards (harness only), running activity with a batch in progress.
 
 ---
 
