@@ -642,6 +642,50 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         return out;
     },
 
+    // sys_id delle istanze con righe che il monitor remoto deve guardare: attive,
+    // oppure fallite con un piano chiuse nelle ultime `hours` ore.
+    instancesToCheck: function(hours) {
+        var probe = new GlideRecord(this.LOG_TABLE);
+        // Una condizione su un campo assente verrebbe ignorata.
+        if (!probe.isValidField('u_target_instance') || !probe.isValidField('u_remote_plan')) { return []; }
+        var seen = {}, out = [], self = this;
+        function collect(ga) {
+            ga.addNotNullQuery('u_target_instance');
+            ga.groupBy('u_target_instance');
+            ga.addAggregate('COUNT');
+            ga.query();
+            while (ga.next()) {
+                var id = self._sysId(ga.getValue('u_target_instance'));
+                if (id && !seen.hasOwnProperty(id)) { seen[id] = true; out.push(id); }
+            }
+        }
+        var active = new GlideAggregate(this.LOG_TABLE);
+        active.addQuery('u_status', 'IN', this.ACTIVE_STATUSES);
+        collect(active);
+        var failed = new GlideAggregate(this.LOG_TABLE);
+        failed.addQuery('u_status', 'failed');
+        failed.addNotNullQuery('u_remote_plan');
+        failed.addQuery('u_completed_at', '>=', gs.hoursAgo(hours));
+        collect(failed);
+        return out;
+    },
+
+    // Righe fallite con un piano, dell'istanza dell'adapter, da riverificare.
+    remoteFailedRows: function(hours) {
+        var g = new GlideRecord(this.LOG_TABLE);
+        g.addQuery('u_status', 'failed');
+        g.addNotNullQuery('u_remote_plan');
+        g.addNotNullQuery('u_target_version');
+        g.addQuery('u_completed_at', '>=', gs.hoursAgo(hours));
+        this._whereInstance(g, this._instanceId());
+        g.orderByDesc('u_completed_at');
+        g.setLimit(600);
+        g.query();
+        var out = [];
+        while (g.next()) { out.push(this.snap(g)); }
+        return out;
+    },
+
     pidsOf: function(rows) { var o = []; for (var i = 0; i < rows.length; i++) { if (rows[i].pid) { o.push(rows[i].pid); } } return o; },
 
     appIdsOf: function(rows) { var o = []; for (var i = 0; i < rows.length; i++) { if (rows[i].appId) { o.push(rows[i].appId); } } return o; },

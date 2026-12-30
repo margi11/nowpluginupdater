@@ -23,11 +23,168 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
                      '" lacks the admin role. Check the "Run as" user on the monitor Scheduled Job.');
             return { ok: false, code: 'forbidden', error: 'forbidden: admin role required', data: null };
         }
+        // Il giro remoto parte anche se quello locale fallisce.
+        var out, failure = '';
         try {
-            return this._ok(this.run(''));
+            out = this.run('');
         } catch (e) {
             gs.error('[PluginUpdater] monitorBatches failed: ' + e);
-            return this._err('error', 'monitorBatches failed: ' + e);
+            failure = 'monitorBatches failed: ' + e;
+        }
+        var remote = null;
+        try {
+            remote = this.runRemoteAll();
+        } catch (er) {
+            gs.error('[PluginUpdater] remote monitor failed: ' + er);
+        }
+        if (failure) { return this._err('error', failure); }
+        out.remote = remote;
+        return this._ok(out);
+    },
+
+    // =======================================================================
+    // Monitor remoto (R8): una passata per istanza con righe da controllare, con
+    // UNA lettura delle versioni (sys_scope) e UNA dei piani per ciclo. L'arbitro
+    // e' la versione installata; lo stato del piano dice solo QUANDO giudicare.
+    // Una lettura fallita non chiude mai una riga.
+    // =======================================================================
+    PLAN_TERMINAL: { installed: true, invalid: true, failed: true, partial_install: true, rolled_back: true },
+    SEARCH_GIVE_UP_MS: 3600000,   // claim senza piano: oltre, la riga si chiude
+    IDLE_LIMIT_MS:     3600000,   // riga mai reclamata in un batch fermo
+    REMOTE_REVERIFY_HOURS: 6,
+
+    runRemoteAll: function() {
+        var ids = this._log().instancesToCheck(this.REMOTE_REVERIFY_HOURS);
+        var res = { instances: 0, checked: 0, finalized: 0, blocked: 0, errors: 0 };
+        for (var i = 0; i < ids.length; i++) {
+            var registry = new NPUInstances();
+            // Un test di connessione fallito (anche registrato da qui dopo un 401/403)
+            // ferma le chiamate: un 401 ripetuto blocca il service user.
+            if (registry.accessBlocked(ids[i])) {
+                res.blocked++;
+                gs.info('[PluginUpdater] remote monitor: instance ' + ids[i] + ' skipped, its last connection test failed');
+                continue;
+            }
+            try {
+                var rec = new NPUReconciler(new NPURemoteAdapter(ids[i]), { mods: {}, states: null });
+                var one = rec.runRemote();
+                res.instances++;
+                res.checked += one.checked;
+                res.finalized += one.finalized;
+            } catch (e) {
+                res.errors++;
+                if (e.npuRemoteCode === 'auth' || e.npuRemoteCode === 'forbidden') { registry.recordAccessFailure(ids[i], e.message); }
+                gs.warn('[PluginUpdater] remote monitor of instance ' + ids[i] + ' failed: ' + e);
+            }
+        }
+        return res;
+    },
+
+    // Passata sull'istanza dell'adapter. Lancia se le letture comuni falliscono.
+    runRemote: function() {
+        var log = this._log();
+        var rows = log.activeRows('', this.ACTIVE_STATUSES);
+        var finals = log.remoteFailedRows(this.REMOTE_REVERIFY_HOURS);
+        var nowMs = new GlideDateTime().getNumericValue(), touched = {}, batchLast = {};
+        var checked = rows.length, finalized = 0;
+
+        // 1) Claim senza piano: prima di chiudere si cerca il marcatore sul target.
+        var unverified = {}, i, r;
+        for (i = 0; i < rows.length; i++) {
+            r = rows[i];
+            if (r.plan || !log.isClaim(r.msg)) { continue; }
+            if (log.claimFresh(r.msg, nowMs)) { unverified[r.id] = 'wait'; continue; }
+            try {
+                var planId = this._sysId(this.adapter.findInstallPlan(log.LAUNCH_MARKER + r.id));
+                if (planId) {
+                    log._attachPlan(r, planId, '', true);
+                    rows[i] = log.rowSnap(r.id) || r;
+                } else {
+                    unverified[r.id] = 'absent';
+                }
+            } catch (es) {
+                if (es.npuRemoteCode === 'auth' || es.npuRemoteCode === 'forbidden') { throw es; }
+                unverified[r.id] = 'wait';
+                gs.warn('[PluginUpdater] remote monitor: the install plan of row ' + r.id + ' could not be searched: ' + es);
+            }
+        }
+
+        // 2) Una lettura delle versioni e una dei piani.
+        var cache = (rows.length || finals.length) ? this.loadVersions(log.appIdsOf(rows.concat(finals))) : {};
+        var planIds = [];
+        for (i = 0; i < rows.length; i++) { if (rows[i].plan) { planIds.push(rows[i].plan); } }
+        var plans = planIds.length ? this.adapter.planStates(planIds) : {};
+
+        // 3) Esito riga per riga.
+        for (i = 0; i < rows.length; i++) {
+            r = rows[i];
+            if (unverified[r.id] === 'wait') { continue; }
+            var v = this.verify(r.appId, r.target, cache);
+            var done = !!r.target && v.matches;
+            var set = null;
+            if (r.plan) {
+                set = this._judgePlan(r, plans.hasOwnProperty(r.plan) ? plans[r.plan] : null, v, done, nowMs);
+            } else if (done) {
+                set = this._finalSet('complete', '');
+            } else if (unverified[r.id] === 'absent') {
+                if ((nowMs - log.claimTimeMs(r.msg)) >= this.SEARCH_GIVE_UP_MS) {
+                    set = this._finalSet('failed', 'The install request could not be confirmed: no install plan was found on the remote instance. It was not sent again.');
+                }
+            } else {
+                if (!batchLast.hasOwnProperty(r.batch)) { batchLast[r.batch] = this._batchLastActivityMs(r.batch); }
+                var refMs = batchLast[r.batch] || new GlideDateTime(r.started).getNumericValue();
+                if (refMs && (nowMs - refMs) > this.IDLE_LIMIT_MS) {
+                    set = this._finalSet('failed', 'Timed out: the install was never launched on the remote instance.');
+                }
+            }
+            if (set && log.differs(r, set) && log.casRow(r, set) && set.u_completed_at) { finalized++; touched[r.batch] = true; }
+        }
+
+        finalized += this._reverifyPass('failed', '', cache, touched, finals);
+        log.refreshBatches(touched);
+        gs.info('[PluginUpdater] remote monitor ' + this._instanceId() + ' checked=' + checked + ' finalized=' + finalized);
+        return { checked: checked, finalized: finalized };
+    },
+
+    _finalSet: function(status, message) {
+        return { u_status: status, u_error_message: ('' + message).substring(0, 1000), u_percent_complete: 100, u_completed_at: new GlideDateTime() };
+    },
+
+    // Riga con un piano. plan = { state, updated } o null se il piano non c'e'.
+    _judgePlan: function(r, plan, v, done, nowMs) {
+        var staleMs = this.ROW_STALE_HOURS * 3600000;
+        var state = plan ? ('' + plan.state).toLowerCase().replace(/ /g, '_') : '';
+        if (plan && this.PLAN_TERMINAL.hasOwnProperty(state)) {
+            if (done) { return this._finalSet('complete', ''); }
+            var message = this.failMessage(null, v, r.target);
+            var reason = this._planReason(r);
+            return this._finalSet('failed', reason ? message + ' — ' + reason : message);
+        }
+        if (plan) {
+            var updated = plan.updated ? new GlideDateTime(plan.updated).getNumericValue() : 0;
+            if (updated && (nowMs - updated) > staleMs) {
+                return done ? this._finalSet('complete', '')
+                            : this._finalSet('failed', 'No progress for ' + this.ROW_STALE_HOURS + ' h on the remote install plan (' + state + '). ' +
+                                                       this.failMessage(null, v, r.target));
+            }
+            return { u_status: (state === 'in_progress') ? 'installing' : 'queued' };
+        }
+        if (done) { return this._finalSet('complete', ''); }
+        var started = r.started ? new GlideDateTime(r.started).getNumericValue() : 0;
+        if (started && (nowMs - started) > staleMs) {
+            return this._finalSet('failed', 'The install plan was not found on the remote instance. ' + this.failMessage(null, v, r.target));
+        }
+        return null;
+    },
+
+    // Motivo dato dal target: senza markup e troncato. Se non si legge, la riga si
+    // chiude lo stesso: l'esito viene dalla versione.
+    _planReason: function(r) {
+        try {
+            return ('' + this.adapter.planMessage(r.plan)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().substring(0, 500);
+        } catch (e) {
+            gs.warn('[PluginUpdater] remote monitor: the results of plan ' + r.plan + ' could not be read: ' + e);
+            return '';
         }
     },
 
@@ -247,7 +404,8 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
             var r = rows[j];
             var v = this.verify(r.appId, r.target, verifyCache);
             if (!r.target || !v.matches) { continue; }
-            if (r.pid) {
+            // Una riga remota con un piano ha lanciato, anche senza progress id.
+            if (r.pid || r.plan) {
                 // L'install e' di una riga piu' recente: questa resta com'e'.
                 var newer = this._newerRow(r);
                 if (newer) {

@@ -5,7 +5,8 @@
  *
  * Stesso contratto di NPULocalAdapter (oggetti semplici, valori stringa); ogni lettura
  * passa da NPURemote.call. Fase 2.6: discovery, impatto e info istanza. Fase 2.7:
- * install (installBatch, l'unica scrittura sul target) e ricerca del piano. Gli altri
+ * install (installBatch, l'unica scrittura sul target) e ricerca del piano. Fase 2.8:
+ * versioni installate e stato dei piani per il monitor. Gli altri
  * metodi lanciano "non disponibile" invece di leggere i dati della console.
  *
  * Errori: una lettura fallita lancia un Error con npuRemoteCode (codice di NPURemote);
@@ -214,6 +215,16 @@ NPURemoteAdapter.prototype = {
         };
     },
 
+    // Versioni installate: { sys_id: version } per le app trovate (sys_scope).
+    installedVersions: function(ids) {
+        var out = {}, parts = this._chunks(ids);
+        for (var c = 0; c < parts.length; c++) {
+            var rows = this._page('sys_scope', 'sys_class_name=sys_store_app^sys_idIN' + parts[c].join(','), 'sys_id,version', parts[c].length).rows;
+            for (var i = 0; i < rows.length; i++) { out[this._s(rows[i].sys_id)] = this._s(rows[i].version); }
+        }
+        return out;
+    },
+
     appVersions: function(scopes, versions, limit) {
         var out = [], parts = this._chunks(scopes);
         for (var c = 0; c < parts.length && limit > out.length; c++) {
@@ -324,6 +335,30 @@ NPURemoteAdapter.prototype = {
         return (rows.length && this._s(rows[0].notes).indexOf(marker) >= 0) ? this._s(rows[0].sys_id) : '';
     },
 
+    // { sys_id: { state, updated } } dei piani trovati. Tabella non documentata.
+    planStates: function(ids) {
+        var out = {}, parts = this._chunks(ids);
+        for (var c = 0; c < parts.length; c++) {
+            var rows = this._page('sys_batch_install_plan', 'sys_idIN' + parts[c].join(','), 'sys_id,state,sys_updated_on', parts[c].length).rows;
+            for (var i = 0; i < rows.length; i++) {
+                out[this._s(rows[i].sys_id)] = { state: this._s(rows[i].state), updated: this._s(rows[i].sys_updated_on) };
+            }
+        }
+        return out;
+    },
+
+    // Primo status_message degli item di un piano (batch/results), o ''.
+    planMessage: function(planId) {
+        var res = this._call('cicd.batch_results', { args: { id: planId } });
+        var items = (res.data && res.data.result) ? res.data.result.batch_items : null;
+        if (!this._isList(items)) { return ''; }
+        for (var i = 0; i < items.length; i++) {
+            var m = this._s(items[i].status_message);
+            if (m) { return m; }
+        }
+        return '';
+    },
+
     type: 'NPURemoteAdapter'
 };
 
@@ -331,7 +366,7 @@ NPURemoteAdapter.prototype = {
 // Release e job di sync restano solo locali (li protegge NPUBase._requireLocal).
 (function() {
     var later = {
-        '2.8': ['storeApp', 'storeAppNames', 'installedVersions', 'workerStatus', 'trackerStatus', 'tracker', 'trackerChildren'],
+        '2.11': ['storeApp', 'storeAppNames', 'workerStatus', 'trackerStatus', 'tracker', 'trackerChildren'],
         '2.9': ['properties', 'propertyRecord', 'schemaMissing', 'queueMessages', 'padlocks', 'padlockStats', 'countPadlocks']
     };
     function stub(name, step) {

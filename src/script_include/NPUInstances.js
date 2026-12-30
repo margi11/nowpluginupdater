@@ -433,6 +433,23 @@ NPUInstances.prototype = Object.extendsObject(NPUBase, {
         return res;
     },
 
+    // ---- monitor remoto (R8) ---------------------------------------------------
+    // Ultimo test fallito: il monitor non chiama l'istanza finche' un test di
+    // connessione non riesce ('ok' o 'warning').
+    accessBlocked: function(instanceId) {
+        var g = new GlideRecord(this.INSTANCE_TABLE);
+        return g.get(this._sysId(instanceId)) && this._s(g.getValue('u_last_test_status')) === 'failed';
+    },
+
+    // 401 o 403 visto dal monitor: si registra come un test fallito.
+    recordAccessFailure: function(instanceId, message) {
+        var g = new GlideRecord(this.INSTANCE_TABLE);
+        if (!g.get(this._sysId(instanceId))) { return; }
+        this._saveTest(g, { status: 'failed', family: '', build: '',
+            message: 'Monitoring stopped, access refused by the instance: ' + this._s(message) +
+                     ' Fix the access, then run the connection test again.' });
+    },
+
     // Il Business Rule di validazione non rivaluta il record: cambiano solo campi del test.
     _saveTest: function(g, res) {
         g.setValue('u_last_test_status', res.status);

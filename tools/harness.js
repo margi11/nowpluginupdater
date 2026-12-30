@@ -3556,5 +3556,161 @@ test('2.7 rootOperation on a remote instance: newest root operation after the st
     eq(a.rootOperation(APP, at('2026-12-21 11:00:00'), 'sys.applifecycle.operation').id, '');
 });
 
+console.log('\n2.8 — remote monitor: plan says when, installed version says what');
+// Riga remota gia' lanciata, con il piano nello stato dato.
+function monitored(state, opt) {
+    opt = opt || {};
+    storeFixture();
+    var t = installTarget({ plan: false });
+    var b = newBatch(t), r = logRow(b.row);
+    r.u_remote_plan = PLAN; r.u_progress_id = PROG;
+    if (state) { put('sys_batch_install_plan', { sys_id: PLAN, state: state, sys_updated_on: opt.updated || NOW }); }
+    if (opt.version) { table('sys_store_app').forEach(function(a) { a.version = opt.version; }); }
+    REST.calls.length = 0;
+    return { t: t, b: b, row: r };
+}
+function monitor() { return new NPUReconciler().runRemoteAll(); }
+function callsTo(s) { return REST.calls.filter(function(c) { return c.endpoint.indexOf(s) >= 0; }).length; }
+function instRec(id) { return table(INST).filter(function(x) { return x.sys_id === id; })[0]; }
+function claimAt(row, minutesAgo) { row.u_error_message = 'Launching: claimed by the browser at ' + fromMs(toMs(NOW) - minutesAgo * 60000) + ' UTC'; }
+function unclaimed(minutesAgo, withPlan) {
+    storeFixture();
+    var t = installTarget({ plan: false }), b = newBatch(t), r = logRow(b.row);
+    claimAt(r, minutesAgo);
+    if (withPlan) { put('sys_batch_install_plan', { sys_id: PLAN, state: 'installed', notes: 'x [npu:' + b.row + ']', sys_updated_on: NOW }); }
+    REST.calls.length = 0;
+    return { t: t, b: b, row: r };
+}
+
+test('2.8 installed plan and target version: complete, batch closed, one versions read and one plans read', function() {
+    var m = monitored('installed', { version: '2.0.0' });
+    var res = monitor(); eq(res.instances, 1); eq(res.finalized, 1);
+    eq(m.row.u_status, 'complete'); eq('' + m.row.u_percent_complete, '100'); ok(!!m.row.u_completed_at);
+    eq(table('u_plugin_updater_batch')[0].u_state, 'complete');
+    eq(callsTo('sys_scope'), 1); eq(callsTo('sys_batch_install_plan'), 1); eq(REST.calls.length, 2);
+});
+test('2.8 two rows of one instance: still one versions read and one plans read', function() {
+    var m = monitored('installed', { version: '2.0.0' });
+    var other = row({ batch: m.b.key, status: 'queued', started: NOW });
+    other.u_target_instance = m.t.id; other.u_store_app_id = APP2; other.u_target_version = '2.0.0'; other.u_remote_plan = PLAN;
+    eq(monitor().finalized, 2); eq(REST.calls.length, 2);
+});
+test('2.8 plan ready or in progress: queued or installing, even if the version is already there', function() {
+    var m = monitored('in_progress', { version: '2.0.0' });
+    monitor(); eq(m.row.u_status, 'installing'); ok(!m.row.u_completed_at);
+    table('sys_batch_install_plan')[0].state = 'Ready';
+    monitor(); eq(m.row.u_status, 'queued');
+    table('sys_batch_install_plan')[0].state = 'In progress';
+    monitor(); eq(m.row.u_status, 'installing');
+});
+test('2.8 invalid or failed plan below the target (any case): failed with the reason of the target, without markup', function() {
+    ['invalid', 'Invalid', 'FAILED', 'Partial Install', 'rolled_back'].forEach(function(s) {
+        reset();
+        var m = monitored(s);
+        var base = REST.route;
+        REST.route = function(req) {
+            if (req.endpoint.indexOf('/batch/results/') > 0) {
+                return { status: 200, body: JSON.stringify({ result: { batch_items: [{ status_message: '<b>Specified version</b>  not valid ' + new Array(700).join('x') }] } }) };
+            }
+            return base(req);
+        };
+        monitor(); eq(m.row.u_status, 'failed', s);
+        ok(m.row.u_error_message.indexOf('Install did not apply: still at 1.0.0') === 0, m.row.u_error_message);
+        ok(m.row.u_error_message.indexOf('Specified version not valid') > 0 && m.row.u_error_message.indexOf('<b>') < 0, 'reason');
+        ok(m.row.u_error_message.length <= 600, 'truncated');
+    });
+});
+test('2.8 the results cannot be read: the row is failed all the same', function() {
+    var m = monitored('invalid');
+    var base = REST.route;
+    REST.route = function(req) { return req.endpoint.indexOf('/batch/results/') > 0 ? { status: 500, body: '{}' } : base(req); };
+    monitor(); eq(m.row.u_status, 'failed');
+});
+test('2.8 invalid plan but the version is at the target: complete', function() {
+    var m = monitored('invalid', { version: '2.0.0' });
+    monitor(); eq(m.row.u_status, 'complete');
+});
+test('2.8 plan without progress for 24 h: the version decides', function() {
+    var m = monitored('ready', { updated: '2026-12-19 10:00:00' });
+    monitor(); eq(m.row.u_status, 'failed'); ok(m.row.u_error_message.indexOf('No progress for 24 h') === 0, m.row.u_error_message);
+    reset();
+    var n = monitored('ready', { updated: '2026-12-19 10:00:00', version: '2.0.0' });
+    monitor(); eq(n.row.u_status, 'complete');
+});
+test('2.8 plan not found: wait below the target, fail after 24 h, complete at the target', function() {
+    var m = monitored('');
+    monitor(); eq(m.row.u_status, 'queued');
+    m.row.u_started_at = '2026-12-19 10:00:00';
+    monitor(); eq(m.row.u_status, 'failed');
+    reset();
+    var n = monitored('', { version: '2.0.0' });
+    monitor(); eq(n.row.u_status, 'complete');
+});
+test('2.8 claim without a plan: fresh is left alone, stale is searched by the marker and linked', function() {
+    var f = unclaimed(5, true);
+    monitor(); eq(f.row.u_status, 'queued'); eq(f.row.u_remote_plan || '', '');
+    reset();
+    var m = unclaimed(15, true);
+    monitor(); eq(m.row.u_remote_plan, PLAN); eq(m.row.u_status, 'failed', 'judged in the same pass: installed plan, version below');
+    ok(m.row.u_error_message.indexOf('Install did not apply') === 0, m.row.u_error_message);
+});
+test('2.8 marker not found: wait until 60 minutes, then the version decides', function() {
+    var m = unclaimed(30);
+    monitor(); eq(m.row.u_status, 'queued');
+    claimAt(m.row, 61);
+    monitor(); eq(m.row.u_status, 'failed'); ok(m.row.u_error_message.indexOf('could not be confirmed') > 0, m.row.u_error_message);
+    reset();
+    var n = unclaimed(61);
+    table('sys_store_app').forEach(function(a) { a.version = '2.0.0'; });
+    monitor(); eq(n.row.u_status, 'complete');
+});
+test('2.8 the marker search fails: the row is not touched, however old', function() {
+    var m = unclaimed(600);
+    var base = REST.route;
+    REST.route = function(req) { return req.endpoint.indexOf('sys_batch_install_plan') > 0 ? { status: 500, body: '{}' } : base(req); };
+    monitor(); eq(m.row.u_status, 'queued');
+});
+test('2.8 versions or plans cannot be read: nothing is closed', function() {
+    var m = monitored('installed', { version: '2.0.0' });
+    REST.route = function() { return { status: 500, body: '{}' }; };
+    var res = monitor(); eq(res.errors, 1); eq(m.row.u_status, 'queued');
+    eq(instRec(m.t.id).u_last_test_status || '', '', 'a 500 does not block the instance');
+});
+test('2.8 never claimed: failed only after the batch has been idle for 60 minutes', function() {
+    storeFixture();
+    var t = installTarget({ plan: false }), b = newBatch(t), r = logRow(b.row);
+    r.u_started_at = fromMs(toMs(NOW) - 30 * 60000);
+    monitor(); eq(r.u_status, 'queued');
+    r.u_started_at = fromMs(toMs(NOW) - 61 * 60000);
+    monitor(); eq(r.u_status, 'failed'); ok(r.u_error_message.indexOf('never launched') > 0);
+});
+test('2.8 401 or 403: recorded as a failed test, no more calls until a test succeeds', function() {
+    [401, 403].forEach(function(code) {
+        reset();
+        var m = monitored('installed', { version: '2.0.0' });
+        var base = REST.route;
+        REST.route = function() { return { status: code, body: '{}' }; };
+        monitor(); eq(REST.calls.length, 1, 'one call'); eq(m.row.u_status, 'queued');
+        eq(instRec(m.t.id).u_last_test_status, 'failed');
+        var res = monitor(); eq(res.blocked, 1); eq(REST.calls.length, 1, 'no further call');
+        instRec(m.t.id).u_last_test_status = 'warning'; REST.route = base;
+        monitor(); eq(m.row.u_status, 'complete');
+    });
+});
+test('2.8 a failed remote row with a plan is re-checked for 6 h', function() {
+    var m = monitored('invalid');
+    monitor(); eq(m.row.u_status, 'failed');
+    table('sys_store_app').forEach(function(a) { a.version = '2.0.0'; });
+    REST.calls.length = 0;
+    monitor(); eq(m.row.u_status, 'complete'); ok(m.row.u_error_message.indexOf('Installed after re-check') === 0); eq(callsTo('sys_scope'), 1);
+});
+test('2.8 nothing remote to check: no call; runJob reports the remote pass', function() {
+    var m = monitored('installed', { version: '2.0.0' });
+    m.row.u_status = 'complete';
+    var r = new NPUReconciler().runJob(); eq(r.ok, true); eq(r.data.remote.instances, 0); eq(REST.calls.length, 0);
+    m.row.u_status = 'queued';
+    eq(new NPUReconciler().runJob().data.remote.finalized, 1);
+});
+
 console.log('\n' + (count - failures) + '/' + count + ' passed');
 process.exit(failures ? 1 : 0);
