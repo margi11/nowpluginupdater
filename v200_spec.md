@@ -777,6 +777,10 @@ Steps: 3.0 read-only probes, 3.1 data model, 3.2 snapshot and job, 3.3 fleet Hom
   - View *Version matrix* (from the Fleet view): rows by scope, one column per instance, filters *Only updatable* (default) / *Only differences* / *All applications*, column toggles, *Reload*. No name search (not in H5).
   - Live: SHA-256 equal to the repository; the Ajax reads identical before and after. Real reads on the three instances: 391 updatable rows, 1,152 with differences, 1,626 in all; 931 highlighted cells = 236 + 342 + 353 as on the cards; all columns read within about 7 s (responses 94–165 KB). Golden master 44/44 identical to 3.4 (one Guide text changed).
   - Not tested live: a column that cannot be read (harness only).
+- **3.6 ✔ (2026-12-30)** — fleet run, server side, on `empgmarongiu1`, update set "Now Plugin Updater 2.0.0 - Phase 3.6" (`ef20ece0…`, in progress, 3 entries: Script Include 3). Code commit `61f8833` (harness 353/353).
+  - `createBatch(apps, fleet_run)`: `fleet_run` (`f_` + 6–30 lowercase letters or digits) is stored on the batch record only; the batch key gets a 4-character random suffix.
+  - `getFleetRun`: the batches of one run with instance, name, state and counters (console tables only). No UI change.
+  - Live: SHA-256 equal to the repository; the Ajax reads identical before and after; `getFleetRun` read-only (`bad_request`, `not_found`). `createBatch` not called live: first real use in 3.7.
 
 ---
 
