@@ -766,6 +766,12 @@ Steps: 3.0 read-only probes, 3.1 data model, 3.2 snapshot and job, 3.3 fleet Hom
   - Golden master 44/44 identical to the 3.2 page except the declared additions (Fleet view, *Add instance* in Home, one Guide paragraph); the runners now answer `getFleet` with no remote instance.
   - Seen, not changed: the card shows the patch as stored by `parseBuild` ("3w51", as the Instances view), the instance Home shows "Patch 3".
   - Not tested live: unreachable and blocked cards (harness only), running activity with a batch in progress.
+- **3.4 ✔ (2026-12-30)** — live refresh on `empgmarongiu1`, update set "Now Plugin Updater 2.0.0 - Phase 3.4" (`f1da5428…`, in progress, 3 entries: Script Include 2, UI Page 1). Code commit `20a200c` (harness 347/347).
+  - `NPUFleet.live` / `refreshLive`: queue health and running install workers only; writes `u_installs_running`, `u_queue_status`, `u_queue_waiting`, not `u_data_on` or `u_checked_on`; clears `unreachable` when the instance answers again; no call without a full snapshot or with a blocked access.
+  - Fleet view: every `npu.fleet.live_refresh_seconds` only for cards with a running batch, max 3 in parallel, then `getFleet` for the batch counters; stops when the page is hidden or the view is not Fleet.
+  - Live: SHA-256 equal to the repository; the Ajax reads identical before and after. Browser test with a simulated running batch in `getFleet` and real `refreshLive` on the three instances: all `ok`, a round every 20 s, no call while hidden, on Monitor or without a batch. Golden master 44/44 identical to 3.3 (one Guide sentence added).
+  - Note for browser tests: the Ajax calls of the first page load do not go through the Playwright route; reload the data with a click before patching replies.
+  - Not tested with a real batch (step 3.9).
 
 ---
 
