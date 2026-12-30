@@ -16,6 +16,8 @@
  *    http_connection attiva, una credenziale, e lo stesso URL dell'istanza. Qui non si
  *    legge MAI la credenziale: solo il riferimento.
  *  - Cancellazione rifiutata finche' l'istanza ha righe di log o batch aperti (R11).
+ *  - URL non modificabile mentre sull'istanza c'e' lavoro in corso (R10): righe e
+ *    sync in volo verrebbero giudicate sui dati di un'altra istanza.
  *  - Elenco per la UI e connection test (R4, Fase 2.4): le chiamate passano da
  *    NPURemote; qui si interpretano gli esiti e si scrivono u_last_test_*, u_family,
  *    u_build. Il test e' in sola lettura sul target.
@@ -213,6 +215,46 @@ NPUInstances.prototype = Object.extendsObject(NPUBase, {
         if (w.batches) { parts.push(w.batches + (w.batches === 1 ? ' batch still open' : ' batches still open')); }
         return 'This instance cannot be deleted: it has ' + parts.join(' and ') +
                '. Wait until they finish, or cancel them from the Monitor, then delete it. To stop using it now, deactivate it.';
+    },
+
+    // ---- cambio di destinazione (Business Rule "NPU - Validate instance", R10) --
+    // '' se l'URL puo' cambiare, altrimenti il motivo. Il confronto e' tra URL
+    // normalizzati: una diversa grafia dello stesso host non e' un cambio.
+    retargetProblem: function(current, previous) {
+        var n = this.normalizeUrl(current.getValue('u_url')), old = this.normalizeUrl(previous.getValue('u_url'));
+        if (n.ok && old.ok && n.url === old.url) { return ''; }
+        var id = this._sysId(current.getUniqueValue());
+        if (!id) { return ''; }
+        var work = this.openWork(id), recent = this._recentFailedPlans(id), parts = [];
+        if (work.rows) { parts.push(work.rows + (work.rows === 1 ? ' install still open' : ' installs still open')); }
+        if (work.batches) { parts.push(work.batches + (work.batches === 1 ? ' batch still open' : ' batches still open')); }
+        if (recent) { parts.push(recent + (recent === 1 ? ' failed install still being re-checked' : ' failed installs still being re-checked')); }
+        if (this._syncActive(id)) { parts.push('a Store sync running'); }
+        if (!parts.length) { return ''; }
+        return 'The URL of this instance cannot be changed: it has ' + parts.join(', ') +
+               '. Wait until this work ends, or register the other URL as a new instance.';
+    },
+
+    // Righe fallite con un piano che il monitor remoto ricontrolla ancora: stessa
+    // finestra di NPUInstallLog.instancesToCheck.
+    _recentFailedPlans: function(id) {
+        var probe = new GlideRecord(this.LOG_TABLE);
+        // Una condizione su un campo assente verrebbe ignorata.
+        if (!probe.isValidField('u_target_instance') || !probe.isValidField('u_remote_plan')) { return 0; }
+        var ga = new GlideAggregate(this.LOG_TABLE);
+        ga.addQuery('u_target_instance', id);
+        ga.addQuery('u_status', 'failed');
+        ga.addNotNullQuery('u_remote_plan');
+        ga.addQuery('u_completed_at', '>=', gs.hoursAgo(this._reconciler().REMOTE_REVERIFY_HOURS));
+        ga.addAggregate('COUNT');
+        ga.query();
+        return ga.next() ? (parseInt(ga.getAggregate('COUNT'), 10) || 0) : 0;
+    },
+
+    // Sync dello Store dell'istanza ancora 'running' e non scaduta (nessuna
+    // chiamata al target: si legge solo lo stato sulla console).
+    _syncActive: function(id) {
+        return new NPUBase(new NPURemoteAdapter(id))._storeSync()._syncLocked();
     },
 
     // ---- elenco per la UI ------------------------------------------------------

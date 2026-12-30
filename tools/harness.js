@@ -2684,6 +2684,7 @@ test('2.1 R3: NPUInstances never reads a credential', function() {
 function runBr(file, current, stub) {
     var calls = [], msgs = [];
     var g = { NPUInstances: function() { this.validateRecord = function(c) { calls.push('validate'); return stub(c); };
+                                            this.retargetProblem = function() { return ''; };
                                             this.deleteProblem = function(id) { calls.push('delete:' + id); return stub(id); }; } };
     vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'src', 'business_rule', file), 'utf8'),
         { current: current, previous: null, global: g, gs: { addErrorMessage: function(m) { msgs.push(m); } } });
@@ -3811,6 +3812,52 @@ test('2.9 remote queue: a missing field or a 403 is unavailable, never healthy',
     var q = ajax('getQueueHealth', { instance: id }).data; eq(q.status, 'unavailable'); ok(q.error.indexOf('does not expose') > 0, q.error);
     reset(); id = remoteTarget({ status: 403, body: '{}' });
     eq(ajax('getQueueHealth', { instance: id }).data.status, 'unavailable');
+});
+
+console.log('\n2.10 — target lock: the URL of an instance cannot change while work runs on it (R10)');
+var RT_OLD = 'https://demo.service-now.com', RT_NEW = 'https://other.service-now.com';
+var RT_ID = 'ab000000000000000000000000000001', RT_B = 'ab000000000000000000000000000002';
+function retarget(url, id) { return inst().retargetProblem(fakeRec({ u_url: url }, id || RT_ID), fakeRec({ u_url: RT_OLD }, id || RT_ID)); }
+function rtSyncRow(state, startedAt) {
+    put('u_plugin_updater_state', { sys_id: '73796e63' + RT_ID.substring(8), u_key: 'sync:' + RT_ID, u_state: state, u_started_at: startedAt });
+}
+test('2.10 retarget: no work, another instance\'s work or final rows do not block', function() {
+    eq(retarget(RT_NEW), '');
+    put(LOG, { u_target_instance: RT_B, u_status: 'queued' });
+    put(LOG, { u_target_instance: RT_ID, u_status: 'complete', u_remote_plan: 'p', u_completed_at: NOW });
+    put(LOG, { u_target_instance: RT_ID, u_status: 'failed', u_remote_plan: 'p', u_completed_at: '2026-12-21 03:00:00' });
+    put(LOG, { u_target_instance: RT_ID, u_status: 'failed', u_completed_at: NOW });
+    put('u_plugin_updater_batch', { u_target_instance: RT_ID, u_state: 'partial' });
+    rtSyncRow('done', NOW);
+    eq(retarget(RT_NEW), '');
+});
+test('2.10 retarget: an open row, an open batch, a recently failed plan and a running sync each block', function() {
+    function blocks(label) { var p = retarget(RT_NEW); ok(p.indexOf('cannot be changed') >= 0 && p.indexOf(label) >= 0, label + ' -> ' + p); }
+    put(LOG, { u_target_instance: RT_ID, u_status: 'installing' }); blocks('1 install still open');
+    reset(); put('u_plugin_updater_batch', { u_target_instance: RT_ID, u_state: 'running' }); blocks('1 batch still open');
+    reset(); put(LOG, { u_target_instance: RT_ID, u_status: 'failed', u_remote_plan: 'p', u_completed_at: '2026-12-21 05:00:00' }); blocks('1 failed install still being re-checked');
+    reset(); rtSyncRow('running', '2026-12-21 09:45:00'); blocks('a Store sync running');
+});
+test('2.10 retarget: an expired sync and a different spelling of the same URL do not block', function() {
+    rtSyncRow('running', '2026-12-21 09:00:00');
+    eq(retarget(RT_NEW), '', 'expired');
+    put(LOG, { u_target_instance: RT_ID, u_status: 'queued' });
+    eq(retarget('HTTPS://Demo.service-now.com/'), '');
+    ok(retarget('not a url').indexOf('cannot be changed') >= 0, 'an invalid URL is still a change');
+});
+test('2.10 BR validate: a busy instance refuses the new URL before validation; alias and name changes are not frozen', function() {
+    function run(changed, problem) {
+        var calls = [], msgs = [], c = brCurrent('update', changed, '1');
+        var g = { NPUInstances: function() { this.retargetProblem = function() { calls.push('retarget'); return problem; };
+                                             this.validateRecord = function() { calls.push('validate'); return ''; }; } };
+        vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'src', 'business_rule', 'npu_validate_instance.js'), 'utf8'),
+            { current: c, previous: {}, global: g, gs: { addErrorMessage: function(m) { msgs.push(m); } } });
+        return { calls: J(calls), msgs: J(msgs), aborted: c.aborted };
+    }
+    eq(J(run(['u_url'], 'Busy.')), J({ calls: J(['retarget']), msgs: J(['Busy.']), aborted: true }));
+    eq(run(['u_url'], '').calls, J(['retarget', 'validate']));
+    eq(run(['u_alias'], 'Busy.').calls, J(['validate']));
+    eq(run(['u_name'], 'Busy.').calls, J(['validate']));
 });
 
 console.log('\n' + (count - failures) + '/' + count + ' passed');
