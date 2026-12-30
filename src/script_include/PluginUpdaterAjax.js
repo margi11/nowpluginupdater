@@ -17,7 +17,8 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
     //
     // La logica vive nei moduli Global NPU* (non client-callable):
     //   NPUBase (base comune), NPUCatalog, NPUStoreSync, NPUInstallLog,
-    //   NPUReconciler, NPUQueueHealth.
+    //   NPUReconciler, NPUQueueHealth, NPUInstances (registro e connection test,
+    //   che chiama le istanze remote tramite NPURemote).
     // Ogni richiesta crea un solo contesto condiviso (_ctx): i moduli si
     // ritrovano tra loro e leggono una volta sola gli stati del tracker.
     // Ogni sys_id preso dal client e' validato a 32 caratteri esadecimali nei
@@ -39,6 +40,7 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
     _log:         function() { return this._m()._log(); },
     _reconciler:  function() { return this._m()._reconciler(); },
     _queueHealth: function() { return this._m()._queueHealth(); },
+    _instances:   function() { return new NPUInstances(null, this._ctx()); },
 
     // ---- guard ----
     _guard: function() { return gs.hasRole('admin'); },
@@ -118,6 +120,20 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
             catch (e3) { out.queueHealth = { status: 'unavailable', waiting: 0 }; out.queueHealthError = '' + e3; }
             return this._okRes(out);
         });
+    },
+
+    // =======================================================================
+    // Istanze remote (Fase 2.4)
+    // =======================================================================
+
+    // listInstances — { instances:[{ id, name, url, active, alias, family, patch, build, lastTest }] }
+    listInstances: function() {
+        return this._run('listInstances', function() { return this._instances().listInstances(); });
+    },
+
+    // testInstance — param: instance (sys_id). Sola lettura sul target; salva l'esito sul record.
+    testInstance: function() {
+        return this._run('testInstance', function() { return this._instances().testInstance(this._p('instance')); });
     },
 
     // =======================================================================

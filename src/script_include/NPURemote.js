@@ -194,7 +194,16 @@ NPURemote.prototype = Object.extendsObject(NPUBase, {
     },
 
     // ---- istanza di destinazione (senza segreti) ---------------------------------
-    // { ok, code, error, id, name, url, aliasId, kind: 'basic'|'oauth' }
+    // Pubblico per il connection test (R4): stessi controlli di ogni chiamata.
+    // { ok, code, error, id, name, url, aliasId, kind: 'basic'|'oauth', user }
+    // user = campo user_name della credenziale Basic (non e' un segreto); '' con OAuth.
+    target: function(instanceId) {
+        var t = this._target(instanceId);
+        return { ok: t.ok, code: t.code, error: t.error, id: t.id || '', name: t.name || '', url: t.url || '',
+                 aliasId: t.aliasId || '', kind: t.kind || '', user: t.user || '' };
+    },
+
+    // { ok, code, error, id, name, url, aliasId, kind: 'basic'|'oauth', user }
     _target: function(instanceId) {
         var id = this._sysId(instanceId);
         if (!id) { return { ok: false, code: 'bad_request', error: 'Select a remote instance.', name: '' }; }
@@ -213,31 +222,41 @@ NPURemote.prototype = Object.extendsObject(NPUBase, {
         var aliasId = this._sysId(g.getValue('u_alias'));
         var ap = reg.aliasProblem(aliasId, n.url);
         if (ap) { out.error = ap; return out; }
-        var kind = this._credentialKind(aliasId);
-        if (!kind) {
+        var cred = this._credential(aliasId);
+        if (!cred.kind) {
             out.error = 'The credential of the alias must be a Basic Auth or an OAuth 2.0 credential.';
             return out;
         }
-        out.ok = true; out.code = 'ok'; out.url = n.url; out.aliasId = aliasId; out.kind = kind;
+        out.ok = true; out.code = 'ok'; out.url = n.url; out.aliasId = aliasId; out.kind = cred.kind; out.user = cred.user;
         return out;
     },
 
-    // Tipo della credenziale dalla classe del record (non legge la credenziale).
-    _credentialKind: function(aliasId) {
+    _credentialKind: function(aliasId) { return this._credential(aliasId).kind; },
+
+    // { kind: 'basic'|'oauth'|'', user } dalla classe del record e, per Basic, dal
+    // campo user_name del record figlio. Non legge password ne' token.
+    _credential: function(aliasId) {
+        var cid = this._credentialId(aliasId);
+        if (!cid) { return { kind: '', user: '' }; }
+        var cr = new GlideRecord('discovery_credentials');
+        if (!cr.get(cid)) { return { kind: '', user: '' }; }
+        var cls = this._str(cr.getValue('sys_class_name'));
+        if (cls === 'oauth_2_0_credentials') { return { kind: 'oauth', user: '' }; }
+        if (cls !== 'basic_auth_credentials') { return { kind: '', user: '' }; }
+        // I campi della classe figlia si leggono dal record della sua tabella.
+        var b = new GlideRecord('basic_auth_credentials');
+        var user = b.get(cid) ? this._str(b.getValue('user_name')) : '';
+        return { kind: 'basic', user: user };
+    },
+
+    _credentialId: function(aliasId) {
         var c = new GlideRecord('http_connection');
         c.addQuery('connection_alias', aliasId);
         c.addQuery('active', true);
         c.setLimit(1);
         c.query();
         if (!c.next()) { return ''; }
-        var credId = this._sysId(c.getValue('credential'));
-        if (!credId) { return ''; }
-        var cr = new GlideRecord('discovery_credentials');
-        if (!cr.get(credId)) { return ''; }
-        var cls = this._str(cr.getValue('sys_class_name'));
-        if (cls === 'basic_auth_credentials') { return 'basic'; }
-        if (cls === 'oauth_2_0_credentials') { return 'oauth'; }
-        return '';
+        return this._sysId(c.getValue('credential'));
     },
 
     // ---- invio --------------------------------------------------------------------

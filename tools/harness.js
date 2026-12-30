@@ -243,7 +243,7 @@ FakeRM.prototype.setRequestBody = function(b) { this.req.body = b; };
 FakeRM.prototype.setBasicAuth = function(u, p) { this.req.basic = [u, p]; };
 FakeRM.prototype.execute = function() {
     REST.calls.push(this.req);
-    var r = REST.script.length ? REST.script.shift() : { status: 200, body: '{"result":[]}' };
+    var r = REST.script.length ? REST.script.shift() : (REST.route ? REST.route : { status: 200, body: '{"result":[]}' });
     if (typeof r === 'function') { r = r(this.req); }
     if (r.thrown) { throw new Error(r.thrown); }
     return new FakeResp(r);
@@ -2732,10 +2732,11 @@ function rcall(id, key, opts) { var n = logLines.length; var o = rem().call(id, 
 // Istanza remota completa: record, alias, connessione, credenziale (classe), provider finto.
 function remoteFixture(opt) {
     opt = opt || {};
-    REST = { calls: [], script: opt.script || [] }; CONN = { aliases: {}, reads: 0 };
+    REST = { calls: [], script: opt.script || [], route: opt.route || null }; CONN = { aliases: {}, reads: 0 };
     var aliasId = aliasFixture(opt.connUrl || T_URL, {});
     put('discovery_credentials', { sys_id: 'cccc0000000000000000000000000001',
         sys_class_name: opt.cls || (opt.oauth ? 'oauth_2_0_credentials' : 'basic_auth_credentials') });
+    if (!opt.oauth && !opt.cls) { put('basic_auth_credentials', { sys_id: 'cccc0000000000000000000000000001', user_name: opt.user === undefined ? 'svc_npu' : opt.user }); }
     var i = put(INST, { u_name: 'Target', u_url: opt.url || T_URL, u_alias: aliasId, u_active: opt.inactive ? 'false' : 'true' });
     CONN.aliases[aliasId] = { url: opt.infoUrl || T_URL, user: opt.user === undefined ? 'svc_npu' : opt.user,
         password: opt.pw === undefined ? CANARY_PW : opt.pw, tokens: opt.tokens || [CANARY_TOK] };
@@ -2903,6 +2904,181 @@ test('2.2 R3 canary: no password or token in any outcome or log line of this sec
     var src = siSource('NPURemote');
     eq((src.match(/\bgs\.[a-zA-Z]+\(/g) || []).join(','), 'gs.warn(', 'gs calls in NPURemote');
     ok(src.indexOf('getDecryptedValue') < 0 && src.indexOf('user_password') < 0, 'no direct secret read');
+});
+
+console.log('\n2.4 — connection test, instance list, service-user check script (R4)');
+var WAR = 'glide-brazil-08-25-2026__patch3w51-12-11-2026_12-16-2026_1307.zip';
+var SVC_SYS = 'dddd0000000000000000000000000001';
+// Target finto: risponde secondo il path e la query; o = eccezioni per singolo passo.
+function targetRoute(o) {
+    o = o || {};
+    return function(req) {
+        var q = {}; req.query.forEach(function(p) { q[p[0]] = p[1]; });
+        var path = req.endpoint.replace(T_URL, '');
+        function ans(key, dflt) { return o[key] ? (typeof o[key] === 'function' ? o[key](req) : o[key]) : dflt; }
+        if (path === '/api/now/table/sys_properties') { return ans('war', { status: 200, body: J({ result: [{ value: WAR }] }) }); }
+        if (path === '/api/now/table/sys_user') {
+            return ans('user', { status: 200, body: J({ result: [{ sys_id: SVC_SYS, user_name: 'svc_npu', active: 'true', web_service_access_only: 'true', failed_attempts: '0' }] }) });
+        }
+        if (path === '/api/now/table/sys_user_has_role') {
+            var roles = o.roles || ['admin', 'sn_cicd.sys_ci_automation', 'snc_basic_auth_api_access', 'snc_internal'];
+            return { status: 200, body: J({ result: roles.map(function(r) { return { 'role.name': r }; }) }) };
+        }
+        if (path === '/api/now/table/sys_scope') { return ans('scope', { status: 200, body: J({ result: [{ scope: 'sn_x', version: '1.0.0' }] }), headers: { 'x-total-count': '1108' } }); }
+        if (path === '/api/sn_appclient/v1/appmanager/apps') {
+            return ans('apps', { status: 200, body: J({ result: { apps: [{ sys_id: 'a', scope: 'sn_x', version: '1.0.0', latest_version: '1.1.0' }] } }), headers: { 'x-total-count': '239' } });
+        }
+        if (path.indexOf('/api/now/stats/') === 0) { return ans('stats_' + path.substring(15), { status: 200, body: J({ result: { stats: { count: '5' } } }) }); }
+        return { status: 404, body: J({ error: { message: 'no route ' + path } }) };
+    };
+}
+function instRec(id) { return table(INST).filter(function(x) { return x.sys_id === id; })[0]; }
+function checkOf(res, key) { return res.checks.filter(function(c) { return c.key === key; })[0]; }
+function runTest(id) { var r = inst().testInstance(id); ALL_OUT.push(r); return r; }
+
+test('2.4 parseBuild: family and patch from glide.war', function() {
+    eq(J(inst().parseBuild(WAR)), J({ family: 'Brazil', patch: '3w51' }));
+    eq(J(inst().parseBuild('glide-australia-02-11-2026__patch9w51-12-11-2026_12-16-2026_1336.zip')), J({ family: 'Australia', patch: '9w51' }));
+    eq(J(inst().parseBuild('glide-zurich-07-01-2025__patch0-hotfix1-x.zip')), J({ family: 'Zurich', patch: '0' }));
+    eq(J(inst().parseBuild('')), J({ family: '', patch: '' }));
+});
+test('2.4 testInstance, Basic, healthy target: ok, every check ok, record updated, read-only calls', function() {
+    var id = remoteFixture({ route: targetRoute() });
+    var r = runTest(id);
+    ok(r.ok, r.error); var d = r.data;
+    eq(d.status, 'ok'); eq(d.family, 'Brazil'); eq(d.patch, '3w51'); eq(d.build, WAR); eq(d.kind, 'basic'); eq(d.user, 'svc_npu');
+    eq(d.message, 'All checks passed (Brazil Patch 3w51).');
+    eq(d.checks.map(function(c) { return c.key + ':' + c.level; }).join(','),
+       'connection:ok,build:ok,identity:ok,roles:ok,app_index:ok,app_manager:ok,probe_sys_app_version:ok,probe_sys_suite_config:ok,probe_sys_batch_install_plan:ok');
+    ok(checkOf(d, 'app_index').message.indexOf('1108') >= 0 && checkOf(d, 'app_manager').message.indexOf('239') >= 0, 'totals shown');
+    var rec = instRec(id);
+    eq(rec.u_last_test_status, 'ok'); eq(rec.u_family, 'Brazil'); eq(rec.u_build, WAR); eq(rec.u_last_tested_on, NOW);
+    eq(REST.calls.length, 8, 'calls: build, user, roles, index, App Manager, 3 probes'); ok(REST.calls.every(function(c) { return c.method === 'GET' || c.endpoint.indexOf('/appmanager/apps') > 0; }), 'only reads');
+    ok(REST.calls.every(function(c) { return c.timeout === 20000; }), 'timeout 20 s');
+    eq(J(REST.calls[1].query[0]), J(['sysparm_query', 'user_name=svc_npu']));
+    eq(J(REST.calls[2].query[0]), J(['sysparm_query', 'user=' + SVC_SYS]));
+});
+test('2.4 testInstance: Basic 401 stops at the first call with the prescriptive message', function() {
+    var id = remoteFixture({ route: targetRoute({ war: { status: 401, body: J({ error: { message: 'User Not Authenticated' } }) } }) });
+    var d = runTest(id).data;
+    eq(d.status, 'failed'); eq(REST.calls.length, 1);
+    ['saved EMPTY', 'service-user check script', 'snc_basic_auth_api_access', 'failed login count'].forEach(function(w) { ok(d.message.indexOf(w) >= 0, 'mentions ' + w); });
+    eq(instRec(id).u_last_test_status, 'failed'); ok(!instRec(id).u_family, 'family not written on failure');
+});
+test('2.4 testInstance: 403 unscoped api names the auth scope; other 403 names admin', function() {
+    var id = remoteFixture({ oauth: true, route: targetRoute({ war: { status: 403, body: J({ error: { message: 'Access to unscoped api is not allowed' } }) } }) });
+    ok(runTest(id).data.message.indexOf('auth scope useraccount') >= 0);
+    reset(); id = remoteFixture({ route: targetRoute({ war: { status: 403, body: J({ error: { message: 'ACL' } }) } }) });
+    ok(runTest(id).data.message.indexOf('role admin') >= 0);
+});
+test('2.4 testInstance: timeout, unreachable and non-JSON answers have their own advice', function() {
+    var id = remoteFixture({ route: targetRoute({ war: { status: 0, err: 'Request timed out' } }) });
+    ok(runTest(id).data.message.indexOf('within 20 seconds') >= 0);
+    reset(); id = remoteFixture({ route: targetRoute({ war: { status: 0, err: 'UnknownHost' } }) });
+    ok(runTest(id).data.message.indexOf('could not reach') >= 0);
+    reset(); id = remoteFixture({ route: targetRoute({ war: { status: 200, body: '<html>Instance hibernating</html>' } }) });
+    ok(runTest(id).data.message.indexOf('hibernating') >= 0);
+});
+test('2.4 testInstance: missing required role = failed; missing Basic role, no WSAO, failed attempts = warnings', function() {
+    var id = remoteFixture({ route: targetRoute({ roles: ['admin'] }) });
+    var d = runTest(id).data;
+    eq(d.status, 'failed'); ok(checkOf(d, 'roles').message.indexOf('sn_cicd.sys_ci_automation') >= 0);
+    eq(checkOf(d, 'basic_auth_role').level, 'warning');
+    reset(); id = remoteFixture({ route: targetRoute({ user: { status: 200, body: J({ result: [{ sys_id: SVC_SYS, user_name: 'svc_npu', active: 'true', web_service_access_only: 'false', failed_attempts: '2' }] }) } }) });
+    d = runTest(id).data;
+    eq(d.status, 'warning'); eq(checkOf(d, 'web_service_access_only').level, 'warning'); eq(checkOf(d, 'failed_attempts').level, 'warning');
+    ok(d.message.indexOf('2 failed login attempts') >= 0, d.message);
+    eq(instRec(id).u_last_test_status, 'warning'); eq(instRec(id).u_family, 'Brazil');
+});
+test('2.4 testInstance: service user not found = failed', function() {
+    var id = remoteFixture({ route: targetRoute({ user: { status: 200, body: J({ result: [] }) } }) });
+    var d = runTest(id).data;
+    eq(d.status, 'failed'); ok(checkOf(d, 'identity').message.indexOf('was not found') >= 0);
+});
+test('2.4 testInstance: App Manager or the index changed = failed with the family; an undocumented table = warning', function() {
+    var id = remoteFixture({ route: targetRoute({ apps: { status: 200, body: J({ result: { list: [] } }) } }) });
+    var d = runTest(id).data;
+    eq(d.status, 'failed'); ok(checkOf(d, 'app_manager').message.indexOf('may differ in Brazil Patch 3w51') >= 0, checkOf(d, 'app_manager').message);
+    reset(); id = remoteFixture({ route: targetRoute({ scope: { status: 403, body: J({ error: { message: 'denied' } }) } }) });
+    eq(checkOf(runTest(id).data, 'app_index').level, 'error');
+    reset(); id = remoteFixture({ route: targetRoute({ stats_sys_suite_config: { status: 403, body: J({ error: { message: 'denied' } }) } }) });
+    d = runTest(id).data;
+    eq(d.status, 'warning'); ok(checkOf(d, 'probe_sys_suite_config').message.indexOf('HTTP 403') >= 0, checkOf(d, 'probe_sys_suite_config').message);
+});
+test('2.4 testInstance: OAuth skips identity and roles with a note, status stays ok', function() {
+    var id = remoteFixture({ oauth: true, route: targetRoute() });
+    var d = runTest(id).data;
+    eq(d.status, 'ok'); eq(d.kind, 'oauth'); eq(d.user, ''); eq(checkOf(d, 'identity').level, 'info');
+    ok(!checkOf(d, 'roles'), 'no roles check'); eq(REST.calls.length, 6);
+    ok(REST.calls.every(function(c) { return c.headers.Authorization === 'Bearer ' + CANARY_TOK; }), 'Bearer');
+});
+test('2.4 testInstance: refused target is saved as failed; bad or unknown id is not saved', function() {
+    var id = remoteFixture({ inactive: true, route: targetRoute() });
+    var d = runTest(id).data;
+    eq(d.status, 'failed'); ok(d.message.indexOf('not active') >= 0); eq(REST.calls.length, 0); eq(instRec(id).u_last_test_status, 'failed');
+    eq(runTest('x').code, 'bad_request'); eq(runTest('ab000000000000000000000000000099').code, 'not_found');
+});
+test('2.4 listInstances: rows for the UI, alias by name only, no secret', function() {
+    var id = remoteFixture({ route: targetRoute() });
+    runTest(id);
+    var l = inst().listInstances(); ALL_OUT.push(l);
+    ok(l.ok); eq(l.data.instances.length, 1);
+    var x = l.data.instances[0];
+    eq(J(Object.keys(x)), J(['id', 'name', 'url', 'active', 'alias', 'family', 'patch', 'build', 'lastTest']));
+    eq(x.name, 'Target'); eq(x.active, true); eq(x.patch, '3w51'); eq(x.lastTest.status, 'ok'); eq(x.lastTest.on, NOW);
+});
+test('2.4 façade: listInstances and testInstance exist, need admin, pass the instance parameter', function() {
+    var proto = Facade.prototype;
+    eq(typeof proto.listInstances, 'function'); eq(typeof proto.testInstance, 'function');
+    var f = Object.create(proto); var seen = null;
+    f.getParameter = function(n) { return n === 'sysparm_instance' ? 'ab000000000000000000000000000001' : null; };
+    f._instances = function() { return { testInstance: function(id) { seen = id; return { ok: true, code: 'ok', data: { status: 'ok' } }; } }; };
+    eq(JSON.parse(f.testInstance()).data.status, 'ok'); eq(seen, 'ab000000000000000000000000000001');
+    HAS_ROLE = [];
+    try { eq(JSON.parse(f.listInstances()).code, 'forbidden'); } finally { HAS_ROLE = ['admin']; }
+});
+test('2.4 R3 canary: no password or token in any test result, list or log of this section', function() {
+    var dump = JSON.stringify(ALL_OUT) + '\n' + logLines.join('\n') + '\n' + ALL_LOGS.join('\n');
+    [CANARY_PW, CANARY_TOK, CANARY_TOK2].forEach(function(s) { ok(dump.indexOf(s) < 0, 'secret leaked: ' + s.substring(0, 10)); });
+    var src = siSource('NPUInstances');
+    ["'password'", 'getCredentialAttribute', 'getDecryptedValue', 'ConnectionInfoProvider', 'user_password'].forEach(function(w) { ok(src.indexOf(w) < 0, 'NPUInstances mentions ' + w); });
+});
+function runCheckScript(user, extra) {
+    var lines = [];
+    var g2 = Object.create(gs); g2.info = function(m) { lines.push(m); logLines.push('I ' + m); };
+    var src = fs.readFileSync(path.join(ROOT, 'src', 'fix_scripts', 'check_service_user.js'), 'utf8');
+    vm.runInNewContext(src, { GlideRecord: GlideRecord, GlideAggregate: GlideAggregate, gs: g2, parseInt: parseInt, JSON: JSON });
+    return lines.join('\n');
+}
+function svcUser(o) {
+    return put('sys_user', Object.assign({ user_name: 'svc_npu_console', active: 'true', locked_out: 'false', failed_attempts: '0',
+        user_password: 'HASH-CANARY-$s$xyz', web_service_access_only: 'true' }, o || {}));
+}
+test('2.4 check script: healthy Basic service user = OK, never prints the stored hash', function() {
+    var u = svcUser();
+    ['admin', 'sn_cicd.sys_ci_automation', 'snc_basic_auth_api_access'].forEach(function(r) { put('sys_user_has_role', { user: u.sys_id, role: r }); });
+    put('sys_properties', { name: 'glide.authenticate.basic_auth.restriction.enforce', value: 'true' });
+    put('sys_properties', { name: 'glide.authenticate.basic_auth.allowed_roles', value: 'snc_basic_auth_api_access' });
+    var out = runCheckScript();
+    ok(out.indexOf('RESULT OK') >= 0, out); ok(out.indexOf('a password is stored') >= 0);
+    ok(out.indexOf('HASH-CANARY') < 0, 'hash printed');
+});
+test('2.4 check script: empty password, missing role, restricted Basic without the role = problems', function() {
+    var u = svcUser({ user_password: '', web_service_access_only: 'false', failed_attempts: '3' });
+    put('sys_user_has_role', { user: u.sys_id, role: 'admin' });
+    put('sys_properties', { name: 'glide.authenticate.basic_auth.restriction.enforce', value: 'true' });
+    put('sys_properties', { name: 'glide.authenticate.basic_auth.allowed_roles', value: 'snc_basic_auth_api_access' });
+    var out = runCheckScript();
+    ['NO password is stored', 'Missing role sn_cicd.sys_ci_automation', 'every Basic call answers 401', 'RESULT 3 problem(s), 2 note(s)'].forEach(function(w) { ok(out.indexOf(w) >= 0, 'missing: ' + w + '\n' + out); });
+});
+test('2.4 check script: OAuth client without auth scope link or with the grant disabled = problems; unknown user = problem', function() {
+    var u = svcUser();
+    ['admin', 'sn_cicd.sys_ci_automation', 'snc_basic_auth_api_access'].forEach(function(r) { put('sys_user_has_role', { user: u.sys_id, role: r }); });
+    put('oauth_entity', { name: 'NPU console', user: u.sys_id, active: 'true' });
+    var out = runCheckScript();
+    ok(out.indexOf('has no auth scope link') >= 0 && out.indexOf('grant_type.enabled is not true') >= 0, out);
+    reset(); out = runCheckScript();
+    ok(out.indexOf('No user svc_npu_console') >= 0 && out.indexOf('RESULT 1 problem(s)') >= 0, out);
 });
 
 console.log('\n' + (count - failures) + '/' + count + ' passed');

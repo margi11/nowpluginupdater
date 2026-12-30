@@ -16,6 +16,9 @@
  *    http_connection attiva, una credenziale, e lo stesso URL dell'istanza. Qui non si
  *    legge MAI la credenziale: solo il riferimento.
  *  - Cancellazione rifiutata finche' l'istanza ha righe di log o batch aperti (R11).
+ *  - Elenco per la UI e connection test (R4, Fase 2.4): le chiamate passano da
+ *    NPURemote; qui si interpretano gli esiti e si scrivono u_last_test_*, u_family,
+ *    u_build. Il test e' in sola lettura sul target.
  */
 var NPUInstances = Class.create();
 NPUInstances.prototype = Object.extendsObject(NPUBase, {
@@ -211,6 +214,234 @@ NPUInstances.prototype = Object.extendsObject(NPUBase, {
         return 'This instance cannot be deleted: it has ' + parts.join(' and ') +
                '. Wait until they finish, or cancel them from the Monitor, then delete it. To stop using it now, deactivate it.';
     },
+
+    // ---- elenco per la UI ------------------------------------------------------
+    // Nessun segreto: dell'alias solo il nome visualizzato.
+    listInstances: function() {
+        var out = [];
+        var g = new GlideRecord(this.INSTANCE_TABLE);
+        g.orderBy('u_name');
+        g.setLimit(200);
+        g.query();
+        while (g.next()) { out.push(this._row(g)); }
+        return this._ok({ instances: out });
+    },
+
+    _row: function(g) {
+        var build = this._s(g.getValue('u_build'));
+        return {
+            id: '' + g.getUniqueValue(),
+            name: this._s(g.getValue('u_name')),
+            url: this._s(g.getValue('u_url')),
+            active: this._true(g.getValue('u_active')),
+            alias: this._s(g.getDisplayValue('u_alias')),
+            family: this._s(g.getValue('u_family')),
+            patch: this.parseBuild(build).patch,
+            build: build,
+            lastTest: { status: this._s(g.getValue('u_last_test_status')), message: this._s(g.getValue('u_last_test_message')),
+                        on: g.getValue('u_last_tested_on') ? this._s(g.getDisplayValue('u_last_tested_on')) : '' }
+        };
+    },
+
+    // Famiglia e patch dal valore di glide.war, per esempio
+    // glide-brazil-08-25-2026__patch3w51-12-11-2026_12-16-2026_1307.zip -> Brazil, 3w51.
+    parseBuild: function(war) {
+        war = this._s(war);
+        var f = /^glide-([a-z]+)-/i.exec(war), p = /__patch([0-9a-z]+?)(-|\.zip|$)/i.exec(war);
+        var fam = f ? f[1].charAt(0).toUpperCase() + f[1].substring(1).toLowerCase() : '';
+        return { family: fam, patch: p ? p[1] : '' };
+    },
+
+    // ---- connection test (R4) --------------------------------------------------
+    TEST_TIMEOUT_MS: 20000,
+    REQUIRED_ROLES: ['admin', 'sn_cicd.sys_ci_automation'],
+    BASIC_RESTRICTION_ROLE: 'snc_basic_auth_api_access',
+    // Tabelle non documentate che NPU usera' (spec R5): sondate con l'Aggregate API.
+    PROBE_TABLES: ['sys_app_version', 'sys_suite_config', 'sys_batch_install_plan'],
+
+    // Esegue il test, lo salva sul record e restituisce
+    // { status: ok|warning|failed, message, checks:[{key, level, message}], family, patch, build, kind, user, ms }.
+    // level: ok | info | warning | error.
+    testInstance: function(instanceId) {
+        var id = this._sysId(instanceId);
+        if (!id) { return this._err('bad_request', 'Select an instance.'); }
+        var g = new GlideRecord(this.INSTANCE_TABLE);
+        if (!g.get(id)) { return this._err('not_found', 'The instance does not exist.'); }
+        var res = this._runTest(id);
+        this._saveTest(g, res);
+        return this._ok(res);
+    },
+
+    _runTest: function(id) {
+        var t0 = new Date().getTime();
+        var res = { status: 'ok', message: '', checks: [], family: '', patch: '', build: '', kind: '', user: '', ms: 0 };
+        var rem = new NPURemote();
+        var self = this;
+        function add(key, level, msg) { res.checks.push({ key: key, level: level, message: msg }); }
+        function call(key, opts) { opts.timeoutMs = self.TEST_TIMEOUT_MS; return rem.call(id, key, opts); }
+        function finish() { res.ms = new Date().getTime() - t0; return self._summary(res); }
+
+        var tgt = rem.target(id);
+        if (!tgt.ok) { add('target', 'error', tgt.error); return finish(); }
+        res.kind = tgt.kind; res.user = tgt.user;
+
+        // 1. connessione, autenticazione e build
+        var o = call('table.read', { args: { table: 'sys_properties' }, query: { sysparm_query: 'name=glide.war', sysparm_fields: 'value', sysparm_limit: 1 } });
+        if (!o.ok) { add('connection', 'error', this._hint(o, tgt)); return finish(); }
+        var rows = this._rows(o);
+        res.build = rows.length ? this._s(rows[0].value) : '';
+        var pb = this.parseBuild(res.build);
+        res.family = pb.family; res.patch = pb.patch;
+        add('connection', 'ok', 'Connected to ' + tgt.url + ' (' + (tgt.kind === 'oauth' ? 'OAuth 2.0' : 'Basic') + ', ' + o.meta.ms + ' ms).');
+        if (res.family) { add('build', 'ok', 'Release ' + res.family + (res.patch ? ' Patch ' + res.patch : '') + '.'); }
+        else { add('build', 'warning', 'The release of the target could not be read (glide.war): the checks below cannot be tied to a family.'); }
+
+        // 2. identita' e ruoli del service user (solo Basic: con OAuth l'utente non e' visibile dalla console)
+        if (tgt.kind === 'basic') { this._checkUser(call, tgt, add); }
+        else {
+            add('identity', 'info', 'OAuth 2.0: the console cannot see which user the OAuth client runs as. ' +
+                'Run the service-user check script on the target to verify its roles.');
+        }
+
+        // 3. indice delle applicazioni (documentato): serve a Discover e all'esito delle installazioni
+        o = call('table.read', { args: { table: 'sys_scope' }, query: { sysparm_query: 'sys_class_name=sys_store_app', sysparm_fields: 'scope,version', sysparm_limit: 1 } });
+        rows = this._rows(o);
+        if (o.ok && rows.length === 1 && rows[0].hasOwnProperty('version')) {
+            add('app_index', 'ok', 'Application index readable (' + (o.meta.total === null ? '?' : o.meta.total) + ' store applications).');
+        } else {
+            add('app_index', 'error', 'The application index (sys_scope) cannot be read: ' + this._why(o) +
+                ' Discover and the install outcome need it.');
+        }
+
+        // 4. App Manager (non documentato): elenco degli aggiornamenti
+        o = call('appmanager.apps', { query: { tab_context: 'updates', sysparm_limit: 1 } });
+        var apps = (o.ok && o.data && o.data.result && o.data.result.apps) ? o.data.result.apps : null;
+        var shapeOk = apps !== null && typeof apps.length === 'number' &&
+            (apps.length === 0 || (apps[0].hasOwnProperty('sys_id') && apps[0].hasOwnProperty('scope') &&
+             apps[0].hasOwnProperty('version') && apps[0].hasOwnProperty('latest_version')));
+        if (shapeOk) {
+            add('app_manager', 'ok', 'App Manager reachable (' + (o.meta.total === null ? '?' : o.meta.total) + ' updates available).');
+        } else {
+            add('app_manager', 'error', 'App Manager (not a documented API) did not answer as expected: ' + this._why(o) +
+                this._familyNote(res) + ' Discover cannot list the updates of this instance.');
+        }
+
+        // 5. tabelle non documentate
+        for (var i = 0; i < this.PROBE_TABLES.length; i++) {
+            var tb = this.PROBE_TABLES[i];
+            o = call('stats.read', { args: { table: tb }, query: { sysparm_count: 'true' } });
+            var cnt = (o.ok && o.data && o.data.result && o.data.result.stats) ? o.data.result.stats.count : undefined;
+            if (cnt === undefined || cnt === null) {
+                add('probe_' + tb, 'warning', 'The table ' + tb + ' (not documented) cannot be read: ' + this._why(o) + this._familyNote(res));
+            } else {
+                add('probe_' + tb, 'ok', 'Table ' + tb + ' readable.');
+            }
+        }
+        return finish();
+    },
+
+    _checkUser: function(call, tgt, add) {
+        var u = tgt.user;
+        if (!u || /[\^=]/.test(u)) { add('identity', 'error', 'The Basic credential of the alias has no valid user name.'); return; }
+        var o = call('table.read', { args: { table: 'sys_user' },
+            query: { sysparm_query: 'user_name=' + u, sysparm_fields: 'sys_id,user_name,active,web_service_access_only,failed_attempts', sysparm_limit: 2 } });
+        var rows = this._rows(o);
+        if (!o.ok) { add('identity', 'error', this._hint(o, tgt)); return; }
+        if (rows.length !== 1) { add('identity', 'error', 'The service user ' + u + ' was not found on the target.'); return; }
+        var r = rows[0];
+        add('identity', 'ok', 'Service user ' + u + '.');
+        if (!this._true(r.web_service_access_only)) {
+            add('web_service_access_only', 'warning', 'The service user ' + u + ' is not "Web service access only": recommended, so that the account cannot log in to the UI.');
+        }
+        var fa = parseInt(this._s(r.failed_attempts), 10);
+        if (fa > 0) {
+            add('failed_attempts', 'warning', fa + ' failed login attempts are recorded for ' + u + ' on the target: a lockout policy, if any, may lock the account.');
+        }
+        var uid = this._sysId(r.sys_id);
+        o = call('table.read', { args: { table: 'sys_user_has_role' }, query: { sysparm_query: 'user=' + uid, sysparm_fields: 'role.name', sysparm_limit: 1000 } });
+        if (!o.ok || !uid) { add('roles', 'error', 'The roles of ' + u + ' cannot be read: ' + this._why(o)); return; }
+        var names = {}, rr = this._rows(o);
+        for (var i = 0; i < rr.length; i++) { names[this._s(rr[i]['role.name'])] = true; }
+        var missing = [];
+        for (var j = 0; j < this.REQUIRED_ROLES.length; j++) { if (!names[this.REQUIRED_ROLES[j]]) { missing.push(this.REQUIRED_ROLES[j]); } }
+        if (missing.length) {
+            add('roles', 'error', 'The service user ' + u + ' lacks the role' + (missing.length > 1 ? 's ' : ' ') + missing.join(', ') +
+                ': admin is needed to read the tables NPU uses, sn_cicd.sys_ci_automation by the CI/CD install API.');
+        } else {
+            add('roles', 'ok', 'Roles ' + this.REQUIRED_ROLES.join(' and ') + ' present.');
+        }
+        if (!names[this.BASIC_RESTRICTION_ROLE]) {
+            add('basic_auth_role', 'warning', 'The service user ' + u + ' lacks the role ' + this.BASIC_RESTRICTION_ROLE +
+                ': Basic authentication works now, but stops working if the target restricts Basic authentication (glide.authenticate.basic_auth.restriction.enforce).');
+        }
+    },
+
+    // Messaggio prescrittivo per una chiamata fallita (R4).
+    _hint: function(o, tgt) {
+        if (o.code === 'auth' && o.status === 401) {
+            if (tgt.kind === 'oauth') {
+                return 'The target refused the OAuth token (HTTP 401), also after a fresh read of the alias. Check that the OAuth client on the target is active, ' +
+                       'that the OAuth profile of the alias points to the token URL of the target (/oauth_token.do), and that client id and secret match.';
+            }
+            return 'Authentication failed (HTTP 401) for the service user ' + tgt.user + '. Check, in this order: ' +
+                   '1) the password is really stored on the target: a password that does not satisfy the password policy of the target is saved EMPTY, without an error ' +
+                   '(run the service-user check script on the target); ' +
+                   '2) the user has the role ' + this.BASIC_RESTRICTION_ROLE + ', required when the target restricts Basic authentication; ' +
+                   '3) the password in the credential of the alias matches the one of the target. ' +
+                   'Every failed attempt raises the failed login count on the target: fix the cause before testing again.';
+        }
+        if (o.code === 'forbidden') {
+            if (/unscoped api/i.test(o.error)) {
+                return 'The target answered "Access to unscoped api is not allowed" (HTTP 403): the OAuth client on the target has no link to the auth scope useraccount. ' +
+                       'Add it in the OAuth client record (Auth Scopes), then test again.';
+            }
+            return 'The target refused the read (HTTP 403): the service user needs the role admin. ' + o.error;
+        }
+        if (o.code === 'timeout') {
+            return 'The target did not answer within ' + (this.TEST_TIMEOUT_MS / 1000) + ' seconds. A sleeping or hibernating instance answers only after it wakes up: open it in a browser, then test again.';
+        }
+        if (o.code === 'network') { return 'The console could not reach the target. ' + o.error + ' Check the URL and that the instance exists.'; }
+        if (o.code === 'bad_response') {
+            return 'The target answered with a page that is not JSON: the instance may be hibernating or redirecting to a login page. Open it in a browser, then test again.';
+        }
+        return o.error || ('The call failed (' + o.code + ').');
+    },
+
+    _why: function(o) {
+        if (!o) { return 'no answer.'; }
+        if (o.ok) { return 'the answer does not have the expected shape.'; }
+        return (o.status ? 'HTTP ' + o.status + ', ' : '') + (o.error || o.code) + (/[.!?]$/.test(o.error || '') ? '' : '.');
+    },
+
+    _familyNote: function(res) {
+        return res.family ? ' The contract may differ in ' + res.family + (res.patch ? ' Patch ' + res.patch : '') + '.' : '';
+    },
+
+    _summary: function(res) {
+        var errs = [], warns = [];
+        for (var i = 0; i < res.checks.length; i++) {
+            if (res.checks[i].level === 'error') { errs.push(res.checks[i].message); }
+            else if (res.checks[i].level === 'warning') { warns.push(res.checks[i].message); }
+        }
+        res.status = errs.length ? 'failed' : (warns.length ? 'warning' : 'ok');
+        res.message = errs.length ? errs.join(' ') : (warns.length ? warns.join(' ') :
+            'All checks passed' + (res.family ? ' (' + res.family + (res.patch ? ' Patch ' + res.patch : '') + ')' : '') + '.');
+        return res;
+    },
+
+    // Il Business Rule di validazione non rivaluta il record: cambiano solo campi del test.
+    _saveTest: function(g, res) {
+        g.setValue('u_last_test_status', res.status);
+        g.setValue('u_last_test_message', res.message.length > 4000 ? res.message.substring(0, 3997) + '...' : res.message);
+        g.setValue('u_last_tested_on', new GlideDateTime());
+        if (res.family) { g.setValue('u_family', res.family); }
+        if (res.build) { g.setValue('u_build', res.build.substring(0, 255)); }
+        g.update();
+    },
+
+    _rows: function(o) { return (o && o.ok && o.data && o.data.result && typeof o.data.result.length === 'number') ? o.data.result : []; },
+    _s: function(v) { return (v === null || v === undefined) ? '' : '' + v; },
+    _true: function(v) { v = this._s(v); return v === 'true' || v === '1'; },
 
     type: 'NPUInstances'
 });
