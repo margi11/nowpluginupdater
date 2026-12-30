@@ -4289,6 +4289,26 @@ test('3.5 matrixColumn: a lost or blocked instance is an error, without a second
     eq(ajax('getMatrixColumn', { instance: id }).code, 'blocked'); eq(REST.calls.length, 1);
     eq(ajax('getMatrixColumn', { instance: 'nope' }).code, 'bad_request');
 });
+test('3.6 fleet run: one batch per instance, distinct keys in the same instant, read back by run id', function() {
+    var id = fleetFixture();
+    var app = new NPUCatalog().updatableApps().apps[0];
+    var apps = JSON.stringify([{ sysId: app.sysId }]);
+    var l = ajax('createBatch', { apps: apps, fleet_run: 'f_abc123' }), t = ajax('createBatch', { instance: id, apps: apps, fleet_run: 'f_abc123' });
+    ok(l.ok, l.error); ok(t.ok, t.error); ok(l.data.batch !== t.data.batch, 'distinct keys'); ok(l.data.batch.length <= 32);
+    eq(table('u_plugin_updater_batch').filter(function(b) { return b.u_fleet_run === 'f_abc123'; }).length, 2);
+    ok(table('u_plugin_updater_install_log').every(function(r) { return !r.u_fleet_run; }), 'not on the log');
+    var calls = REST.calls.length, r = ajax('getFleetRun', { instance: 'ignored', fleet_run: 'f_abc123' });
+    ok(r.ok, r.error); eq(REST.calls.length, calls);
+    eq(r.data.batches.map(function(b) { return b.instance + ':' + b.name + ':' + b.total; }).sort().join(','), [':demoinstance01:1', id + ':Remote one:1'].sort().join(','));
+});
+test('3.6 fleet run: bad or unknown ids are refused and nothing is queued', function() {
+    fleetFixture();
+    var app = new NPUCatalog().updatableApps().apps[0], apps = JSON.stringify([{ sysId: app.sysId }]);
+    eq(ajax('createBatch', { apps: apps, fleet_run: "f_x' ^OR" }).code, 'bad_request');
+    eq(table('u_plugin_updater_install_log').length, 0);
+    eq(ajax('getFleetRun', {}).code, 'bad_request'); eq(ajax('getFleetRun', { fleet_run: 'f_missing1' }).code, 'not_found');
+    var r = ajax('createBatch', { apps: apps }); ok(r.ok, r.error); ok(!table('u_plugin_updater_batch')[0].u_fleet_run);
+});
 test('3.2 inactive instances have no card and no read; refresh refuses them and bad ids', function() {
     var id = fleetFixture();
     table('u_plugin_updater_instance')[0].u_active = 'false';

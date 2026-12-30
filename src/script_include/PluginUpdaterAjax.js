@@ -54,7 +54,7 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
     // un valore non vuoto e' rifiutato: non si deve mai eseguire in locale una
     // richiesta destinata a un'altra istanza. I metodi del registro lavorano sulla
     // console, e per testInstance, refreshSnapshot, refreshLive e getMatrixColumn `instance` e' il target.
-    REGISTRY_METHODS: { listInstances: true, testInstance: true, getFleet: true, refreshSnapshot: true, refreshLive: true, getMatrixColumn: true },
+    REGISTRY_METHODS: { listInstances: true, testInstance: true, getFleet: true, refreshSnapshot: true, refreshLive: true, getMatrixColumn: true, getFleetRun: true },
     REMOTE_METHODS:   { getHomeData: true, getUpdatableApps: true, getUpdateImpact: true, createBatch: true, launchRemote: true,
                         syncStore: true, getSyncProgress: true, getQueueHealth: true,
                         listBatches: true, getMyLatestBatch: true, getActiveBatch: true, getBatchStatus: true,
@@ -198,6 +198,11 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
         return this._run('getMatrixColumn', function() { return this._fleet().matrixColumn(this._p('instance').trim()); });
     },
 
+    // getFleetRun — param: fleet_run. { fleetRun, batches:[...] }. Solo tabelle della console.
+    getFleetRun: function() {
+        return this._run('getFleetRun', function() { return this._fleet().fleetRun(this._p('fleet_run').trim()); });
+    },
+
     // =======================================================================
 
     syncStore: function() {
@@ -212,7 +217,7 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
     // Batch e righe di log
     // =======================================================================
 
-    // createBatch — param: apps (JSON array [{ sysId, name, depVersions }]).
+    // createBatch — param: apps (JSON array [{ sysId, name, depVersions }]), fleet_run (opzionale, 'f_...').
     createBatch: function() {
         return this._run('createBatch', function() {
             var apps;
@@ -220,7 +225,7 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
             // Niente test di verita' sull'array: nel Rhino del global un array vuoto
             // e' falsy (spec v1 §15.17).
             if (apps === null || typeof apps !== 'object' || typeof apps.length !== 'number') { return this._errRes('bad_request', 'apps must be an array', { skipped: [] }); }
-            return this._log().createBatch(apps);
+            return this._log().createBatch(apps, this._p('fleet_run').trim());
         });
     },
 

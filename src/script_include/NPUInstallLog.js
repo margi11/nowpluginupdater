@@ -24,8 +24,18 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
     // createBatch(apps) — apps: array [{ sysId, name, depVersions }] gia' decodificato
     // dal façade. Inserisce una riga 'queued' per app e il record del
     // batch in u_plugin_updater_batch (spec §6, O1).
-    createBatch: function(apps) {
+    // fleetRun (opzionale): id del fleet run, scritto solo sul record del batch
+    // (un batch per istanza, stesso id).
+    createBatch: function(apps, fleetRun) {
         if (!apps || !apps.length) { return this._err('bad_request', 'No applications to queue.', { skipped: [] }); }
+
+        fleetRun = '' + (fleetRun || '');
+        if (fleetRun) {
+            if (!this._isFleetRun(fleetRun)) { return this._err('bad_request', 'Invalid fleet run id.', { skipped: [] }); }
+            if (!this._batchTableOk() || !new GlideRecord(this.BATCH_TABLE).isValidField('u_fleet_run')) {
+                return this._err('error', 'The batch table has no fleet run field: fleet runs are not available.', { skipped: [] });
+            }
+        }
 
         // Le app oltre il tetto non vengono troncate in silenzio: sono riportate in
         // `skipped` e il client non le lancia.
@@ -86,11 +96,14 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
 
         // u_session_id è un campo da 32 char: la chiave va tenuta corta con margine.
         // Timestamp in base36 (~8 char per i prossimi secoli) + 8 char di user id
-        // => 'b_' + 8 + '_' + 8 = 19 char.
+        // Quattro caratteri casuali in coda: un fleet run crea piu' batch dello
+        // stesso utente nello stesso istante.
+        // => 'b_' + 8 + '_' + 8 + '_' + 4 = 24 char.
         // Number(...) forza il long Java di getNumericValue() a un numero JS prima
         // di toString(36) — su Rhino il metodo nativo del long non è affidabile.
         var batchKey = 'b_' + Number(new GlideDateTime().getNumericValue()).toString(36) +
-                       '_' + ('' + gs.getUserID()).substring(0, 8);
+                       '_' + ('' + gs.getUserID()).substring(0, 8) +
+                       '_' + ('000' + Math.floor(Math.random() * 1679616).toString(36)).slice(-4);
         var now = new GlideDateTime();
         var rows = [], queuedIds = {};
         for (var i = 0; i < apps.length; i++) {
@@ -147,7 +160,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         }
         // Record del batch. Se l'insert fallisce le righe restano valide: il
         // batch si legge raggruppando il log, come i batch legacy.
-        if (!this._insertBatch(batchKey, rows.length, now, inst)) {
+        if (!this._insertBatch(batchKey, rows.length, now, inst, fleetRun)) {
             gs.error('[PluginUpdater] createBatch: the batch record of ' + batchKey + ' could not be created; the batch is read from the log');
         }
         return this._ok({ batch: batchKey, total: rows.length, rows: rows, skipped: skipped });
@@ -1150,7 +1163,9 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         return this._shared.batchTableOk;
     },
 
-    _insertBatch: function(batchKey, total, startedOn, instanceId) {
+    _isFleetRun: function(id) { return /^f_[a-z0-9]{6,30}$/.test('' + id); },
+
+    _insertBatch: function(batchKey, total, startedOn, instanceId, fleetRun) {
         if (!this._batchTableOk()) { return false; }
         var b = new GlideRecord(this.BATCH_TABLE);
         b.initialize();
@@ -1163,6 +1178,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         b.setValue('u_failed', 0);
         b.setValue('u_cancelled', 0);
         if (instanceId) { b.setValue('u_target_instance', instanceId); }
+        if (fleetRun) { b.setValue('u_fleet_run', fleetRun); }
         return !!this._sysId(b.insert());
     },
 

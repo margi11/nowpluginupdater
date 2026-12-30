@@ -9,6 +9,7 @@
  *    cosi' la property si cambia senza toccare il job.
  *  - refresh(id): la stessa lettura, subito, per una card.
  *  - matrixColumn(id): le app attive di un'istanza per la matrice delle versioni (H5), a richiesta.
+ *  - fleetRun(run): i batch di un fleet run (M1/M5), solo dalle tabelle della console.
  *  - live(id): solo coda e install in corso, per le istanze con un batch attivo (refresh live).
  *  - getFleet(): le card, solo da tabelle della console (nessuna chiamata remota).
  *
@@ -287,6 +288,40 @@ NPUFleet.prototype = Object.extendsObject(NPUBase, {
             card.running = this._batches(card.id, 'running', 10);
         }
         return this._ok({ instances: list, remoteCount: remote.length, snapshotMinutes: minutes, liveSeconds: this.liveSeconds() });
+    },
+
+    // ---- fleet run -----------------------------------------------------------------
+    // { fleetRun, batches:[{ instance, name, batch, state, total, complete, failed,
+    // cancelled, startedOn }] }. Di qualsiasi admin, come le card.
+    fleetRun: function(run) {
+        run = '' + (run || '');
+        if (!/^f_[a-z0-9]{6,30}$/.test(run)) { return this._err('bad_request', 'Invalid fleet run id.'); }
+        var g = new GlideRecord(this.BATCH_TABLE);
+        g.addQuery('u_fleet_run', run);
+        g.orderBy('u_started_on');
+        g.setLimit(50);
+        g.query();
+        var out = [];
+        var num = function(f) { return parseInt(g.getValue(f), 10) || 0; };
+        while (g.next()) {
+            var id = '' + (g.getValue('u_target_instance') || '');
+            out.push({
+                instance: id,
+                name: this._instanceName(id),
+                batch: '' + (g.getValue('u_batch_id') || ''),
+                state: '' + (g.getValue('u_state') || ''),
+                total: num('u_total'), complete: num('u_complete'), failed: num('u_failed'), cancelled: num('u_cancelled'),
+                startedOn: g.getValue('u_started_on') ? '' + g.getDisplayValue('u_started_on') : ''
+            });
+        }
+        if (!out.length) { return this._err('not_found', 'The fleet run does not exist.'); }
+        return this._ok({ fleetRun: run, batches: out });
+    },
+
+    _instanceName: function(id) {
+        if (!id) { return '' + gs.getProperty('instance_name', ''); }
+        var g = new GlideRecord(this.INSTANCE_TABLE);
+        return g.get(id) ? '' + (g.getValue('u_name') || '') : '';
     },
 
     _snapshotOf: function(instanceId) {
