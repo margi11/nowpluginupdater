@@ -1952,6 +1952,16 @@ test('2.11b sync: attach follows a running sync; a finished one is not followed'
     var idle = syncSandbox([{ running: false, pct: 0, outcome: 'idle' }]);
     idle.S.syncGaveUp = true; idle.attach(); eq(idle.S.syncing, false); eq(idle.S.syncGaveUp, false); eq(idle.pending().length, 0);
 });
+test('2.11b UI: every Module.member used in the page is exported by that module', function() {
+    var code = uiSrc.slice(uiSrc.indexOf('<script>')).replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+    var missing = [];
+    ['Render', 'Api', 'Router', 'Home', 'Sync', 'Wizard', 'Launch', 'Monitor', 'Queue', 'Guide', 'Context', 'Instances'].forEach(function(m) {
+        var src = uiModule(m), ret = src.slice(src.lastIndexOf('return {'));
+        var re = new RegExp('\\b' + m + '\\.([A-Za-z_$][\\w$]*)', 'g'), hit;
+        while ((hit = re.exec(code))) { if (!new RegExp('[{,]\\s*' + hit[1].replace('$', '\\$') + '\\s*:').test(ret)) { missing.push(m + '.' + hit[1]); } }
+    });
+    eq(missing.join(','), '');
+});
 test('2.11b UI source: a single place changes S.ctx; the Instances view never asks for credentials', function() {
     var code = uiSrc.slice(uiSrc.indexOf('<script>'));
     eq((code.match(/S\.ctx\s*=[^=]/g) || []).length, 1, 'one assignment, in Context.switchTo');
