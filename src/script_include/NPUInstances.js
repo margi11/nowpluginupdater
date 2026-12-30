@@ -315,7 +315,10 @@ NPUInstances.prototype = Object.extendsObject(NPUBase, {
 
         // 4. App Manager (non documentato): elenco degli aggiornamenti
         o = call('appmanager.apps', { query: { tab_context: 'updates', sysparm_limit: 1 } });
-        var apps = (o.ok && o.data && o.data.result && o.data.result.apps) ? o.data.result.apps : null;
+        // Niente verita' degli array (lezione v1 §15.17): in Rhino un array vuoto vale false,
+        // e un target con 0 aggiornamenti sembrava un contratto cambiato (misurato su Brazil, 2026-12-30).
+        var res0 = this._obj(o.ok ? o.data : null) ? o.data.result : null;
+        var apps = (this._obj(res0) && res0.hasOwnProperty('apps') && this._obj(res0.apps)) ? res0.apps : null;
         var shapeOk = apps !== null && typeof apps.length === 'number' &&
             (apps.length === 0 || (apps[0].hasOwnProperty('sys_id') && apps[0].hasOwnProperty('scope') &&
              apps[0].hasOwnProperty('version') && apps[0].hasOwnProperty('latest_version')));
@@ -330,7 +333,8 @@ NPUInstances.prototype = Object.extendsObject(NPUBase, {
         for (var i = 0; i < this.PROBE_TABLES.length; i++) {
             var tb = this.PROBE_TABLES[i];
             o = call('stats.read', { args: { table: tb }, query: { sysparm_count: 'true' } });
-            var cnt = (o.ok && o.data && o.data.result && o.data.result.stats) ? o.data.result.stats.count : undefined;
+            var st = (o.ok && this._obj(o.data) && this._obj(o.data.result)) ? o.data.result.stats : null;
+            var cnt = this._obj(st) ? st.count : undefined;
             if (cnt === undefined || cnt === null) {
                 add('probe_' + tb, 'warning', 'The table ' + tb + ' (not documented) cannot be read: ' + this._why(o) + this._familyNote(res));
             } else {
@@ -439,7 +443,13 @@ NPUInstances.prototype = Object.extendsObject(NPUBase, {
         g.update();
     },
 
-    _rows: function(o) { return (o && o.ok && o.data && o.data.result && typeof o.data.result.length === 'number') ? o.data.result : []; },
+    _rows: function(o) {
+        if (!o || !o.ok || !this._obj(o.data)) { return []; }
+        var r = o.data.result;
+        return (this._obj(r) && typeof r.length === 'number') ? r : [];
+    },
+    // Oggetto o array (anche vuoto): mai la verita' di un array (v1 §15.17).
+    _obj: function(v) { return v !== null && v !== undefined && typeof v === 'object'; },
     _s: function(v) { return (v === null || v === undefined) ? '' : '' + v; },
     _true: function(v) { v = this._s(v); return v === 'true' || v === '1'; },
 

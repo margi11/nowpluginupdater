@@ -3005,6 +3005,14 @@ test('2.4 testInstance: App Manager or the index changed = failed with the famil
     d = runTest(id).data;
     eq(d.status, 'warning'); ok(checkOf(d, 'probe_sys_suite_config').message.indexOf('HTTP 403') >= 0, checkOf(d, 'probe_sys_suite_config').message);
 });
+test('2.4 testInstance: a target with 0 updates is healthy (Brazil, 2026-12-30) and no array is used as a condition', function() {
+    var id = remoteFixture({ route: targetRoute({ apps: { status: 200, body: J({ result: { apps: [] } }), headers: { 'x-total-count': '0' } } }) });
+    var d = runTest(id).data;
+    eq(d.status, 'ok'); ok(checkOf(d, 'app_manager').message.indexOf('(0 updates available)') >= 0, checkOf(d, 'app_manager').message);
+    // In Rhino un array vuoto vale false (v1 §15.17): il test di forma passa da _obj, non da "&& result.apps".
+    var src = siSource('NPUInstances');
+    ok(!/&&\s*o\.data\.result\.(apps|stats)\s*\)/.test(src) && src.indexOf('_obj: function') >= 0, 'array truthiness in the shape check');
+});
 test('2.4 testInstance: OAuth skips identity and roles with a note, status stays ok', function() {
     var id = remoteFixture({ oauth: true, route: targetRoute() });
     var d = runTest(id).data;
