@@ -42,12 +42,14 @@ NPURemote.prototype = Object.extendsObject(NPUBase, {
     MAX_ERROR_CHARS:     500,
 
     // Tabelle leggibili via Table/Aggregate API, con il flag "documentata".
-    // Leggibilita' dal service user misurata il 2026-12-29 (spec §7.1, passo 2.0).
+    // Leggibilita' dal service user misurata il 2026-12-29 (spec §7.1, passo 2.0) e il
+    // 2026-12-30 per sys_choice e il m2m delle suite (passo 2.6).
     TABLES: {
         sys_user: true,
         sys_user_has_role: true,
         sys_properties: true,
         sys_scope: true,
+        sys_choice: true,
         sys_execution_tracker: true,
         sys_padlock: true,
         sys_progress_worker: true,
@@ -55,6 +57,7 @@ NPURemote.prototype = Object.extendsObject(NPUBase, {
         sys_upgrade_history: true,
         sys_app_version: false,
         sys_suite_config: false,
+        sys_suite_config_app_version_m2m: false,
         sys_batch_install_plan: false
     },
 

@@ -19,6 +19,8 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
     //   NPUBase (base comune), NPUCatalog, NPUStoreSync, NPUInstallLog,
     //   NPUReconciler, NPUQueueHealth, NPUInstances (registro e connection test,
     //   che chiama le istanze remote tramite NPURemote).
+    // I moduli leggono la piattaforma dall'adapter: NPULocalAdapter, oppure
+    // NPURemoteAdapter quando un metodo di REMOTE_METHODS riceve `instance`.
     // Ogni richiesta crea un solo contesto condiviso (_ctx): i moduli si
     // ritrovano tra loro e leggono una volta sola gli stati del tracker.
     // Ogni sys_id preso dal client e' validato a 32 caratteri esadecimali nei
@@ -33,8 +35,8 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
         if (!this._shared) { this._shared = { mods: {}, states: null }; }
         return this._shared;
     },
-    // Punto di innesto dell'adapter (AR1): oggi sempre locale (null = NPULocalAdapter).
-    _m: function() { return new NPUBase(null, this._ctx()); },
+    // Punto di innesto dell'adapter (AR1): null = NPULocalAdapter.
+    _m: function() { return new NPUBase(this._remoteAdapter || null, this._ctx()); },
     _catalog:     function() { return this._m()._catalog(); },
     _storeSync:   function() { return this._m()._storeSync(); },
     _log:         function() { return this._m()._log(); },
@@ -46,11 +48,28 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
     _guard: function() { return gs.hasRole('admin'); },
 
     // ---- istanza di destinazione (AR1) ----
-    // Ogni metodo accetta `instance` (vuoto = istanza locale). Finche' il remoto non
-    // esiste (passo 2.6) un valore non vuoto e' rifiutato: non si deve mai eseguire in
-    // locale una richiesta destinata a un'altra istanza. I metodi del registro sono
-    // esclusi: lavorano sulla console, e per testInstance `instance` e' il target.
+    // Ogni metodo accetta `instance` (vuoto = istanza locale). Solo quelli di
+    // REMOTE_METHODS (letture, passo 2.6) lavorano su un'altra istanza; per gli altri
+    // un valore non vuoto e' rifiutato: non si deve mai eseguire in locale una
+    // richiesta destinata a un'altra istanza. I metodi del registro lavorano sulla
+    // console, e per testInstance `instance` e' il target.
     REGISTRY_METHODS: { listInstances: true, testInstance: true },
+    REMOTE_METHODS:   { getHomeData: true, getUpdatableApps: true, getUpdateImpact: true },
+
+    // Controlla l'istanza PRIMA di leggere (registro, allow-list, alias) e prepara
+    // l'adapter remoto. Restituisce null o il risultato di rifiuto.
+    _useInstance: function(method, id) {
+        if (!this.REMOTE_METHODS.hasOwnProperty(method)) {
+            return this._errRes('bad_request', 'Remote instances are not supported yet for this operation.');
+        }
+        var t = new NPURemote().target(id);
+        if (!t.ok) { return this._errRes(this._remoteCode(t.code), t.error); }
+        this._remoteAdapter = new NPURemoteAdapter(t.id);
+        return null;
+    },
+
+    // Codice di NPURemote -> codice AR5. 'forbidden' resta riservato al guard admin.
+    _remoteCode: function(code) { return (code === 'bad_request' || code === 'not_found') ? code : 'error'; },
 
     // ---- parametri ----
     _p: function(name) {
@@ -78,12 +97,15 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
     _run: function(method, fn) {
         if (!this._guard()) { return this._send(this._errRes('forbidden', 'forbidden: admin role required')); }
         try {
-            if (!this.REGISTRY_METHODS.hasOwnProperty(method) && this._p('instance').trim()) {
-                return this._send(this._errRes('bad_request', 'Remote instances are not supported yet for this operation.'));
+            var instance = this.REGISTRY_METHODS.hasOwnProperty(method) ? '' : this._p('instance').trim();
+            if (instance) {
+                var refused = this._useInstance(method, instance);
+                if (refused) { return this._send(refused); }
             }
             return this._send(fn.call(this));
         } catch (e) {
             gs.error('[PluginUpdater] ' + method + ' failed: ' + e);
+            if (e && e.npuRemoteCode) { return this._send(this._errRes(this._remoteCode(e.npuRemoteCode), e.message)); }
             return this._send(this._errRes('error', method + ' failed on the server: ' + e));
         }
     },
@@ -124,10 +146,16 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
             try { out.info = this._catalog().instanceInfo(); }
             catch (e) { out.info = {}; out.infoError = '' + e; }
             try { out.appData = this._catalog().updatableApps(); }
-            catch (e2) { out.appData = { apps: [], inFlight: [], appsUpToDate: 0 }; out.appsError = '' + e2; }
-            // Stato della coda in versione leggera ({ status, waiting }).
-            try { out.queueHealth = this._queueHealth().health(false); }
-            catch (e3) { out.queueHealth = { status: 'unavailable', waiting: 0 }; out.queueHealthError = '' + e3; }
+            catch (e2) { out.appData = { apps: [], inFlight: [], appsUpToDate: this._remoteAdapter ? null : 0 }; out.appsError = '' + e2; }
+            // Stato della coda in versione leggera ({ status, waiting }). In remoto
+            // arriva al passo 2.9: la coda della console non va mostrata al suo posto.
+            if (this._remoteAdapter) {
+                out.queueHealth = { status: 'unavailable', waiting: 0 };
+                out.queueHealthError = 'The install queue is not available for remote instances yet.';
+            } else {
+                try { out.queueHealth = this._queueHealth().health(false); }
+                catch (e3) { out.queueHealth = { status: 'unavailable', waiting: 0 }; out.queueHealthError = '' + e3; }
+            }
             return this._okRes(out);
         });
     },

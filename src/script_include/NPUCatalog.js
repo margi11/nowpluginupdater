@@ -112,6 +112,12 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
         // scope); l'indice per scope e' lo stesso di updateImpact.
         var store = this._loadStore();
         result.appsUpToDate = store.upToDate;
+        // Remoto (R6): il KPI "up to date" non si ricava; al suo posto il conteggio
+        // delle app installate di App Manager. La risposta locale non cambia.
+        if (this.adapter.kind !== this.LOCAL_ADAPTER_KIND) {
+            result.appsUpToDate = null;
+            result.appsInstalled = this.adapter.installedCount();
+        }
 
         // In-flight apps — used by the wizard to disable apps already being installed.
         // Ogni voce porta appId (sys_id di sys_store_app).
@@ -207,6 +213,10 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
         var lg = new GlideRecord(this.LOG_TABLE);
         lg.addQuery('u_status', 'IN', this.ACTIVE_STATUSES);
         lg.addNotNullQuery('u_store_app_id');
+        // Il log e' della console: solo le righe dell'istanza che si sta guardando
+        // (vuoto = locale), altrimenti si mescolano due istanze.
+        if (this.adapter.kind === this.LOCAL_ADAPTER_KIND) { lg.addNullQuery('u_target_instance'); }
+        else { lg.addQuery('u_target_instance', this.adapter.instanceId); }
         lg.setLimit(2000);
         lg.query();
         while (lg.next()) {

@@ -39,6 +39,8 @@ function fromMs(ms) { return new Date(ms).toISOString().replace('T', ' ').substr
 function GlideDateTime(s) { this.ms = (s === undefined) ? toMs(NOW) : toMs(s); }
 GlideDateTime.prototype.getNumericValue = function() { return this.ms; };
 GlideDateTime.prototype.getValue = function() { return fromMs(this.ms); };
+GlideDateTime.prototype.setValue = function(s) { this.ms = toMs(s); };
+GlideDateTime.prototype.getLocalDate = function() { var d = fromMs(this.ms).substring(0, 10); return { getDisplayValue: function() { return d; } }; };
 GlideDateTime.prototype.setNumericValue = function(ms) { this.ms = ms; };
 GlideDateTime.prototype.getDisplayValue = function() { return fromMs(this.ms); };
 GlideDateTime.prototype.toString = function() { return fromMs(this.ms); };
@@ -260,7 +262,7 @@ ctx.sn_cc = { ConnectionInfoProvider: function() {
     };
 } };
 ctx.Date = Date;
-['NPUBase', 'NPULocalAdapter', 'NPUCatalog', 'NPUStoreSync', 'NPUInstallLog', 'NPUReconciler', 'NPUQueueHealth', 'NPUInstances', 'NPURemote'].forEach(function(n) {
+['NPUBase', 'NPULocalAdapter', 'NPUCatalog', 'NPUStoreSync', 'NPUInstallLog', 'NPUReconciler', 'NPUQueueHealth', 'NPUInstances', 'NPURemote', 'NPURemoteAdapter'].forEach(function(n) {
     vm.runInContext(fs.readFileSync(path.join(SI, n + '.js'), 'utf8') + '\nthis.' + n + ' = ' + n + ';', ctx, { filename: n + '.js' });
 });
 var NPUReconciler = ctx.NPUReconciler, NPUInstallLog = ctx.NPUInstallLog;
@@ -3178,12 +3180,12 @@ test('2.5 a non-local adapter cannot release or start the sync job, and writes n
     eq(msgs.length, 2); msgs.forEach(function(m) { ok(m.indexOf('only available on the local instance') > 0, m); });
     eq(auditRows().length, 0); eq(table('sys_padlock').length, 3);
 });
-test('2.5 façade: a non-empty instance is refused, after the admin guard; the registry methods take it', function() {
+test('2.5 façade: a non-empty instance is refused, after the admin guard; the registry and remote read methods take it', function() {
     var f = Object.create(Facade.prototype), ran = [];
     f.getParameter = function(n) { return n === 'sysparm_instance' ? 'ab000000000000000000000000000001' : null; };
     ['_catalog', '_storeSync', '_log', '_reconciler', '_queueHealth', '_m'].forEach(function(k) { f[k] = function() { ran.push(k); return {}; }; });
     Object.keys(Facade.prototype).filter(function(k) {
-        return typeof Facade.prototype[k] === 'function' && k.charAt(0) !== '_' && !Facade.prototype.REGISTRY_METHODS[k] && String(Facade.prototype[k]).indexOf('this._run(') >= 0;
+        return typeof Facade.prototype[k] === 'function' && k.charAt(0) !== '_' && !Facade.prototype.REGISTRY_METHODS[k] && !Facade.prototype.REMOTE_METHODS[k] && String(Facade.prototype[k]).indexOf('this._run(') >= 0;
     }).forEach(function(k) {
         var r = JSON.parse(f[k]());
         eq(r.code, 'bad_request', k); eq(r.error, 'Remote instances are not supported yet for this operation.', k);
@@ -3193,6 +3195,196 @@ test('2.5 façade: a non-empty instance is refused, after the admin guard; the r
     eq(JSON.parse(f.listInstances()).code, 'ok');
     HAS_ROLE = [];
     try { eq(JSON.parse(f.getHomeData()).code, 'forbidden'); } finally { HAS_ROLE = ['admin']; }
+});
+
+console.log('\n2.6 — remote reads: discovery, impact and instance info through NPURemoteAdapter');
+var NPURemoteAdapter = ctx.NPURemoteAdapter;
+ctx.AbstractAjaxProcessor = function() {};
+vm.runInContext(fs.readFileSync(path.join(SI, 'PluginUpdaterAjax.js'), 'utf8') + '\nthis.PluginUpdaterAjax = PluginUpdaterAjax;', ctx);
+
+// Target finto: risponde alle REST leggendo le tabelle in memoria (le stesse della console,
+// cosi' remoto e locale si possono confrontare).
+function fakeMatch(r, query) {
+    return query.split('^NQ').some(function(group) {
+        return group.split('^').every(function(c) {
+            if (!c || c.indexOf('ORDERBY') === 0) { return true; }
+            var m;
+            if ((m = c.match(/^([a-z_0-9.]+)ISEMPTY$/))) { return val(r[m[1]]) === ''; }
+            if ((m = c.match(/^([a-z_0-9.]+)STARTSWITH(.*)$/))) { return val(r[m[1]]).indexOf(m[2]) === 0; }
+            if ((m = c.match(/^([a-z_0-9.]+)IN(.*)$/))) { return m[2].split(',').indexOf(val(r[m[1]])) >= 0; }
+            if ((m = c.match(/^([a-z_0-9.]+)>=javascript:gs\.daysAgoStart\((\d+)\)$/))) { return val(r[m[1]]) >= gs.daysAgoStart(+m[2]); }
+            if ((m = c.match(/^([a-z_0-9.]+)=(.*)$/))) { return val(r[m[1]]) === m[2]; }
+            throw new Error('fake target: unsupported condition ' + c);
+        });
+    });
+}
+function fakeQuery(req) { var q = {}; req.query.forEach(function(p) { q[p[0]] = p[1]; }); return q; }
+function appsOf(tab) {
+    return table('sys_store_app').filter(function(a) {
+        return a.active === 'true' && (tab === 'installed' || (a.update_available === 'true' && a.hide_on_ui === 'false'));
+    }).map(function(a) { return { sys_id: a.sys_id, name: a.name || '', scope: a.scope || '', version: a.version, latest_version: a.latest_version }; });
+}
+function fakeTarget(req) {
+    var q = fakeQuery(req), p = req.endpoint.replace(T_URL, '');
+    if (p === '/api/sn_appclient/v1/appmanager/apps') {
+        var all = appsOf(q.tab_context);
+        return { status: 200, headers: { 'x-total-count': '' + all.length },
+                 body: JSON.stringify({ result: { apps: all.slice(0, +q.sysparm_limit) } }) };
+    }
+    var name = p.replace('/api/now/table/', '');
+    var rows = name === 'sys_scope'
+        ? table('sys_store_app').filter(function(a) { return a.active === 'true'; }).map(function(a) {
+              return { sys_id: a.sys_id, name: a.name || '', scope: a.scope || '', version: a.version, active: a.active, sys_class_name: 'sys_store_app' }; })
+        : table(name);
+    var found = rows.filter(function(r) { return fakeMatch(r, q.sysparm_query || ''); });
+    var by = (q.sysparm_query || '').match(/ORDERBY(DESC)?([a-z_0-9]+)/);
+    if (by) { found = found.slice().sort(function(a, b) { var x = val(a[by[2]]), y = val(b[by[2]]); return x === y ? 0 : (x > y ? 1 : -1) * (by[1] ? -1 : 1); }); }
+    var off = +(q.sysparm_offset || 0);
+    var out = found.slice(off, off + +q.sysparm_limit).map(function(r) {
+        var o = {};
+        q.sysparm_fields.split(',').forEach(function(f) { o[f] = val(r[f]); });
+        return o;
+    });
+    return { status: 200, headers: { 'x-total-count': '' + found.length }, body: JSON.stringify({ result: out }) };
+}
+function remoteTarget(route) { var id = remoteFixture({ route: route || fakeTarget }); return id; }
+function noHidden(o) { return JSON.stringify(o, function(k, v) { return k === 'hidden' ? undefined : v; }); }
+function ajax(method, params) {
+    var f = Object.create(ctx.PluginUpdaterAjax.prototype);
+    f.getParameter = function(n) { var k = n.replace('sysparm_', ''); return params.hasOwnProperty(k) ? params[k] : null; };
+    return JSON.parse(f[method]());
+}
+function thrown(fn) { try { fn(); } catch (e) { return e; } return null; }
+
+test('2.6 the remote adapter gives the same updatable apps and impact as the local one (hidden unknown)', function() {
+    catalogFixture();
+    var local = new NPUCatalog().updatableApps();
+    var a = new NPURemoteAdapter(remoteTarget());
+    var remote = new NPUCatalog(a).updatableApps();
+    ok(local.apps.length > 0, 'fixture without apps');
+    var sorted = function(l) { return JSON.stringify(l.slice().sort(function(x, y) { return x.sysId > y.sysId ? 1 : -1; })); };
+    eq(sorted(remote.apps), sorted(local.apps), 'apps');
+    eq(noHidden(remote.impact), noHidden(local.impact), 'impact');
+    eq(remote.appsUpToDate, null, 'no up-to-date KPI from remote');
+    eq(remote.appsInstalled, appsOf('installed').length, 'installed count');
+    ok(!('appsInstalled' in local), 'local answer unchanged');
+});
+test('2.6 one selection: remote impact equals local', function() {
+    catalogFixture();
+    var l = new NPUCatalog().updateImpact('x_a,x_b');
+    var r = new NPUCatalog(new NPURemoteAdapter(remoteTarget())).updateImpact('x_a,x_b');
+    ok(l.dependencies || l.suite, 'fixture without impact'); eq(noHidden(r), noHidden(l));
+});
+test('2.6 installs running on the target; log rows of the console and of the target do not mix', function() {
+    app('2.0.0');
+    var id = remoteTarget();
+    put('sys_progress_worker', { sys_id: OP, name: 'CICDAppRepoService$CICDInstallWorker', state: 'running' });
+    put('sys_execution_tracker', { sys_id: OP, state: '1', parent: '', type: 'sys.applifecycle.operation',
+        detail_message: 'operation=app_install, app=' + APP + ', version=2.0.0' });
+    var mine = row({ batch: 'b_local', status: 'installing', started: NOW }); mine.u_store_app_id = 'aaaa00000000000000000000000000a1';
+    var theirs = row({ batch: 'b_rem', status: 'queued', started: NOW }); theirs.u_store_app_id = 'aaaa00000000000000000000000000b2';
+    theirs.u_target_instance = id;
+    var other = row({ batch: 'b_oth', status: 'queued', started: NOW }); other.u_store_app_id = 'aaaa00000000000000000000000000c3';
+    other.u_target_instance = 'ab000000000000000000000000000099';
+    var remote = new NPUCatalog(new NPURemoteAdapter(id)).inFlightApps().map(function(x) { return x.appId + ':' + x.source; });
+    eq(remote.join(','), 'aaaa00000000000000000000000000b2:log,' + APP + ':platform', 'remote view');
+    var local = new NPUCatalog().inFlightApps().map(function(x) { return x.appId + ':' + x.source; });
+    eq(local.join(','), 'aaaa00000000000000000000000000a1:log,' + APP + ':platform', 'local view');
+});
+test('2.6 instance info: build tag from glide.war, no database, values of the target', function() {
+    var id = remoteTarget();
+    put('sys_properties', { name: 'glide.war', value: 'glide-brazil-08-25-2026__patch3w51-12-11-2026_12-16-2026_1307.zip' });
+    put('sys_properties', { name: 'instance_name', value: 'target01' });
+    put('sys_properties', { name: 'sn_appclient.apps_last_sync_time', value: '2026-12-20 08:00:00' });
+    put('sys_cluster_state', { system_id: 'app1.ams101.service-now.com:target01' });
+    put('sys_upgrade_history', { to_version: 'glide-brazil-x', upgrade_finished: '2026-12-01 10:00:00' });
+    put('sys_upgrade_history', { to_version: 'x_some_app', sys_created_on: '2027-01-01 00:00:00' });
+    var i = new NPUCatalog(new NPURemoteAdapter(id)).instanceInfo();
+    eq(i.rawBuild, 'glide-brazil-08-25-2026__patch3w51-12-11-2026'); eq(i.versionLabel, 'Brazil · Patch 3');
+    eq(i.instanceName, 'target01'); eq(i.dataCenter, 'AMS101'); eq(i.dbType, ''); eq(i.lastStoreSync, '2026-12-20 08:00:00');
+    ok(i.lastUpgraded.indexOf('2026-12-01') === 0, i.lastUpgraded); eq(i.installsRunning, 0);
+});
+test('2.6 zero results: empty lists are answers, not contract errors', function() {
+    var id = remoteTarget(function(req) {
+        var apps = req.endpoint.indexOf('appmanager') > 0;
+        return { status: 200, headers: { 'x-total-count': '0' }, body: apps ? '{"result":{"apps":[]}}' : '{"result":[]}' };
+    });
+    var r = new NPUCatalog(new NPURemoteAdapter(id)).updatableApps();
+    eq(r.apps.length, 0); eq(r.inFlight.length, 0); eq(r.appsInstalled, 0); ok(!r.impactError, r.impactError);
+    var src = siSource('NPURemoteAdapter');
+    ok(!/\((up\.apps|apps|rows|res\.data\.result\.apps|res\.data\.result)\s*\?/.test(src), 'an array used as a condition');
+});
+test('2.6 401, 403, timeout, not JSON, empty body and wrong shape: an error, never an empty list', function() {
+    var cases = [[{ status: 401, body: '{}' }, 'auth', true], [{ status: 403, body: '{}' }, 'forbidden', false],
+        [{ status: 0, err: 'Read timed out' }, 'timeout', true], [{ status: 200, body: '<html>hibernating</html>' }, 'bad_response', true],
+        [{ status: 200, body: '' }, 'bad_response', false], [{ status: 200, body: '{"result":{}}' }, 'bad_response', false]];
+    cases.forEach(function(c) {
+        reset();
+        var a = new NPURemoteAdapter(remoteTarget(c[0]));
+        var e = thrown(function() { a.storeApps(10); });
+        ok(e && e.npuRemoteCode === c[1], c[1] + ': ' + (e && (e.npuRemoteCode + ' ' + e.message)));
+        var before = REST.calls.length;
+        thrown(function() { a.suiteConfigs(10); });
+        // Errori di istanza: nessuna seconda chiamata (niente 401 ripetuti).
+        if (c[2]) { eq(REST.calls.length, before, c[1] + ' latched'); eq(before, 1, c[1] + ' one call'); }
+        else { ok(REST.calls.length > before, c[1] + ' must not latch'); }
+    });
+});
+test('2.6 pagination and IN chunks', function() {
+    var id = remoteTarget();
+    for (var n = 0; n < 25; n++) { put('sys_suite_config_app_version_m2m', { suite_config: 'c1', app_scope: 'x_' + n, app_version: '1' }); }
+    var a = new NPURemoteAdapter(id); a.PAGE = 10;
+    eq(a.suiteMembers(['c1'], 1000).length, 25); eq(REST.calls.length, 3, 'three pages');
+    REST.calls = []; eq(a.suiteMembers(['c1'], 12).length, 12, 'cap');
+    var b = new NPURemoteAdapter(id); REST.calls = [];
+    var scopes = []; for (var s = 0; s < 450; s++) { scopes.push('x_' + s); }
+    b.appVersions(scopes, ['1'], 1000); eq(REST.calls.length, 3, '450 scopes in chunks of 200');
+});
+test('2.6 more updates than one page: an error, not a truncated list', function() {
+    var a = new NPURemoteAdapter(remoteTarget({ status: 200, headers: { 'x-total-count': '2001' }, body: '{"result":{"apps":[]}}' }));
+    var e = thrown(function() { a.storeApps(10); }); ok(e && e.npuRemoteCode === 'too_large', e && e.message);
+});
+test('2.6 every port method is implemented or refused on a remote instance; local-only ones are absent', function() {
+    var localOnly = ['trackerCopy', 'padlockCopies', 'trackerForUpdate', 'padlockForDelete', 'saveBackup', 'insertSyncJob',
+        'syncJobScope', 'deleteSyncJob', 'cleanupSyncJobs', 'currentAppName', '_recordToObj', '_trackerNode'];
+    Object.keys(NPULocalAdapter.prototype).forEach(function(k) {
+        if (typeof NPULocalAdapter.prototype[k] !== 'function') { return; }
+        eq(typeof NPURemoteAdapter.prototype[k], localOnly.indexOf(k) >= 0 ? 'undefined' : 'function', k);
+    });
+    var e = thrown(function() { new NPURemoteAdapter('x').tracker('y'); });
+    ok(e && e.message.indexOf('not available on a remote instance yet') > 0, e && e.message);
+});
+test('2.6 façade: getHomeData, getUpdatableApps and getUpdateImpact read the target and no console platform table', function() {
+    catalogFixture();
+    var id = remoteTarget();
+    put('sys_properties', { name: 'instance_name', value: 'target01' });
+    var h = ajax('getHomeData', { instance: id });
+    ok(h.ok, h.error); eq(h.data.info.instanceName, 'target01'); ok(!h.data.appsError && !h.data.infoError, h.data.appsError || h.data.infoError);
+    eq(h.data.queueHealth.status, 'unavailable'); ok(h.data.queueHealthError.indexOf('remote') > 0);
+    ok(h.data.appData.apps.length > 0); eq(h.data.appData.appsUpToDate, null);
+    eq(ajax('getUpdatableApps', { instance: id }).data.apps.length, h.data.appData.apps.length);
+    ok(ajax('getUpdateImpact', { instance: id, scopes: 'x_a' }).ok);
+    qcReset();
+    ajax('getUpdatableApps', { instance: id });
+    ['sys_store_app', 'sys_app_version', 'sys_suite_config', 'sys_progress_worker', 'sys_execution_tracker'].forEach(function(t) {
+        // le sole letture "console" di queste tabelle sono quelle del target finto, che usa table() e non GlideRecord
+        eq(QC.by[t] || 0, 0, 'console read of ' + t);
+    });
+});
+test('2.6 façade: bad or unusable instance refused before any call; other methods still refused', function() {
+    var id = remoteTarget();
+    eq(ajax('getHomeData', { instance: 'nope' }).code, 'bad_request');
+    eq(ajax('getHomeData', { instance: 'ab000000000000000000000000000099' }).code, 'not_found');
+    eq(REST.calls.length, 0);
+    var r = ajax('getQueueHealth', { instance: id });
+    eq(r.code, 'bad_request'); eq(REST.calls.length, 0);
+    reset(); id = remoteTarget({ status: 401, body: '{}' });
+    var u = ajax('getUpdatableApps', { instance: id });
+    eq(u.ok, false); eq(u.code, 'error'); ok(u.error.indexOf('401') > 0, u.error); eq(REST.calls.length, 1, 'one call with a bad password');
+    reset(); id = remoteTarget({ status: 401, body: '{}' });
+    var h = ajax('getHomeData', { instance: id });
+    ok(h.ok && h.data.infoError && h.data.appsError, 'errors reported'); eq(REST.calls.length, 1, 'getHomeData: one call with a bad password');
+    eq(h.data.appData.appsUpToDate, null);
 });
 
 console.log('\n' + (count - failures) + '/' + count + ' passed');
