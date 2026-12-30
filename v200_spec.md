@@ -702,7 +702,8 @@ Plan of 2026-12-29 (decisions 3.a–3.j accepted the same day): 2.0 read-only pr
   - Queue: padlocks and trackers through the Table API; a missing field or a failed read is `unavailable`. No NowMQ: `queue: null`, `source: 'trackers'`, `waiting` = Pending root install trackers created in the last 7 days (accepted 2026-12-30). Read only: `releasable` false, `readOnly`, the reason points to the background script; remote release still refused.
   - Harness 313/313 (8 new; 4 older expectations changed because these methods are no longer refused on a remote instance).
   - Live: dryrun clean, SHA-256 of the 4 Script Includes equal to the repository; the five local reads identical before and after; queue `healthy` on Australia, Brazil and loopback (0.5–0.7 s), sync state `idle` with the target's last sync; loopback equals local for apps and impact; remote release refused; no new NPU warning or error in `syslog`.
-  - Not tested live: a remote sync trigger (writes on the target; `sync_apps` not yet measured with the service user), a blocked or busy remote queue, a Pending root tracker for a queued install (inferred).
+  - **Live syncs** (approved, 2026-12-30), through GlideAjax with the service user on the target: loopback `done` after 25 s (last sync 11:15:42 → 11:47:46), Australia `done` after 18 s (11:20:32 → 11:48:13), each with one trigger and a tracker id. `sync_apps` works with the service user; `apps_last_sync_time` advanced while the progress was still 4 and the state stayed `running` until it was 0, as designed. `failed_attempts` 0 on console and Australia.
+  - Not tested live: a sync on Brazil, a blocked or busy remote queue, a Pending root tracker for a queued install (inferred).
 
 ---
 
