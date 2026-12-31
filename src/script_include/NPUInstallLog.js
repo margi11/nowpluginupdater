@@ -27,7 +27,10 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
     // fleetRun (opzionale): id del fleet run, scritto solo sul record del batch
     // (un batch per istanza, stesso id).
     // schedule (opzionale): { start: UTC } — righe e batch 'scheduled' (NPUSchedule).
-    createBatch: function(apps, fleetRun, schedule) {
+    // opts.suite (opzionale, solo da NPUSuite: il façade non lo passa): { configId, name }.
+    //   Target di ogni riga = a.target del piano (decisione S), niente demo data (O),
+    //   tutto o niente (P): se un'app non si puo' accodare non nasce nessuna riga.
+    createBatch: function(apps, fleetRun, schedule, opts) {
         if (!apps || !apps.length) { return this._err('bad_request', 'No applications to queue.', { skipped: [] }); }
 
         fleetRun = '' + (fleetRun || '');
@@ -51,6 +54,15 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         if (wantsDemo && schedule) { return this._err('bad_request', 'Demo data cannot be loaded by a scheduled install.', { skipped: [] }); }
         if (wantsDemo && !new GlideRecord(this.LOG_TABLE).isValidField('u_load_demo_data')) {
             return this._err('error', 'The install log has no demo data field: demo data is not available.', { skipped: [] });
+        }
+        var suite = (opts && opts.suite) ? opts.suite : null;
+        if (suite) {
+            if (fleetRun || schedule) { return this._err('bad_request', 'A suite update cannot be part of a fleet run or a schedule.', { skipped: [] }); }
+            if (wantsDemo) { return this._err('bad_request', 'Demo data cannot be loaded by a suite update.', { skipped: [] }); }
+            if (!this._sysId(suite.configId)) { return this._err('bad_request', 'valid suite config required', { skipped: [] }); }
+            if (!this._batchTableOk() || !new GlideRecord(this.BATCH_TABLE).isValidField('u_suite_config')) {
+                return this._err('error', 'The batch table has no suite fields: suite updates are not available.', { skipped: [] });
+            }
         }
 
         // Le app oltre il tetto non vengono troncate in silenzio: sono riportate in
@@ -122,6 +134,32 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
             }
         }
 
+        // Motivo per cui un'app non si accoda ('' = si accoda). target: per una suite
+        // la versione del piano, altrimenti l'ultima disponibile.
+        var self = this;
+        var whyNot = function(sid, rec, target, seen) {
+            if (!rec) { return 'application record not found'; }
+            if (!rec.ok) { return 'application is not active'; }
+            if (!target || self._cmpVer(target, rec.current) <= 0) { return 'no update available any more'; }
+            if (busy.hasOwnProperty(sid) || seen.hasOwnProperty(sid)) { return schedule ? 'already scheduled, queued or installing' : 'already queued or installing'; }
+            if (platformBusy.hasOwnProperty(sid)) { return 'already being installed outside Now Plugin Updater'; }
+            return '';
+        };
+        var targetOf = function(a, rec) { return suite ? '' + (a.target || '') : (rec ? rec.latest : ''); };
+        // Suite: prima si controllano tutte le app, poi si inserisce (decisione P).
+        if (suite) {
+            var refused = [], seenPre = {};
+            for (var q0 = 0; q0 < apps.length; q0++) {
+                var a0 = apps[q0] || {}, s0 = this._sysId(a0.sysId), r0 = s0 ? store[s0] : null;
+                var w0 = whyNot(s0, r0, targetOf(a0, r0), seenPre);
+                if (w0) { refused.push({ sysId: s0, name: r0 ? r0.name : ('' + (a0.name || '')).substring(0, 255), reason: w0 }); }
+                if (s0) { seenPre[s0] = true; }
+            }
+            if (refused.length || skipped.length) {
+                return this._err('conflict', 'The suite plan cannot be queued as a whole: nothing was queued.', { skipped: skipped.concat(refused) });
+            }
+        }
+
         // u_session_id è un campo da 32 char: la chiave va tenuta corta con margine.
         // Timestamp in base36 (~8 char per i prossimi secoli) + 8 char di user id
         // Quattro caratteri casuali in coda: un fleet run crea piu' batch dello
@@ -138,12 +176,8 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
             var a = apps[i] || {};
             var sid = this._sysId(a.sysId), rec = sid ? store[sid] : null;
             var label = rec ? rec.name : ('' + (a.name || '')).substring(0, 255);
-            var why = '';
-            if (!rec) { why = 'application record not found'; }
-            else if (!rec.ok) { why = 'application is not active'; }
-            else if (!rec.latest || this._cmpVer(rec.latest, rec.current) <= 0) { why = 'no update available any more'; }
-            else if (busy.hasOwnProperty(sid) || queuedIds.hasOwnProperty(sid)) { why = schedule ? 'already scheduled, queued or installing' : 'already queued or installing'; }
-            else if (platformBusy.hasOwnProperty(sid)) { why = 'already being installed outside Now Plugin Updater'; }
+            var target = targetOf(a, rec);
+            var why = whyNot(sid, rec, target, queuedIds);
             if (why) { skipped.push({ sysId: sid, name: label, reason: why }); continue; }
             var gr = new GlideRecord(this.LOG_TABLE);
             gr.initialize();
@@ -151,7 +185,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
             gr.setValue('u_app_scope',        rec.scope.substring(0, 100));
             gr.setValue('u_store_app_id',     sid);
             gr.setValue('u_previous_version', rec.current.substring(0, 40));
-            gr.setValue('u_target_version',   rec.latest.substring(0, 40));
+            gr.setValue('u_target_version',   target.substring(0, 40));
             // Snapshot of each dependency's pre-install version, taken from the
             // client's getUpdateImpact result at launch time — sys_execution_tracker
             // (§10.3) only carries the target version GlideAppLoader installs, never
@@ -172,7 +206,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
             if (inst) { gr.setValue('u_target_instance', inst); }
             var demo = false;
             if (a.loadDemoData === true) {
-                demo = demoSet.hasOwnProperty(sid + '@' + rec.latest);
+                demo = demoSet.hasOwnProperty(sid + '@' + target);
                 if (!demo) { demoDropped.push(label); }
                 gr.setValue('u_load_demo_data', demo);
             }
@@ -184,10 +218,10 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
             }
             queuedIds[sid] = true;
             // target: il client lancia la versione validata qui, non la sua copia.
-            var row = { sysId: sid, logSysId: '' + logId, target: rec.latest, demo: demo };
+            var row = { sysId: sid, logSysId: '' + logId, target: target, demo: demo };
             // In locale una riga con demo data la lancia il browser con batch/install
             // (decisioni B, K): il corpo, con il marcatore nelle note, lo compone il server.
-            if (demo && !inst) { row.body = this._installBody({ id: '' + logId, name: rec.name, appId: sid, target: rec.latest, demo: true }); }
+            if (demo && !inst) { row.body = this._installBody({ id: '' + logId, name: rec.name, appId: sid, target: target, demo: true }); }
             rows.push(row);
         }
         if (skipped.length) {
@@ -198,7 +232,16 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         }
         // Record del batch. Se l'insert fallisce le righe restano valide: il
         // batch si legge raggruppando il log, come i batch legacy.
-        if (!this._insertBatch(batchKey, rows.length, now, inst, fleetRun, schedule)) {
+        if (!this._insertBatch(batchKey, rows.length, now, inst, fleetRun, schedule, suite)) {
+            // Senza il record una riga di suite si potrebbe lanciare da sola: si annulla tutto.
+            if (suite) {
+                for (var x = 0; x < rows.length; x++) {
+                    var rs = this.rowSnap(rows[x].logSysId);
+                    if (rs) { this.casRow(rs, { u_status: 'cancelled', u_error_message: 'The suite batch record could not be created: nothing was launched.', u_percent_complete: 100, u_completed_at: new GlideDateTime() }); }
+                }
+                gs.error('[PluginUpdater] createBatch: the suite batch record of ' + batchKey + ' could not be created; its rows were cancelled');
+                return this._err('error', 'The suite batch could not be created. Nothing was queued.', { skipped: skipped });
+            }
             gs.error('[PluginUpdater] createBatch: the batch record of ' + batchKey + ' could not be created; the batch is read from the log');
         }
         if (demoDropped.length) {
@@ -527,10 +570,14 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         }
 
         // ---- Dipendenze: un albero per tutto il batch ----
-        var tree = remote ? { byRoot: {}, truncated: false } : this._dependencyTreeForBatch(progressIds);
+        // Suite (4.7c): le righe non hanno albero; le dipendenze osservate sono quelle
+        // fuori dal piano, dallo snapshot (versione di partenza e minima richiesta).
+        var suiteOf = rows.length ? this._suiteOf(batch) : null;
+        var tree = (remote || suiteOf) ? { byRoot: {}, truncated: false } : this._dependencyTreeForBatch(progressIds);
         var depScopeSet = {};
         for (var ri = 0; ri < rows.length; ri++) {
-            rows[ri].deps = this._depRowsFor(tree.byRoot, rows[ri]._pid, rows[ri].scope, rows[ri]._snapshot);
+            rows[ri].deps = suiteOf ? [] : this._depRowsFor(tree.byRoot, rows[ri]._pid, rows[ri].scope, rows[ri]._snapshot);
+            if (suiteOf && !rows[ri]._skipDeps) { rows[ri]._suiteDeps = this._suiteDepsOf(rows[ri]._snapshot); }
             if (rows[ri]._skipDeps) { rows[ri].depsOmitted = true; }
             delete rows[ri]._pid; delete rows[ri]._snapshot; delete rows[ri]._skipDeps;
             for (var di = 0; di < rows[ri].deps.length; di++) { depScopeSet[rows[ri].deps[di].scope] = true; }
@@ -549,9 +596,12 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
             }
         }
 
+        if (suiteOf) { this._fillSuiteDeps(rows); }
+
         var bStatus = this.batchState(counts);
         var out = {
             batch:    batch,
+            suite:    suiteOf ? { configId: suiteOf.config, name: suiteOf.name } : null,
             status:   bStatus,
             counts:   counts,
             rows:     rows,
@@ -659,6 +709,45 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
             });
         }
         return out;
+    },
+
+    // Dipendenze fuori dal piano di una riga di suite: scope -> 'da|minimo' (createSuiteBatch).
+    _suiteDepsOf: function(json) {
+        var m = this._suiteMeta(json), out = [];
+        for (var k in m) {
+            if (!m.hasOwnProperty(k) || k.charAt(0) === '#') { continue; }
+            var parts = ('' + m[k]).split('|');
+            out.push({ scope: k, current: parts[0] || '', version: parts[1] || '', status: 'queued', pct: 0, observed: true });
+        }
+        return out;
+    },
+
+    // Nome e stato delle dipendenze osservate, con UNA lettura delle versioni installate:
+    // raggiunta la minima -> complete; non raggiunta su una riga finale -> failed.
+    _fillSuiteDeps: function(rows) {
+        var scopes = [], seen = {}, i, j, d;
+        for (i = 0; i < rows.length; i++) {
+            var list = rows[i]._suiteDeps || [];
+            for (j = 0; j < list.length; j++) { if (!seen.hasOwnProperty(list[j].scope)) { seen[list[j].scope] = true; scopes.push(list[j].scope); } }
+        }
+        var vs = {};
+        if (scopes.length) {
+            try { vs = this.adapter.versionsByScope(scopes); }
+            catch (e) { gs.warn('[PluginUpdater] batchStatus: the versions of the suite dependencies could not be read: ' + e); vs = null; }
+        }
+        for (i = 0; i < rows.length; i++) {
+            var deps = rows[i]._suiteDeps || [], fin = (rows[i].status === 'complete' || rows[i].status === 'failed' || rows[i].status === 'cancelled');
+            for (j = 0; j < deps.length; j++) {
+                d = deps[j];
+                var v = (vs && vs.hasOwnProperty(d.scope)) ? vs[d.scope] : null;
+                d.name = v ? (v.name || d.scope) : d.scope;
+                if (vs === null) { d.status = 'queued'; d.installed = ''; }
+                else if (v && v.version && (!d.version || this._cmpVer(v.version, d.version) >= 0)) { d.status = 'complete'; d.pct = 100; d.installed = v.version; }
+                else { d.status = fin ? 'failed' : 'queued'; d.installed = v ? v.version : ''; }
+            }
+            rows[i].deps = deps;
+            delete rows[i]._suiteDeps;
+        }
     },
 
     // Istantanea di una riga (stringhe JS). E' la base delle scritture condizionate.
@@ -866,6 +955,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         var r = this.rowSnap(id);
         if (!r) { return this._err('not_found', 'log row not found'); }
         if (r.inst) { return this._remoteRow(); }
+        if (this._suiteOf(r.batch)) { return this._suiteRowRefused(); }
         if (r.status !== 'queued') { return this._err('conflict', 'status changed', { reason: 'status changed', status: r.status }); }
         // Con un piano l'installazione l'ha gia' avviata una schedulazione.
         if (r.pid || r.plan) { return this._err('conflict', 'already launched', { reason: 'already launched', status: r.status }); }
@@ -906,6 +996,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         var r = this.rowSnap(id);
         if (!r) { return this._err('not_found', 'log row not found'); }
         if (r.inst !== inst) { return this._err('bad_request', 'This row does not belong to the selected instance.'); }
+        if (this._suiteOf(r.batch)) { return this._suiteRowRefused(); }
         if (r.plan || r.pid) { return this._err('conflict', 'already launched', { reason: 'already launched', status: r.status }); }
         if (r.status !== 'queued') { return this._err('conflict', 'status changed', { reason: 'status changed', status: r.status }); }
         // Riga gia' reclamata (risposta persa, altra scheda): si cerca il piano
@@ -1000,6 +1091,259 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         return this._err(code, detail ? message + ' ' + detail : message, data);
     },
 
+    // =======================================================================
+    // Suite (SU2, PG5, 4.7c): un piano = un batch = una riga per pacchetto, lanciato
+    // con UNA POST app/batch/install (decisioni C, M). Le righe di una suite non si
+    // lanciano mai da sole: claimRow, launchRemote, findLaunch e attachPlan le
+    // rifiutano. Il marcatore nelle note e' la chiave del batch.
+    // Locale (decisione A): claimSuite -> POST dal browser con il corpo del server ->
+    // attachSuitePlan (findSuiteLaunch se la risposta si perde). Remoto: launchSuite.
+    // Posizione nel piano, nota del pacchetto e nome del piano stanno nello snapshot
+    // della riga (chiavi '#pos', '#note', '#plan'; le altre chiavi sono le
+    // dipendenze fuori dal piano, scope -> 'da|minimo').
+    // =======================================================================
+    SUITE_ROW_CAP: 100,
+    SUITE_GC_PREFIX: 'gc_id:',
+
+    // { config, name } del batch di suite, o null.
+    _suiteOf: function(batch) {
+        if (!batch || !this._batchTableOk()) { return null; }
+        var b = new GlideRecord(this.BATCH_TABLE);
+        if (!b.isValidField('u_suite_config')) { return null; }
+        b.addQuery('u_batch_id', '' + batch);
+        b.setLimit(1);
+        b.query();
+        if (!b.next()) { return null; }
+        var c = this._sysId(b.getValue('u_suite_config'));
+        return c ? { config: c, name: '' + (b.getValue('u_suite_name') || '') } : null;
+    },
+
+    _suiteRowRefused: function() {
+        return this._err('bad_request', 'This row is part of a suite update: it is launched only with the whole suite plan.');
+    },
+
+    // Chiavi dei batch di suite fra quelle indicate (una query).
+    suiteBatchSet: function(keys) {
+        var out = {};
+        if (!keys || !keys.length || !this._batchTableOk()) { return out; }
+        var b = new GlideRecord(this.BATCH_TABLE);
+        if (!b.isValidField('u_suite_config')) { return out; }
+        b.addQuery('u_batch_id', 'IN', keys.join(','));
+        b.addNotNullQuery('u_suite_config');
+        b.query();
+        while (b.next()) { out['' + b.getValue('u_batch_id')] = true; }
+        return out;
+    },
+
+    suiteMarker: function(batch) { return this.LAUNCH_MARKER + batch; },
+
+    _suiteMeta: function(json) {
+        var m = {};
+        try { m = JSON.parse(json || '{}') || {}; } catch (e) { m = {}; }
+        return (m && typeof m === 'object') ? m : {};
+    },
+
+    // Righe del batch sull'istanza in vista, nell'ordine del piano.
+    _suiteRows: function(batch) {
+        var g = new GlideRecord(this.LOG_TABLE);
+        g.addQuery('u_session_id', '' + batch);
+        this._whereInstance(g, this._instanceId());
+        g.setLimit(this.SUITE_ROW_CAP);
+        g.query();
+        var out = [];
+        while (g.next()) {
+            var r = this.snap(g), meta = this._suiteMeta(g.getValue('u_dependency_snapshot'));
+            r.pos = parseInt(meta['#pos'], 10);
+            if (isNaN(r.pos)) { r.pos = 999; }
+            r.note = '' + (meta['#note'] || '');
+            r.planName = '' + (meta['#plan'] || '');
+            out.push(r);
+        }
+        out.sort(function(a, b) { return a.pos - b.pos; });
+        return out;
+    },
+
+    _suiteCheck: function(batchIn) {
+        var batch = ('' + (batchIn || '')).trim();
+        if (!/^[A-Za-z0-9_]{3,40}$/.test(batch)) { return { err: this._err('bad_request', 'valid batch required') }; }
+        var suite = this._suiteOf(batch);
+        if (!suite) { return { err: this._err('bad_request', 'This batch is not a suite update.') }; }
+        var rows = this._suiteRows(batch);
+        if (!rows.length) { return { err: this._err('not_found', 'The suite batch has no rows on this instance.') }; }
+        return { batch: batch, suite: suite, rows: rows };
+    },
+
+    // Corpo di app/batch/install: nome del piano, note 'gc_id:<config>' poi il testo
+    // R11 col marcatore (decisione Q), pacchetti nell'ordine del piano con la nota
+    // della piattaforma, mai demo data (O).
+    _suiteBody: function(batch, suite, rows) {
+        var text = 'Launched by ' + gs.getUserName() + ' from ' + gs.getProperty('instance_name', 'the console') +
+                   ' via Now Plugin Updater [' + this.suiteMarker(batch) + ']';
+        var pk = [];
+        for (var i = 0; i < rows.length; i++) {
+            pk.push({ id: rows[i].appId, type: 'application', requested_version: rows[i].target, load_demo_data: false,
+                      notes: rows[i].note || text });
+        }
+        var name = (rows.length && rows[0].planName) ? rows[0].planName : 'Now Plugin Updater: ' + (suite.name || 'suite update');
+        return { name: name.substring(0, 100), notes: this.SUITE_GC_PREFIX + suite.config + '\n' + text, packages: pk };
+    },
+
+    // Prima i controlli su tutte le righe; se una sola non si puo' lanciare, nessuna.
+    _suiteState: function(rows) {
+        var claimed = 0;
+        for (var i = 0; i < rows.length; i++) {
+            if (rows[i].plan || rows[i].pid) { return { err: this._err('conflict', 'already launched', { reason: 'already launched', status: rows[i].status }) }; }
+            if (rows[i].status !== 'queued') { return { err: this._err('conflict', 'status changed', { reason: 'status changed', status: rows[i].status }) }; }
+            if (this.isClaim(rows[i].msg)) { claimed++; }
+        }
+        return { claimed: claimed };
+    },
+
+    // Claim di tutte le righe; se uno fallisce si tolgono quelli gia' presi.
+    _claimAll: function(rows) {
+        var done = [];
+        for (var i = 0; i < rows.length; i++) {
+            var now = this._claim(rows[i]) ? this.rowSnap(rows[i].id) : null;
+            if (!now) { this._unclaim(done); return false; }
+            now.pos = rows[i].pos; now.note = rows[i].note; now.planName = rows[i].planName;
+            rows[i] = now;
+            done.push(now);
+        }
+        return true;
+    },
+
+    _unclaim: function(list) {
+        for (var i = 0; i < list.length; i++) {
+            if (this.isClaim(list[i].msg)) { this.casRow(list[i], { u_error_message: '' }); }
+        }
+    },
+
+    _busyElsewhere: function(rows) {
+        for (var i = 0; i < rows.length; i++) { if (this._launchedElsewhere(rows[i])) { return true; } }
+        return false;
+    },
+
+    // Collega il piano a ogni riga; numero di righe collegate.
+    _attachAll: function(rows, planId, progressId, recovered) {
+        var n = 0;
+        for (var i = 0; i < rows.length; i++) {
+            if (rows[i].plan === planId) { n++; continue; }
+            var res = this._attachPlan(rows[i], planId, progressId, recovered);
+            if (res.data && res.data.attached) { n++; }
+        }
+        return n;
+    },
+
+    _failAll: function(rows, message) {
+        var touched = false;
+        for (var i = 0; i < rows.length; i++) {
+            if (this.casRow(rows[i], { u_status: 'failed', u_error_message: message, u_percent_complete: 100, u_completed_at: new GlideDateTime() })) { touched = true; }
+        }
+        if (touched && rows.length) { this.refreshBatch(rows[0].batch); }
+    },
+
+    _recoverSuite: function(c, rows) {
+        rows = rows || c.rows;
+        var planId = '';
+        try { planId = this._sysId(this.adapter.findInstallPlan(this.suiteMarker(c.batch))); }
+        catch (e) { gs.warn('[PluginUpdater] launchSuite: the install plan of batch ' + c.batch + ' could not be searched: ' + e); }
+        if (planId) {
+            return this._ok({ launched: true, planId: planId, attached: this._attachAll(rows, planId, '', true), rows: rows.length, recovered: true });
+        }
+        return this._err('error', 'The install request may have reached the remote instance but it could not be confirmed. It is not sent again.',
+                         { launched: null, unverified: true });
+    },
+
+    // launchSuite — remoto: UNA POST per l'intero piano, mai ripetuta.
+    launchSuite: function(batchIn) {
+        if (!this._instanceId()) { return this._err('bad_request', 'Select a remote instance.'); }
+        var c = this._suiteCheck(batchIn);
+        if (c.err) { return c.err; }
+        var st = this._suiteState(c.rows);
+        if (st.err) { return st.err; }
+        // Righe gia' reclamate (risposta persa, altra scheda): si cerca, non si ripete.
+        if (st.claimed) { return this._recoverSuite(c); }
+        var rows = c.rows;
+        if (!this._claimAll(rows)) { return this._err('conflict', 'status changed', { reason: 'status changed' }); }
+        if (this._busyElsewhere(rows)) {
+            var busyMsg = 'Not launched: an application of this suite plan is already being installed on the instance by another batch.';
+            this._failAll(rows, busyMsg);
+            return this._err('conflict', busyMsg, { launched: false, reason: 'already being installed' });
+        }
+        var res = this.adapter.installBatch(this._suiteBody(c.batch, c.suite, rows), this.POST_TIMEOUT_MS);
+        if (res.ok) {
+            var links = (res.data && res.data.result) ? res.data.result.links : null;
+            var planId = this._sysId(links && links.results ? links.results.id : '');
+            var progressId = this._sysId(links && links.progress ? links.progress.id : '');
+            if (planId) {
+                return this._ok({ launched: true, planId: planId, attached: this._attachAll(rows, planId, progressId, false), rows: rows.length, recovered: false });
+            }
+        } else if (this.REJECTED_HTTP.hasOwnProperty('' + res.status) || (!res.status && this.UNSENT_CODES.hasOwnProperty(res.code))) {
+            var msg = res.status ? 'The remote instance refused the install request (HTTP ' + res.status + ').'
+                                 : 'Not launched: the install request could not be sent to the remote instance.';
+            this._failAll(rows, msg);
+            return this._err('error', res.error ? msg + ' ' + res.error : msg, { launched: false, reason: res.code, status: res.status });
+        }
+        gs.warn('[PluginUpdater] launchSuite: batch ' + c.batch + ' not confirmed (' + res.code + ', HTTP ' + res.status + ')');
+        return this._recoverSuite(c, rows);
+    },
+
+    // claimSuite — locale: reclama tutte le righe e restituisce il corpo che il
+    // browser invia a app/batch/install.
+    claimSuite: function(batchIn) {
+        if (this._instanceId()) { return this._remoteRow(); }
+        var c = this._suiteCheck(batchIn);
+        if (c.err) { return c.err; }
+        var st = this._suiteState(c.rows);
+        if (st.err) { return st.err; }
+        if (st.claimed) { return this._err('conflict', 'already claimed', { reason: 'already claimed' }); }
+        var rows = c.rows;
+        if (!this._claimAll(rows)) { return this._err('conflict', 'status changed', { reason: 'status changed' }); }
+        if (this._busyElsewhere(rows)) {
+            this._unclaim(rows);
+            return this._err('conflict', 'An application of this suite plan is already being installed by another batch.', { reason: 'already being installed' });
+        }
+        return this._ok({ claimed: rows.length, body: this._suiteBody(c.batch, c.suite, rows) });
+    },
+
+    // attachSuitePlan — locale: il piano della POST del browser su tutte le righe.
+    // Nessun progress id: le righe si giudicano dal piano e dalla versione installata.
+    attachSuitePlan: function(batchIn, planIdIn) {
+        if (this._instanceId()) { return this._remoteRow(); }
+        var planId = this._sysId(planIdIn);
+        if (!planId) { return this._err('bad_request', 'valid plan_id required'); }
+        var c = this._suiteCheck(batchIn);
+        if (c.err) { return c.err; }
+        for (var i = 0; i < c.rows.length; i++) {
+            var r = c.rows[i];
+            if (r.pid || (r.plan && r.plan !== planId)) { return this._err('conflict', 'different plan', { reason: 'different plan', status: r.status }); }
+            if (!r.plan && r.status !== 'queued') { return this._err('conflict', 'status changed', { reason: 'status changed', status: r.status }); }
+        }
+        return this._ok({ attached: this._attachAll(c.rows, planId, '', false), rows: c.rows.length });
+    },
+
+    // findSuiteLaunch — locale: risposta persa nel browser, il piano si cerca col
+    // marcatore. Senza claim non si cerca (unknown, come findLaunch).
+    findSuiteLaunch: function(batchIn) {
+        if (this._instanceId()) { return this._remoteRow(); }
+        var c = this._suiteCheck(batchIn);
+        if (c.err) { return c.err; }
+        var claimed = false;
+        for (var i = 0; i < c.rows.length; i++) {
+            if (c.rows[i].plan) { return this._ok({ found: true, planId: c.rows[i].plan }); }
+            if (this.claimTimeMs(c.rows[i].msg)) { claimed = true; }
+        }
+        if (!claimed) { return this._ok({ found: false, unknown: true, reason: 'not claimed' }); }
+        var planId = '';
+        try { planId = this._sysId(this.adapter.findInstallPlan(this.suiteMarker(c.batch))); }
+        catch (e) {
+            gs.warn('[PluginUpdater] findSuiteLaunch: the install plan of batch ' + c.batch + ' could not be searched: ' + e);
+            return this._ok({ found: false, unknown: true });
+        }
+        if (!planId) { return this._ok({ found: false }); }
+        return this._ok({ found: true, planId: planId, attached: this._attachAll(c.rows, planId, '', true) });
+    },
+
     // -----------------------------------------------------------------------
     // findLaunch — param: log_sys_id. Dopo un errore di rete sulla
     // POST il browser non sa se la piattaforma ha accodato l'install (risposta
@@ -1015,6 +1359,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         var r = this.rowSnap(id);
         if (!r) { return this._err('not_found', 'log row not found'); }
         if (r.inst) { return this._remoteRow(); }
+        if (this._suiteOf(r.batch)) { return this._suiteRowRefused(); }
         if (r.pid) { return this._ok({ found: true, progressId: r.pid, status: r.status }); }
         if (r.demo) { return this._findDemoLaunch(r); }
         if (!r.appId) { return this._ok({ found: false }); }
@@ -1076,6 +1421,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         var r = this.rowSnap(logSysId);
         if (!r) { return this._err('not_found', 'log row not found'); }
         if (r.inst) { return this._remoteRow(); }
+        if (this._suiteOf(r.batch)) { return this._suiteRowRefused(); }
         if (!r.demo) { return this._err('bad_request', 'This row does not load demo data.'); }
         if (r.plan === planId) { return this._ok({ status: r.status }); }
         if (r.plan || r.pid) { return this._err('conflict', 'different plan', { reason: 'different plan', status: r.status }); }
@@ -1263,7 +1609,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
 
     _isFleetRun: function(id) { return /^f_[a-z0-9]{6,30}$/.test('' + id); },
 
-    _insertBatch: function(batchKey, total, startedOn, instanceId, fleetRun, schedule) {
+    _insertBatch: function(batchKey, total, startedOn, instanceId, fleetRun, schedule, suite) {
         if (!this._batchTableOk()) { return false; }
         var b = new GlideRecord(this.BATCH_TABLE);
         b.initialize();
@@ -1278,6 +1624,10 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         b.setValue('u_cancelled', 0);
         if (instanceId) { b.setValue('u_target_instance', instanceId); }
         if (fleetRun) { b.setValue('u_fleet_run', fleetRun); }
+        if (suite) {
+            b.setValue('u_suite_config', suite.configId);
+            b.setValue('u_suite_name', ('' + (suite.name || '')).substring(0, 100));
+        }
         return !!this._sysId(b.insert());
     },
 

@@ -264,7 +264,7 @@ ctx.sn_cc = { ConnectionInfoProvider: function() {
     };
 } };
 ctx.Date = Date;
-['NPUBase', 'NPULocalAdapter', 'NPUCatalog', 'NPUStoreSync', 'NPUInstallLog', 'NPUReconciler', 'NPUQueueHealth', 'NPUInstances', 'NPURemote', 'NPURemoteAdapter', 'NPUFleet', 'NPUSchedule'].forEach(function(n) {
+['NPUBase', 'NPULocalAdapter', 'NPUCatalog', 'NPUStoreSync', 'NPUInstallLog', 'NPUReconciler', 'NPUQueueHealth', 'NPUInstances', 'NPURemote', 'NPURemoteAdapter', 'NPUFleet', 'NPUSchedule', 'NPUSuite'].forEach(function(n) {
     vm.runInContext(fs.readFileSync(path.join(SI, n + '.js'), 'utf8') + '\nthis.' + n + ' = ' + n + ';', ctx, { filename: n + '.js' });
 });
 var NPUReconciler = ctx.NPUReconciler, NPUInstallLog = ctx.NPUInstallLog;
@@ -4895,6 +4895,346 @@ test('4.5 UI: the confirmation dialog turns scheduling off with demo data; the S
     ok(code.indexOf('if(!a.hasDemoData){ return') > 0, 'no box without demo data');
     // Il testo dei demo data e' dentro raw(): sommato fuori diventava "[object Object]" e tag escapati (visto offline).
     ok(code.indexOf("raw((S.ctx.id?h('<br/><br/>Remote instance:") > 0, 'remote and demo sentences inside one raw()');
+});
+
+console.log('\n4.7c — suite: overview, plan check, all or nothing, one POST per plan');
+var S_CFG = 'dddd0000000000000000000000000001', S_CFG_OLD = 'dddd0000000000000000000000000002', S_CFG_PREV = 'dddd0000000000000000000000000003';
+var S_ROOT = 'aaaa0000000000000000000000000c01', S_DEP = 'aaaa0000000000000000000000000c02', S_CUR = 'aaaa0000000000000000000000000c03',
+    S_BLK = 'aaaa0000000000000000000000000c04', S_UNAV = 'aaaa0000000000000000000000000c05', S_OUT = 'aaaa0000000000000000000000000c06';
+var S_PLAN = 'bbbb0000000000000000000000000c01', S_PROG = 'cccc0000000000000000000000000c09';
+function suiteFixture() {
+    put('sys_suite_config', { sys_id: S_CFG, name: 'Now assist', version: '30.10.1', compatible: 'true', installed: 'false' });
+    put('sys_suite_config', { sys_id: S_CFG_PREV, name: 'Now assist', version: '30.9.0', compatible: 'true', installed: 'false' });
+    put('sys_suite_config', { sys_id: S_CFG_OLD, name: 'Now assist', version: '28.5.1', compatible: 'false', installed: 'true' });
+    [[S_ROOT, 'x_root', 'Root App', '1.0.0', '2.5.0'], [S_DEP, 'x_dep', 'Dep App', '1.0.0', '1.5.0'], [S_CUR, 'x_cur', 'Current App', '3.0.0', '3.0.0'],
+     [S_BLK, 'x_blk', 'Blocked App', '1.0.0', '2.0.0'], [S_UNAV, 'x_unav', 'Unavailable App', '1.0.0', '1.0.0'], [S_OUT, 'x_out', 'Outside App', '1.0.0', '1.2.0']].forEach(function(a) {
+        put('sys_store_app', { sys_id: a[0], scope: a[1], name: a[2], version: a[3], latest_version: a[4], active: 'true', hide_on_ui: 'false', update_available: 'true' });
+    });
+    [['x_root', '2.0.0'], ['x_dep', '1.5.0'], ['x_cur', '3.0.0'], ['x_blk', '2.0.0'], ['x_unav', '9.0.0'], ['x_gone', '1.0.0']].forEach(function(m) {
+        put('sys_suite_config_app_version_m2m', { suite_config: S_CFG, app_scope: m[0], app_version: m[1] });
+    });
+    put('sys_suite_config_app_version_m2m', { suite_config: S_CFG_PREV, app_scope: 'x_root', app_version: '1.9.0' });
+    [['x_root', '2.0.0', S_ROOT, ''], ['x_dep', '1.5.0', S_DEP, ''], ['x_blk', '2.0.0', S_BLK, 'true']].forEach(function(v) {
+        put('sys_app_version', { scope: v[0], version: v[1], source_app_id: v[2], block_install: v[3], dependencies: 'x_dep:1.5.0,x_out:1.2.0' });
+    });
+}
+function suiteRaw() {
+    return { install_plan: { name: 'Suite Install for Root App 30.10.1', notes: 'gc_id:' + S_CFG, product_id: '',
+        packages: [{ id: S_DEP, type: 'application', requested_version: '1.5.0', load_demo_data: false, notes: 'Dependency: Dep App' },
+                   { id: S_ROOT, type: 'application', requested_version: '2.0.0', load_demo_data: false, notes: 'Parent Application: Root App' }] },
+        dependencies: [{ scope: 'x_out', minVersion: '1.2.0', status_value: 'will_be_updated' }, { scope: 'x_dep', minVersion: '1.5.0', status_value: 'will_be_updated' },
+                       { scope: 'x_cur', minVersion: '3.0.0', status_value: 'installed' }],
+        siblings: [], conflicts: [] };
+}
+function suite(a) { return new ctx.NPUSuite(a); }
+function suiteRows() { return table(LOG).filter(function(r) { return ('' + (r.u_dependency_snapshot || '')).indexOf('#pos') > 0; }).sort(function(x, y) { return JSON.parse(x.u_dependency_snapshot)['#pos'] - JSON.parse(y.u_dependency_snapshot)['#pos']; }); }
+function localSuiteBatch() {
+    var chk = suite().checkPlan(S_CFG, suiteRaw(), 'x_root');
+    var res = suite().createSuiteBatch(S_CFG, 'x_root', suiteRaw(), chk.data.key);
+    ok(res.ok, res.error);
+    return res.data.batch;
+}
+
+test('4.7c overview: latest compatible config per name, installed one apart, member status from installed versions', function() {
+    suiteFixture();
+    var o = suite().overview(); ok(o.ok, o.error);
+    eq(o.data.suites.length, 1);
+    var s = o.data.suites[0];
+    eq(s.configId, S_CFG, '30.10.1 above 30.9.0 (not text order)'); eq(s.installedVersion, '28.5.1');
+    var st = {}; s.members.forEach(function(m) { st[m.scope] = m.status; });
+    eq(Object.keys(st).sort().map(function(k) { return k + ':' + st[k]; }).join(','), 'x_blk:blocked,x_cur:current,x_dep:update,x_gone:notInstalled,x_root:update,x_unav:unavailable');
+    eq(s.members[0].name, 'Blocked App', 'sorted by name');
+    eq(JSON.stringify(s.counts), JSON.stringify({ update: 2, current: 1, notInstalled: 1, blocked: 1, unavailable: 1 }));
+});
+test('4.7c planFor local: the batch/dependencies body with suiteInfo, nothing posted by the server', function() {
+    suiteFixture();
+    var r = suite().planFor(S_CFG, 'x_root'); ok(r.ok, r.error);
+    eq(r.data.local, true);
+    eq(JSON.stringify(r.data.request), JSON.stringify({ dependencies: [{ scope: 'x_root', version: '2.0.0', dependencies: 'x_dep:1.5.0,x_out:1.2.0' }],
+        suiteInfo: { selectedSuiteId: S_CFG, selectedAppId: S_ROOT } }));
+    eq(r.data.endpoint, '/api/sn_appclient/v1/appmanager/batch/dependencies?targetRelease=false');
+});
+test('4.7c planFor refuses: bad ids, unknown or incompatible config, not a member, current, blocked', function() {
+    suiteFixture();
+    eq(suite().planFor('x', 'x_root').code, 'bad_request');
+    eq(suite().planFor(S_CFG, 'x root;').code, 'bad_request');
+    eq(suite().planFor('dddd00000000000000000000000000ff', 'x_root').code, 'not_found');
+    eq(suite().planFor(S_CFG_OLD, 'x_root').code, 'bad_request');
+    eq(suite().planFor(S_CFG, 'x_nope').error, 'The application is not part of this suite.');
+    eq(suite().planFor(S_CFG, 'x_cur').error, 'The application is already at the suite version.');
+    eq(suite().planFor(S_CFG, 'x_gone').error, 'The application is not installed.');
+    eq(suite().planFor(S_CFG, 'x_unav').error, 'The suite version of the application is not available on this instance.');
+    eq(suite().planFor(S_CFG, 'x_blk').code, 'conflict');
+});
+test('4.7c checkPlan: a valid plan keeps the platform order, lists the dependencies outside it, gives the key', function() {
+    suiteFixture();
+    var r = suite().checkPlan(S_CFG, { result: suiteRaw() }, 'x_root'); ok(r.ok, r.error);
+    var d = r.data;
+    eq(d.launchable, true, d.reasons.join(' ')); eq(d.reasons.length, 0);
+    eq(d.packages.map(function(p) { return p.scope + ' ' + p.current + '>' + p.target; }).join(','), 'x_dep 1.0.0>1.5.0,x_root 1.0.0>2.0.0');
+    eq(d.key, S_DEP + '@1.5.0,' + S_ROOT + '@2.0.0');
+    eq(JSON.stringify(d.outside), JSON.stringify([{ scope: 'x_out', name: 'Outside App', current: '1.0.0', min: '1.2.0', status: 'will_be_updated' }]));
+    eq(d.planName, 'Suite Install for Root App 30.10.1'); eq(d.suiteVersion, '30.10.1');
+});
+test('4.7c checkPlan: every rule blocks the plan with its reason', function() {
+    var cases = [
+        [function(x) { x.install_plan.notes = 'gc_id:' + S_CFG_PREV; }, 'does not belong to this suite version'],
+        [function(x) { x.install_plan.packages = []; }, 'no applications to update'],
+        [function(x) { for (var i = 0; i < 51; i++) { x.install_plan.packages.push({ id: S_DEP, type: 'application', requested_version: '1.5.0' }); } }, 'at most 50'],
+        [function(x) { x.conflicts = [{ scope: 'x_dep' }]; }, '1 conflict'],
+        [function(x) { x.install_plan.packages[0].load_demo_data = true; }, 'demo data'],
+        [function(x) { x.install_plan.packages[0].id = S_OUT; x.install_plan.packages[0].requested_version = '1.2.0'; }, 'not part of this suite version'],
+        [function(x) { x.install_plan.packages[0].requested_version = '1.6.0'; }, 'is not the suite version 1.5.0'],
+        [function(x) { x.install_plan.packages[0].id = S_CUR; x.install_plan.packages[0].requested_version = '3.0.0'; }, 'already at 3.0.0'],
+        [function(x) { x.install_plan.packages[0].id = S_BLK; x.install_plan.packages[0].requested_version = '2.0.0'; }, 'is blocked'],
+        [function(x) { x.install_plan.packages[0].id = S_UNAV; x.install_plan.packages[0].requested_version = '9.0.0'; }, 'not available on the instance'],
+        [function(x) { x.install_plan.packages.pop(); }, 'does not include the selected application'],
+        [function(x) { x.install_plan.packages.push(x.install_plan.packages[0]); }, 'listed twice'],
+        [function(x) { x.install_plan.packages[0].type = 'plugin'; }, 'not an application']
+    ];
+    cases.forEach(function(c) {
+        reset(); suiteFixture();
+        var raw = suiteRaw(); c[0](raw);
+        var r = suite().checkPlan(S_CFG, raw, 'x_root'); ok(r.ok, r.error);
+        eq(r.data.launchable, false, c[1]);
+        ok(r.data.reasons.join(' ').indexOf(c[1]) >= 0, c[1] + ' in ' + r.data.reasons.join(' | '));
+    });
+    reset(); suiteFixture();
+    eq(suite().checkPlan(S_CFG, { foo: 1 }, 'x_root').code, 'bad_request', 'no install_plan');
+});
+test('4.7c createSuiteBatch local: plan order, target from the plan (S), suite on the batch, snapshot keys', function() {
+    suiteFixture();
+    var b = localSuiteBatch(), rows = suiteRows();
+    eq(rows.length, 2);
+    eq(rows[0].u_store_app_id, S_DEP); eq(rows[1].u_store_app_id, S_ROOT);
+    eq(rows[1].u_target_version, '2.0.0', 'plan version, not the Store latest 2.5.0'); eq(rows[1].u_previous_version, '1.0.0');
+    var m0 = JSON.parse(rows[0].u_dependency_snapshot), m1 = JSON.parse(rows[1].u_dependency_snapshot);
+    eq(m0['#plan'], 'Suite Install for Root App 30.10.1'); eq(m0['#note'], 'Dependency: Dep App'); ok(!m0.x_out, 'outside deps only on the root row');
+    eq(m1.x_out, '1.0.0|1.2.0'); eq(m1['#pos'], 1);
+    var br = table('u_plugin_updater_batch')[0];
+    eq(br.u_batch_id, b); eq(br.u_suite_config, S_CFG); eq(br.u_suite_name, 'Now assist 30.10.1');
+});
+test('4.7c createSuiteBatch: a changed plan or a blocked plan creates nothing', function() {
+    suiteFixture();
+    var r = suite().createSuiteBatch(S_CFG, 'x_root', suiteRaw(), S_ROOT + '@2.0.0');
+    eq(r.code, 'conflict'); eq(r.data.reason, 'plan changed'); eq(r.data.plan.packages.length, 2);
+    var raw = suiteRaw(); raw.conflicts = ['x'];
+    var r2 = suite().createSuiteBatch(S_CFG, 'x_root', raw, S_DEP + '@1.5.0,' + S_ROOT + '@2.0.0');
+    eq(r2.code, 'conflict'); eq(r2.data.reason, 'blocked');
+    eq(suite().createSuiteBatch(S_CFG, 'x_root', null, '').code, 'bad_request');
+    eq(table(LOG).length, 0); eq(table('u_plugin_updater_batch').length, 0);
+});
+test('4.7c all or nothing (P): one package already queued elsewhere -> nothing queued, reason listed', function() {
+    suiteFixture();
+    put(LOG, { u_session_id: 'b_other', u_store_app_id: S_DEP, u_status: 'queued', u_started_at: NOW });
+    var chk = suite().checkPlan(S_CFG, suiteRaw(), 'x_root');
+    var r = suite().createSuiteBatch(S_CFG, 'x_root', suiteRaw(), chk.data.key);
+    eq(r.code, 'conflict'); eq(r.error, 'The suite plan cannot be queued as a whole: nothing was queued.');
+    eq(r.data.skipped.length, 1); eq(r.data.skipped[0].reason, 'already queued or installing');
+    eq(table(LOG).length, 1); eq(table('u_plugin_updater_batch').length, 0);
+});
+test('4.7c createBatch with the suite option refuses demo data, fleet runs and schedules', function() {
+    suiteFixture();
+    var l = new NPUInstallLog(), apps = [{ sysId: S_ROOT, target: '2.0.0' }], o = { suite: { configId: S_CFG, name: 'S' } };
+    eq(l.createBatch([{ sysId: S_ROOT, target: '2.0.0', loadDemoData: true }], '', null, o).error, 'Demo data cannot be loaded by a suite update.');
+    eq(l.createBatch(apps, 'f_abcdef1', null, o).code, 'bad_request');
+    eq(l.createBatch(apps, '', { start: '2026-12-22 10:00:00' }, o).code, 'bad_request');
+    eq(l.createBatch(apps, '', null, { suite: { configId: 'x' } }).code, 'bad_request');
+    eq(table(LOG).length, 0);
+});
+test('4.7c claimSuite local: all rows claimed, body = plan name, gc_id note first, marker, packages in order, no demo', function() {
+    suiteFixture();
+    var b = localSuiteBatch(), r = new NPUInstallLog().claimSuite(b); ok(r.ok, r.error);
+    eq(r.data.claimed, 2);
+    var body = r.data.body;
+    eq(body.name, 'Suite Install for Root App 30.10.1');
+    eq(body.notes.split('\n')[0], 'gc_id:' + S_CFG); ok(body.notes.indexOf('via Now Plugin Updater [npu:' + b + ']') > 0, body.notes);
+    eq(JSON.stringify(body.packages), JSON.stringify([
+        { id: S_DEP, type: 'application', requested_version: '1.5.0', load_demo_data: false, notes: 'Dependency: Dep App' },
+        { id: S_ROOT, type: 'application', requested_version: '2.0.0', load_demo_data: false, notes: 'Parent Application: Root App' }]));
+    suiteRows().forEach(function(x) { ok(x.u_error_message.indexOf('Launching: claimed') === 0, x.u_error_message); });
+    eq(new NPUInstallLog().claimSuite(b).data.reason, 'already claimed');
+});
+test('4.7c a suite row is never launched alone: claimRow, findLaunch, attachPlan refuse it', function() {
+    suiteFixture();
+    localSuiteBatch();
+    var l = new NPUInstallLog(), id = suiteRows()[0].sys_id;
+    [l.claimRow(id), l.findLaunch(id), l.attachPlan(id, S_PLAN)].forEach(function(r) {
+        eq(r.code, 'bad_request'); eq(r.error, 'This row is part of a suite update: it is launched only with the whole suite plan.');
+    });
+    eq(suiteRows()[0].u_error_message || '', '');
+});
+test('4.7c claimSuite: an app of the plan installed by another batch -> nothing claimed', function() {
+    suiteFixture();
+    var b = localSuiteBatch();
+    put(LOG, { u_session_id: 'b_other', u_store_app_id: S_ROOT, u_status: 'installing', u_progress_id: 'f0000000000000000000000000000001', u_started_at: NOW });
+    var r = new NPUInstallLog().claimSuite(b);
+    eq(r.code, 'conflict'); eq(r.data.reason, 'already being installed');
+    suiteRows().forEach(function(x) { eq(x.u_error_message || '', '', 'unclaimed'); });
+});
+test('4.7c attachSuitePlan and the local monitor: one plan, each row judged by its installed version', function() {
+    suiteFixture();
+    var b = localSuiteBatch(), l = new NPUInstallLog();
+    l.claimSuite(b);
+    var a = l.attachSuitePlan(b, S_PLAN); ok(a.ok, a.error); eq(a.data.attached, 2);
+    eq(l.attachSuitePlan(b, 'bbbb0000000000000000000000000c02').data.reason, 'different plan');
+    suiteRows().forEach(function(x) { eq(x.u_remote_plan, S_PLAN); eq(x.u_progress_id || '', ''); });
+    put('sys_batch_install_plan', { sys_id: S_PLAN, state: 'partial_install' });
+    table('sys_store_app').filter(function(x) { return x.sys_id === S_DEP; })[0].version = '1.5.0';
+    qcReset();
+    new NPUReconciler().run(b);
+    eq(QC.by.sys_batch_install_plan, 1, 'plan state read once');
+    var rows = suiteRows();
+    eq(rows[0].u_status, 'complete'); eq(rows[1].u_status, 'failed');
+    eq(table('u_plugin_updater_batch')[0].u_state, 'partial');
+});
+test('4.7c findSuiteLaunch and the local monitor: a lost answer is found by the batch marker, once per batch', function() {
+    suiteFixture();
+    var b = localSuiteBatch(), l = new NPUInstallLog();
+    eq(l.findSuiteLaunch(b).data.unknown, true, 'not claimed: unknown');
+    var body = l.claimSuite(b).data.body;
+    eq(l.findSuiteLaunch(b).data.found, false);
+    put('sys_batch_install_plan', { sys_id: S_PLAN, notes: body.notes, state: 'in_progress' });
+    var f = l.findSuiteLaunch(b); eq(f.data.found, true); eq(f.data.planId, S_PLAN); eq(f.data.attached, 2);
+    // Lo stesso dal monitor: claim scaduto, nessun piano sulle righe.
+    reset(); suiteFixture();
+    b = localSuiteBatch(); l = new NPUInstallLog();
+    body = l.claimSuite(b).data.body;
+    suiteRows().forEach(function(x) { x.u_error_message = 'Launching: claimed by the browser at 2026-12-21 09:00:00 UTC'; });
+    put('sys_batch_install_plan', { sys_id: S_PLAN, notes: body.notes, state: 'in_progress' });
+    qcReset();
+    new NPUReconciler().run(b);
+    suiteRows().forEach(function(x) { eq(x.u_remote_plan, S_PLAN); eq(x.u_status, 'installing'); });
+});
+test('4.7c batchStatus of a suite batch: suite named, dependencies outside the plan observed by version', function() {
+    suiteFixture();
+    var b = localSuiteBatch(), s = new NPUInstallLog().batchStatus(b); ok(s.ok, s.error);
+    eq(JSON.stringify(s.data.suite), JSON.stringify({ configId: S_CFG, name: 'Now assist 30.10.1' }));
+    var root = s.data.rows.filter(function(r) { return r.latest === '2.0.0'; })[0];
+    eq(root.deps.length, 1); eq(root.deps[0].scope, 'x_out'); eq(root.deps[0].status, 'queued'); eq(root.deps[0].name, 'Outside App');
+    table('sys_store_app').filter(function(x) { return x.sys_id === S_OUT; })[0].version = '1.2.0';
+    var s2 = new NPUInstallLog().batchStatus(b);
+    eq(s2.data.rows.filter(function(r) { return r.latest === '2.0.0'; })[0].deps[0].status, 'complete');
+    eq(s2.data.rows.filter(function(r) { return r.latest === '1.5.0'; })[0].deps.length, 0, 'no tree, no siblings as deps');
+});
+
+// ---- remoto ----
+function suiteTarget(opt) {
+    opt = opt || {};
+    var posts = [], plans = [];
+    var id = remoteTarget(function(req) {
+        if (req.method === 'POST' && req.endpoint.indexOf('/appmanager/batch/dependencies') > 0) {
+            plans.push({ body: JSON.parse(req.body), query: req.query });
+            return { status: 200, body: JSON.stringify({ result: opt.raw ? opt.raw() : suiteRaw() }) };
+        }
+        if (req.method === 'POST' && req.endpoint.indexOf('/api/sn_cicd/app/batch/install') > 0) {
+            var body = JSON.parse(req.body);
+            posts.push(body);
+            if (opt.plan !== false) { put('sys_batch_install_plan', { sys_id: S_PLAN, notes: body.notes, state: 'pending' }); }
+            if (opt.post) { return opt.post; }
+            return { status: 200, body: JSON.stringify({ result: { links: { results: { id: S_PLAN }, progress: { id: S_PROG } }, status: '0' } }) };
+        }
+        return fakeTarget(req);
+    });
+    return { id: id, posts: posts, plans: plans };
+}
+function remoteSuiteBatch(t) {
+    var p = ajax('getSuitePlan', { instance: t.id, config_id: S_CFG, scope: 'x_root' }); ok(p.ok, p.error);
+    var r = ajax('createSuiteBatch', { instance: t.id, config_id: S_CFG, scope: 'x_root', confirm: p.data.key }); ok(r.ok, r.error);
+    return r.data.batch;
+}
+test('4.7c remote getSuitePlan: batch/dependencies through the alias with targetRelease=false and suiteInfo', function() {
+    suiteFixture();
+    var t = suiteTarget(), p = ajax('getSuitePlan', { instance: t.id, config_id: S_CFG, scope: 'x_root' });
+    ok(p.ok, p.error); eq(p.data.launchable, true); eq(p.data.packages.length, 2);
+    eq(t.plans.length, 1); eq(JSON.stringify(t.plans[0].query), JSON.stringify([['targetRelease', 'false']]));
+    eq(t.plans[0].body.suiteInfo.selectedSuiteId, S_CFG); eq(t.plans[0].body.dependencies[0].scope, 'x_root');
+    ok(ajax('getSuites', { instance: t.id }).ok);
+    eq(ajax('checkSuitePlan', { instance: t.id, config_id: S_CFG, scope: 'x_root', plan: '{}' }).code, 'bad_request', 'local only');
+});
+test('4.7c remote createSuiteBatch recomputes the plan on the server: a plan changed since it was shown is refused', function() {
+    suiteFixture();
+    var t = suiteTarget(), r = ajax('createSuiteBatch', { instance: t.id, config_id: S_CFG, scope: 'x_root', confirm: S_ROOT + '@2.0.0',
+        plan: JSON.stringify(suiteRaw()) });
+    eq(r.code, 'conflict'); eq(r.data.reason, 'plan changed'); eq(t.plans.length, 1, 'browser plan ignored, server asked');
+    var b = remoteSuiteBatch(t);
+    suiteRows().forEach(function(x) { eq(x.u_target_instance, t.id); eq(x.u_session_id, b); });
+    eq(t.posts.length, 0, 'creating never launches');
+});
+test('4.7c launchSuite: ONE POST with every package, plan and progress on every row; a retry never posts again', function() {
+    suiteFixture();
+    var t = suiteTarget(), b = remoteSuiteBatch(t);
+    var r = ajax('launchSuite', { instance: t.id, batch: b }); ok(r.ok, r.error);
+    eq(r.data.planId, S_PLAN); eq(r.data.attached, 2); eq(t.posts.length, 1);
+    eq(t.posts[0].packages.map(function(p) { return p.id; }).join(','), S_DEP + ',' + S_ROOT);
+    eq(t.posts[0].notes.split('\n')[0], 'gc_id:' + S_CFG);
+    suiteRows().forEach(function(x) { eq(x.u_remote_plan, S_PLAN); eq(x.u_progress_id, S_PROG); eq(x.u_status, 'queued'); });
+    eq(ajax('launchSuite', { instance: t.id, batch: b }).data.reason, 'already launched'); eq(t.posts.length, 1);
+    var row0 = suiteRows()[0];
+    eq(ajax('launchRemote', { instance: t.id, log_sys_id: row0.sys_id }).code, 'bad_request');
+    eq(ajax('launchSuite', { batch: b }).code, 'bad_request', 'no instance');
+});
+test('4.7c launchSuite rejected (400) or not sent: every row failed, one POST at most', function() {
+    suiteFixture();
+    var t = suiteTarget({ plan: false, post: { status: 400, body: '{"error":{"message":"bad"}}' } }), b = remoteSuiteBatch(t);
+    var r = ajax('launchSuite', { instance: t.id, batch: b });
+    eq(r.ok, false); eq(r.data.launched, false); eq(t.posts.length, 1);
+    suiteRows().forEach(function(x) { eq(x.u_status, 'failed'); eq(x.u_error_message, 'The remote instance refused the install request (HTTP 400).'); });
+});
+test('4.7c launchSuite uncertain answer: the plan is found by the batch marker and linked to all rows, never re-posted', function() {
+    suiteFixture();
+    var t = suiteTarget({ post: { status: 0, err: 'Read timed out' } }), b = remoteSuiteBatch(t);
+    var r = ajax('launchSuite', { instance: t.id, batch: b }); ok(r.ok, r.error);
+    eq(r.data.recovered, true); eq(r.data.attached, 2); eq(t.posts.length, 1);
+    reset(); suiteFixture();
+    t = suiteTarget({ plan: false, post: { status: 0, err: 'Read timed out' } }); b = remoteSuiteBatch(t);
+    var u = ajax('launchSuite', { instance: t.id, batch: b }); eq(u.data.unverified, true);
+    suiteRows().forEach(function(x) { eq(x.u_status, 'queued'); ok(x.u_error_message.indexOf('Launching: claimed') === 0); });
+    put('sys_batch_install_plan', { sys_id: S_PLAN, notes: t.posts[0].notes, state: 'pending' });
+    var again = ajax('launchSuite', { instance: t.id, batch: b }); ok(again.ok, again.error); eq(again.data.recovered, true); eq(t.posts.length, 1);
+});
+test('4.7c launchSuite: an app of the plan claimed by another batch on the target -> all rows failed, no POST', function() {
+    suiteFixture();
+    var t = suiteTarget(), b = remoteSuiteBatch(t);
+    put(LOG, { u_session_id: 'b_other', u_store_app_id: S_ROOT, u_status: 'queued', u_target_instance: t.id, u_started_at: NOW,
+               u_error_message: 'Launching: claimed by the browser at ' + NOW + ' UTC' });
+    var r = ajax('launchSuite', { instance: t.id, batch: b });
+    eq(r.code, 'conflict'); eq(t.posts.length, 0);
+    suiteRows().forEach(function(x) { eq(x.u_status, 'failed'); });
+});
+test('4.7c remote monitor: rows sharing one plan read its state and its message once, each judged by version', function() {
+    suiteFixture();
+    var t = suiteTarget(), b = remoteSuiteBatch(t);
+    ajax('launchSuite', { instance: t.id, batch: b });
+    table('sys_batch_install_plan')[0].state = 'failed';
+    table('sys_store_app').filter(function(x) { return x.sys_id === S_DEP; })[0].version = '1.5.0';
+    REST.calls = [];
+    new NPUReconciler(new NPURemoteAdapter(t.id)).runRemote(b);
+    var rows = suiteRows();
+    eq(rows[0].u_status, 'complete'); eq(rows[1].u_status, 'failed');
+    eq(REST.calls.filter(function(c) { return c.endpoint.indexOf('sys_batch_install_plan') > 0; }).length, 1, 'plan states read once');
+    eq(REST.calls.filter(function(c) { return c.endpoint.indexOf('/batch/results/') > 0; }).length, 1, 'plan message read once');
+});
+test('4.7c remote monitor: stale claims of a suite batch are searched by the batch marker once', function() {
+    suiteFixture();
+    var t = suiteTarget({ plan: false, post: { status: 0, err: 'Read timed out' } }), b = remoteSuiteBatch(t);
+    ajax('launchSuite', { instance: t.id, batch: b });
+    suiteRows().forEach(function(x) { x.u_error_message = 'Launching: claimed by the browser at 2026-12-21 09:00:00 UTC'; });
+    put('sys_batch_install_plan', { sys_id: S_PLAN, notes: t.posts[0].notes, state: 'in_progress' });
+    REST.calls = [];
+    new NPUReconciler(new NPURemoteAdapter(t.id)).runRemote(b);
+    eq(REST.calls.filter(function(c) { return c.endpoint.indexOf('sys_batch_install_plan') > 0 && JSON.stringify(c.query).indexOf('notesLIKE') >= 0; }).length, 1, 'one search');
+    suiteRows().forEach(function(x) { eq(x.u_remote_plan, S_PLAN); eq(x.u_status, 'installing'); });
+});
+test('4.7c façade: suite methods are admin only; local claim methods refuse an instance', function() {
+    suiteFixture();
+    HAS_ROLE = [];
+    try { eq(ajax('getSuites', {}).code, 'forbidden'); } finally { HAS_ROLE = ['admin']; }
+    var t = suiteTarget();
+    ['claimSuite', 'attachSuitePlan', 'findSuiteLaunch', 'checkSuitePlan'].forEach(function(m) {
+        eq(ajax(m, { instance: t.id, batch: 'b_x' }).error, 'Remote instances are not supported yet for this operation.', m);
+    });
+    var o = ajax('getSuites', {}); ok(o.ok, o.error); eq(o.data.suites[0].configId, S_CFG);
 });
 
 console.log('\n' + (count - failures) + '/' + count + ' passed');

@@ -190,7 +190,8 @@ NPULocalAdapter.prototype = {
         av.setLimit(limit);
         av.query();
         while (av.next()) {
-            out.push({ scope: av.getValue('scope'), version: av.getValue('version'), dependencies: av.getValue('dependencies') });
+            out.push({ scope: av.getValue('scope'), version: av.getValue('version'), dependencies: av.getValue('dependencies'),
+                       sourceAppId: '' + (av.getValue('source_app_id') || ''), blockInstall: '' + (av.getValue('block_install') || '') });
         }
         return out;
     },
@@ -222,6 +223,37 @@ NPULocalAdapter.prototype = {
         sc.query();
         while (sc.next()) {
             out.push({ sysId: '' + sc.getUniqueValue(), name: sc.getValue('name'), version: sc.getValue('version') });
+        }
+        return out;
+    },
+
+    // Suite del pannello (SU1, 4.7c): compatibili o installate, con i due flag.
+    suiteConfigsAll: function(limit) {
+        var out = [];
+        var sc = new GlideRecord('sys_suite_config');
+        var q = sc.addQuery('compatible', true);
+        q.addOrCondition('installed', true);
+        sc.setLimit(limit);
+        sc.query();
+        var flag = function(v) { v = '' + v; return v === 'true' || v === '1'; };
+        while (sc.next()) {
+            out.push({ sysId: '' + sc.getUniqueValue(), name: '' + (sc.getValue('name') || ''), version: '' + (sc.getValue('version') || ''),
+                       compatible: flag(sc.getValue('compatible')), installed: flag(sc.getValue('installed')) });
+        }
+        return out;
+    },
+
+    // App dello Store attive per scope: { scope: { id, name, version } } (SU1, 4.7c).
+    versionsByScope: function(scopes) {
+        var out = {};
+        for (var c = 0; c < scopes.length; c += 400) {
+            var g = new GlideRecord('sys_store_app');
+            g.addQuery('scope', 'IN', scopes.slice(c, c + 400).join(','));
+            g.addQuery('active', true);
+            g.query();
+            while (g.next()) {
+                out['' + g.getValue('scope')] = { id: '' + g.getUniqueValue(), name: '' + (g.getValue('name') || ''), version: '' + (g.getValue('version') || '') };
+            }
         }
         return out;
     },

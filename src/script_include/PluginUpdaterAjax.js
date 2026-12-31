@@ -45,6 +45,7 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
     _instances:   function() { return new NPUInstances(null, this._ctx()); },
     _fleet:       function() { return this._m()._fleet(); },
     _schedule:    function() { return this._m()._schedule(); },
+    _suite:       function() { return this._m()._suite(); },
 
     // ---- guard ----
     _guard: function() { return gs.hasRole('admin'); },
@@ -60,7 +61,8 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
                         syncStore: true, getSyncProgress: true, getQueueHealth: true,
                         listBatches: true, getMyLatestBatch: true, getActiveBatch: true, getBatchStatus: true,
                         cancelRemaining: true, failRows: true,
-                        rescheduleBatch: true, cancelSchedule: true, listSchedules: true, nextSlot: true },
+                        rescheduleBatch: true, cancelSchedule: true, listSchedules: true, nextSlot: true,
+                        getSuites: true, getSuitePlan: true, createSuiteBatch: true, launchSuite: true },
 
     // Controlla l'istanza PRIMA di leggere (registro, allow-list, alias) e prepara
     // l'adapter remoto. Restituisce null o il risultato di rifiuto.
@@ -242,6 +244,64 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
     // { launched: true|false|null, planId?, unverified? }.
     launchRemote: function() {
         return this._run('launchRemote', function() { return this._log().launchRemote(this._p('log_sys_id')); });
+    },
+
+    // ---- suite (SU1-SU4, 4.7c) ----
+    // getSuites — le suite dell'istanza e lo stato di ogni membro.
+    getSuites: function() {
+        return this._run('getSuites', function() { return this._suite().overview(); });
+    },
+
+    // getSuitePlan — params: config_id, scope. Remoto: il piano validato; locale: il
+    // corpo di batch/dependencies, che il browser invia (decisione A).
+    getSuitePlan: function() {
+        return this._run('getSuitePlan', function() { return this._suite().planFor(this._p('config_id'), this._p('scope')); });
+    },
+
+    // checkSuitePlan (solo locale) — params: config_id, scope, plan (il result della POST, JSON).
+    checkSuitePlan: function() {
+        return this._run('checkSuitePlan', function() {
+            var plan = this._planParam();
+            if (plan.err) { return plan.err; }
+            return this._suite().checkPlan(this._p('config_id'), plan.value, this._p('scope'));
+        });
+    },
+
+    // createSuiteBatch — params: config_id, scope, confirm (chiave del piano mostrato),
+    // plan (solo locale). Remoto: il piano si ricalcola sul server.
+    createSuiteBatch: function() {
+        return this._run('createSuiteBatch', function() {
+            var plan = { value: null };
+            if (!this._remoteAdapter) { plan = this._planParam(); if (plan.err) { return plan.err; } }
+            return this._suite().createSuiteBatch(this._p('config_id'), this._p('scope'), plan.value, this._p('confirm'));
+        });
+    },
+
+    _planParam: function() {
+        var txt = this._p('plan');
+        if (!txt) { return { err: this._errRes('bad_request', 'The suite plan is required.') }; }
+        if (txt.length > 2000000) { return { err: this._errRes('bad_request', 'The suite plan is too large.') }; }
+        try { return { value: JSON.parse(txt) }; } catch (e) { return { err: this._errRes('bad_request', 'plan is not valid JSON') }; }
+    },
+
+    // launchSuite (remoto) — param: batch. Una POST per l'intero piano.
+    launchSuite: function() {
+        return this._run('launchSuite', function() { return this._log().launchSuite(this._p('batch')); });
+    },
+
+    // claimSuite (locale) — param: batch. Restituisce il corpo di app/batch/install.
+    claimSuite: function() {
+        return this._run('claimSuite', function() { return this._log().claimSuite(this._p('batch')); });
+    },
+
+    // attachSuitePlan (locale) — params: batch, plan_id.
+    attachSuitePlan: function() {
+        return this._run('attachSuitePlan', function() { return this._log().attachSuitePlan(this._p('batch'), this._p('plan_id')); });
+    },
+
+    // findSuiteLaunch (locale) — param: batch.
+    findSuiteLaunch: function() {
+        return this._run('findSuiteLaunch', function() { return this._log().findSuiteLaunch(this._p('batch')); });
     },
 
     // ---- schedulazioni native (SC) ----

@@ -109,13 +109,20 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
         var checked = rows.length, finalized = 0;
 
         // 1) Claim senza piano: prima di chiudere si cerca il marcatore sul target.
-        var unverified = {}, i, r;
+        // Le righe di una suite hanno il marcatore del batch (4.7c): una ricerca per batch.
+        var unverified = {}, i, r, claimedBatches = [], seenB = {}, suites = {}, foundBy = {};
+        for (i = 0; i < rows.length; i++) {
+            if (!rows[i].plan && log.isClaim(rows[i].msg) && !seenB.hasOwnProperty(rows[i].batch)) { seenB[rows[i].batch] = true; claimedBatches.push(rows[i].batch); }
+        }
+        if (claimedBatches.length) { suites = log.suiteBatchSet(claimedBatches); }
         for (i = 0; i < rows.length; i++) {
             r = rows[i];
             if (r.plan || !log.isClaim(r.msg)) { continue; }
             if (log.claimFresh(r.msg, nowMs)) { unverified[r.id] = 'wait'; continue; }
             try {
-                var planId = this._sysId(this.adapter.findInstallPlan(log.LAUNCH_MARKER + r.id));
+                var marker = suites.hasOwnProperty(r.batch) ? log.suiteMarker(r.batch) : log.LAUNCH_MARKER + r.id;
+                if (!foundBy.hasOwnProperty(marker)) { foundBy[marker] = this._sysId(this.adapter.findInstallPlan(marker)); }
+                var planId = foundBy[marker];
                 if (planId) {
                     log._attachPlan(r, planId, '', true);
                     rows[i] = log.rowSnap(r.id) || r;
@@ -131,8 +138,8 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
 
         // 2) Una lettura delle versioni e una dei piani.
         var cache = (rows.length || finals.length) ? this.loadVersions(log.appIdsOf(rows.concat(finals))) : {};
-        var planIds = [];
-        for (i = 0; i < rows.length; i++) { if (rows[i].plan) { planIds.push(rows[i].plan); } }
+        var planIds = [], seenP = {};
+        for (i = 0; i < rows.length; i++) { if (rows[i].plan && !seenP.hasOwnProperty(rows[i].plan)) { seenP[rows[i].plan] = true; planIds.push(rows[i].plan); } }
         var plans = planIds.length ? this.adapter.planStates(planIds) : {};
 
         // 3) Esito riga per riga.
@@ -199,13 +206,18 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
 
     // Motivo dato dal target: senza markup e troncato. Se non si legge, la riga si
     // chiude lo stesso: l'esito viene dalla versione.
+    // Un piano di suite e' condiviso da piu' righe: il messaggio si legge una volta.
     _planReason: function(r) {
+        if (!this._planMsgs) { this._planMsgs = {}; }
+        if (this._planMsgs.hasOwnProperty(r.plan)) { return this._planMsgs[r.plan]; }
+        var msg = '';
         try {
-            return ('' + this.adapter.planMessage(r.plan)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().substring(0, 500);
+            msg = ('' + this.adapter.planMessage(r.plan)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().substring(0, 500);
         } catch (e) {
             gs.warn('[PluginUpdater] remote monitor: the results of plan ' + r.plan + ' could not be read: ' + e);
-            return '';
         }
+        this._planMsgs[r.plan] = msg;
+        return msg;
     },
 
     // run — corpo di monitorBatches. Restituisce { checked, finalized }.
@@ -241,12 +253,22 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
         // Righe con demo data lanciate dal browser con batch/install (decisione K):
         // con il claim scaduto e senza piano (risposta persa, aggancio fallito) il
         // piano si cerca dal marcatore nelle note prima di giudicarle.
-        var nowMs0 = new GlideDateTime().getNumericValue(), log0 = this._log();
-        for (var d0 = 0; d0 < rows.length; d0++) {
-            var rd = rows[d0];
-            if (!rd.demo || rd.plan || rd.pid || !log0.isClaim(rd.msg) || log0.claimFresh(rd.msg, nowMs0)) { continue; }
+        // Le righe di una suite (4.7c) si cercano col marcatore del batch, una volta per batch.
+        var nowMs0 = new GlideDateTime().getNumericValue(), log0 = this._log(), cand = [], candB = [], seenB0 = {}, suites0 = {}, found0 = {};
+        for (var c0 = 0; c0 < rows.length; c0++) {
+            var rc = rows[c0];
+            if (rc.plan || rc.pid || !log0.isClaim(rc.msg) || log0.claimFresh(rc.msg, nowMs0)) { continue; }
+            cand.push(c0);
+            if (!rc.demo && !seenB0.hasOwnProperty(rc.batch)) { seenB0[rc.batch] = true; candB.push(rc.batch); }
+        }
+        if (candB.length) { suites0 = log0.suiteBatchSet(candB); }
+        for (var d1 = 0; d1 < cand.length; d1++) {
+            var d0 = cand[d1], rd = rows[d0], isSuite = suites0.hasOwnProperty(rd.batch);
+            if (!rd.demo && !isSuite) { continue; }
             try {
-                var dPlan = this._sysId(this.adapter.findInstallPlan(log0.LAUNCH_MARKER + rd.id));
+                var mk = isSuite ? log0.suiteMarker(rd.batch) : log0.LAUNCH_MARKER + rd.id;
+                if (!found0.hasOwnProperty(mk)) { found0[mk] = this._sysId(this.adapter.findInstallPlan(mk)); }
+                var dPlan = found0[mk];
                 if (dPlan) { log0._attachPlan(rd, dPlan, '', true); rows[d0] = log0.rowSnap(rd.id) || rd; }
             } catch (ed) { gs.warn('[PluginUpdater] monitor: the install plan of row ' + rd.id + ' could not be searched: ' + ed); }
         }
@@ -263,8 +285,10 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
         // ogni minuto).
         var queueActive = rows.length ? (this.liveAnyWorkers('pending,running').length > 0) : false;
         // Righe di una schedulazione partita: hanno un piano e nessun progress id.
-        var planIds = [];
-        for (var p0 = 0; p0 < rows.length; p0++) { if (rows[p0].plan && !rows[p0].pid) { planIds.push(rows[p0].plan); } }
+        var planIds = [], seenP0 = {};
+        for (var p0 = 0; p0 < rows.length; p0++) {
+            if (rows[p0].plan && !rows[p0].pid && !seenP0.hasOwnProperty(rows[p0].plan)) { seenP0[rows[p0].plan] = true; planIds.push(rows[p0].plan); }
+        }
         var plans = planIds.length ? this.adapter.planStates(planIds) : {};
 
         // Le operazioni 'running' senza progresso da ROW_STALE_HOURS si

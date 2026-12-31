@@ -107,6 +107,11 @@ NPURemote.prototype = Object.extendsObject(NPUBase, {
             method: 'POST', path: '/api/sn_appclient/v1/appmanager/apps', documented: false, write: false,
             params: ['tab_context', 'sysparm_limit'], values: { tab_context: ['installed', 'updates'] }
         },
+        // Piano di una suite (SU2, PG5): POST di solo calcolo, non installa nulla.
+        'appmanager.batch_dependencies': {
+            method: 'POST', path: '/api/sn_appclient/v1/appmanager/batch/dependencies', documented: false, write: false,
+            params: [], fixed: { targetRelease: 'false' }
+        },
         'appmanager.sync_trigger': {
             method: 'GET', path: '/api/sn_appclient/v1/appmanager/sync_apps', documented: false, write: true,
             params: [], fixed: { request_type: 'trigger_apps_sync' }

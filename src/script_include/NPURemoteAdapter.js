@@ -241,9 +241,10 @@ NPURemoteAdapter.prototype = {
         var out = [], parts = this._chunks(scopes);
         for (var c = 0; c < parts.length && limit > out.length; c++) {
             var rows = this._all('sys_app_version', 'scopeIN' + parts[c].join(',') + '^versionIN' + versions.join(',') + '^ORDERBYsys_id',
-                                 'scope,version,dependencies', limit - out.length);
+                                 'scope,version,dependencies,source_app_id,block_install', limit - out.length);
             for (var i = 0; i < rows.length; i++) {
-                out.push({ scope: rows[i].scope, version: rows[i].version, dependencies: rows[i].dependencies });
+                out.push({ scope: rows[i].scope, version: rows[i].version, dependencies: rows[i].dependencies,
+                           sourceAppId: this._s(rows[i].source_app_id), blockInstall: this._s(rows[i].block_install) });
             }
         }
         return out;
@@ -271,6 +272,41 @@ NPURemoteAdapter.prototype = {
             out.push({ sysId: this._s(rows[i].sys_id), name: rows[i].name, version: rows[i].version });
         }
         return out;
+    },
+
+    // Suite del pannello (SU1, 4.7c): compatibili o installate, con i due flag.
+    suiteConfigsAll: function(limit) {
+        // Due letture semplici unite per sys_id (compatibili, poi installate).
+        var rows = this._all('sys_suite_config', 'compatible=true^ORDERBYsys_id', 'sys_id,name,version,compatible,installed', limit)
+            .concat(this._all('sys_suite_config', 'installed=true^ORDERBYsys_id', 'sys_id,name,version,compatible,installed', limit));
+        var out = [], seen = {};
+        for (var i = 0; i < rows.length; i++) {
+            if (seen.hasOwnProperty(this._s(rows[i].sys_id))) { continue; }
+            seen[this._s(rows[i].sys_id)] = true;
+            out.push({ sysId: this._s(rows[i].sys_id), name: this._s(rows[i].name), version: this._s(rows[i].version),
+                       compatible: this._s(rows[i].compatible) === 'true', installed: this._s(rows[i].installed) === 'true' });
+        }
+        return out;
+    },
+
+    // App dello Store attive per scope: { scope: { id, name, version } } (sys_scope, R6).
+    versionsByScope: function(scopes) {
+        var out = {}, parts = this._chunks(scopes);
+        for (var c = 0; c < parts.length; c++) {
+            var rows = this._page('sys_scope', 'sys_class_name=sys_store_app^active=true^scopeIN' + parts[c].join(','), 'sys_id,name,scope,version', parts[c].length * 2).rows;
+            for (var i = 0; i < rows.length; i++) {
+                out[this._s(rows[i].scope)] = { id: this._s(rows[i].sys_id), name: this._s(rows[i].name), version: this._s(rows[i].version) };
+            }
+        }
+        return out;
+    },
+
+    // Piano di una suite (SU2): il result di batch/dependencies, o un errore (throw).
+    batchDependencies: function(body) {
+        var res = this._call('appmanager.batch_dependencies', { body: body, timeoutMs: 60000 });
+        var r = res.data ? res.data.result : null;
+        if (!r || typeof r !== 'object') { throw this._error('bad_response', 'The answer of the remote instance for the suite plan has no result.'); }
+        return r;
     },
 
     suiteMembers: function(configIds, limit) {
