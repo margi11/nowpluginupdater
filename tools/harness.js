@@ -45,6 +45,7 @@ GlideDateTime.prototype.setNumericValue = function(ms) { this.ms = ms; };
 GlideDateTime.prototype.getDisplayValue = function() { return fromMs(this.ms); };
 GlideDateTime.prototype.getDisplayValueInternal = function() { return fromMs(this.ms); };
 GlideDateTime.prototype.toString = function() { return fromMs(this.ms); };
+GlideDateTime.prototype.setDisplayValueInternal = function(s) { this.ms = toMs(s); };
 GlideDateTime.prototype.addSeconds = function(s) { this.ms += s * 1000; };
 
 var logLines = [];
@@ -1653,7 +1654,7 @@ test('UI 0.8b (U17): a queue-health exception shows its text, not the word "erro
 });
 test('UI 0.8b (U18): the confirmation dialog passes the lists as extraHtml, never inside the <p> body', function() {
     var code = uiSrc.slice(uiSrc.indexOf('<script>'));
-    ok(/bodyHtml: baseHtml,\s*extraHtml: selectedHtml \+ unionHtml,/.test(code));
+    ok(/bodyHtml: baseHtml,\s*extraHtml: Schedule\.formHtml\(true\) \+ selectedHtml \+ unionHtml,/.test(code));
     ok(code.indexOf('baseHtml + selectedHtml') < 0);
 });
 
@@ -1687,7 +1688,7 @@ test('UI 0.8b (U14): the impact callback opens the confirmation only on Step 2 a
 function launchSandbox(fetchImpl) {
     var start = uiSrc.indexOf('  Launch = (function(){');
     var end = uiSrc.indexOf('\n  })();', start) + '\n  })();'.length;
-    var src = uiSrc.slice(start, end).replace('return { startInstalls:startInstalls, startFleet:startFleet };', 'return { startInstalls:startInstalls, launchOne:launchOne };');
+    var src = uiSrc.slice(start, end).replace('return { startInstalls:startInstalls, startFleet:startFleet, setLaunching:setLaunching };', 'return { startInstalls:startInstalls, launchOne:launchOne };');
     ok(src.indexOf('launchOne:launchOne') > 0, 'module found');
     // promessa sincrona: la catena di fetch si esegue senza microtask
     function SP(state, val) { this.st = state; this.v = val; }
@@ -1712,7 +1713,7 @@ function launchSandbox(fetchImpl) {
             ajaxCalls.push({ method: method, params: params });
             if (method === 'claimRow') { cb(null, {}, { ok: true }); } else { pending.push({ method: method, cb: cb }); }
         } },
-        Wizard: {}, Monitor: {}, Router: {},
+        Wizard: {}, Monitor: {}, Router: {}, Schedule: { title: function() {} },
         setTimeout: function(fn, ms) { var t = { id: nextId++, fn: fn, ms: ms }; timers.push(t); return t.id; },
         clearTimeout: function(id) { for (var i = 0; i < timers.length; i++) { if (timers[i].id === id) { timers.splice(i, 1); return; } } },
         AbortController: function() { this.signal = {}; this.abort = function() {}; },
@@ -2237,9 +2238,9 @@ function remoteLaunch(replies) {
         S: { ctx: { id: 'i1' }, launching: true, appData: { apps: [] } }, window: {},
         Render: { $: fakeEl, once: function(fn) { return fn; }, plural: function(n, a, b) { return n + ' ' + (n === 1 ? a : b); }, statusPill: function() { return ''; }, h: H.h, raw: H.raw, announce: function() {}, restoreFocus: function() {} },
         Api: { ajax: function(method, params, cb) { sent.push(method + ' ' + params.log_sys_id); var r = replies[sent.length - 1]; cb(r.err, r.data, r.env); } },
-        Wizard: {}, Monitor: {}, Router: {}, setTimeout: function() { return 1; }, clearTimeout: function() {}
+        Wizard: {}, Monitor: {}, Router: {}, Schedule: { title: function() {} }, setTimeout: function() { return 1; }, clearTimeout: function() {}
     };
-    var src = uiModule('Launch').replace('return { startInstalls:startInstalls, startFleet:startFleet };', 'return { run:launchRemoteOne };');
+    var src = uiModule('Launch').replace('return { startInstalls:startInstalls, startFleet:startFleet, setLaunching:setLaunching };', 'return { run:launchRemoteOne };');
     vm.runInNewContext('var Launch;\n' + src + '\nthis.__l = Launch;', ctx);
     var L = { triggered: 0, failed: 0, skipped: 0, unverified: 0, errors: [], queue: [], stopped: '' };
     ctx.S.launch = L;
@@ -4699,6 +4700,27 @@ test('4.3 retired without a plan: the row fails with the reason of the item', fu
     var x = n43_attached(); x.s.active = 'false'; table(ITEM)[0].failure_reason = 'Application version not available for installation';
     n43_atTime('2026-12-21 12:01:00', n43_monitor);
     eq(n43_logRows()[0].u_status, 'failed'); ok(n43_logRows()[0].u_error_message.indexOf('not available') > 0);
+});
+
+console.log('\n4.4 — scheduling UI support');
+test('4.4 batch status carries the schedule id and UTC start only while rows are scheduled', function() {
+    var x = n43_attached(), log = new NPUInstallLog();
+    var st = log.batchStatus(x.d.batch, false, false, {}).data;
+    eq(st.schedule.id, x.s.sys_id); eq(st.schedule.startUtc, START);
+    n43_logRows()[0].u_status = 'cancelled';
+    eq(log.batchStatus(x.d.batch, false, false, {}).data.schedule, undefined);
+});
+test('4.4 list: NPU schedules carry the start of the batch', function() {
+    var x = n43_attached(); put(SCHED, { name: 'Foreign', active: 'true', start_time: '2026-12-22 09:00:00' });
+    var out = n43_sched().list().data.schedules;
+    var mine = out.filter(function(s) { return s.id === x.s.sys_id; })[0];
+    eq(mine.batch, x.d.batch); eq(mine.startUtc, START);
+    eq(out.filter(function(s) { return !s.batch; })[0].startUtc, '2026-12-22 09:00:00');
+});
+test('4.4 times: converts between UTC and the user time zone, refuses empty input', function() {
+    var r = n43_sched().times(START, '').data; eq(r.utc, START);
+    eq(n43_sched().times('', r.local).data.utc, START);
+    eq(n43_sched().times('', '').code, 'bad_request');
 });
 
 console.log('\n' + (count - failures) + '/' + count + ' passed');

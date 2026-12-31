@@ -433,6 +433,16 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
             });
         }
 
+        // Batch schedulato: id e orario (UTC) per la UI.
+        var schedule = null;
+        if (counts.scheduled > 0 && this._batchTableOk()) {
+            var sb = new GlideRecord(this.BATCH_TABLE);
+            sb.addQuery('u_batch_id', batch);
+            sb.setLimit(1);
+            sb.query();
+            if (sb.next()) { schedule = { id: '' + (sb.getValue('u_schedule') || ''), startUtc: '' + (sb.getValue('u_schedule_start') || '') }; }
+        }
+
         // ---- Righe: filtro e finestra ----
         var rows = [], progressIds = [];
         var segs = this._statusSegments(batch, win);
@@ -523,6 +533,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
             checkedAt: '' + new GlideDateTime().getDisplayValue()
         };
         if (reconcileError) { out.reconcileError = reconcileError; }
+        if (schedule) { out.schedule = schedule; }
         return this._ok(out);
     },
 

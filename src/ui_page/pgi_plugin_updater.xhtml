@@ -94,6 +94,24 @@ html,body{background:#f5f5f7;margin:0}
 #app .pill-failed{background:rgba(255,59,48,.13);color:#d0021b}
 #app .pill-queued{background:rgba(0,113,227,.12);color:var(--accent)}
 #app .pill-installing{background:rgba(255,159,10,.16);color:#bf7e00}
+#app .pill-scheduled{background:rgba(88,86,214,.13);color:#4b49b8}
+/* 2.0 (4.4): installazioni programmate */
+#app .npu-sch-mode{display:flex;gap:18px;margin:12px 0 4px;font-size:13px;color:var(--text)}
+#app .npu-sch-mode label{display:flex;align-items:center;gap:6px;cursor:pointer}
+#app .npu-sch{display:flex;flex-wrap:wrap;gap:12px;margin-top:10px;padding:14px;border-radius:var(--r-md);background:var(--surface-2)}
+#app .npu-sch[hidden]{display:none}
+#app .npu-sch-field{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:500;color:var(--text-2)}
+#app .npu-sch-zone{font-weight:400;color:var(--text-3)}
+#app .npu-sch-hint{width:100%;font-size:12px;color:var(--text-3)}
+#app .npu-sch-hint:empty,#app .npu-sch-warn:empty{display:none}
+#app .npu-sch-warn{width:100%;font-size:12px;color:#8a5a00}
+#app .npu-sch-banner{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+#app .npu-sch-actions{display:flex;gap:8px}
+#app .npu-sch-list{margin-bottom:16px}
+#app .kpi-grid.npu-kpi3{grid-template-columns:repeat(3,minmax(0,1fr))}
+#app .npu-sch-title{padding:14px 16px 6px;font-size:14px;font-weight:600}
+#app .npu-sch-skipped{padding:16px 20px;font-size:13px}
+#app .npu-sch-skipped ul{padding-left:20px}
 #app .prog-wrap{height:6px;background:rgba(0,0,0,.07);border-radius:3px;overflow:hidden;margin-top:6px}
 #app .prog-bar{height:100%;background:var(--accent);border-radius:3px;transition:width .5s ease}
 #app .prog-bar.success{background:var(--success)}
@@ -450,6 +468,7 @@ html,body{background:#f5f5f7;margin:0}
       <div class="section-title">Installation Monitor</div>
       <div id="mon-ext"></div>
       <div id="mon-queue"></div>
+      <div id="mon-sched"></div>
       <div class="info-box">Installs run on the server. You can close this page and reopen it later &#8212; this monitor reloads your most recent batch automatically.</div>
       <div class="filter-bar">
         <label style="font-size:12px;color:var(--text-2);font-weight:500" for="mon-batch">Batch</label>
@@ -506,6 +525,7 @@ html,body{background:#f5f5f7;margin:0}
             <li>On this instance, installs are triggered with&#160;<strong>your own admin session</strong>&#160;&#8212; no credentials are stored. For remote instances see&#160;<em>Remote instances</em>&#160;below.</li>
             <li>They are enqueued&#160;<strong>one at a time</strong>&#160;(the platform's CICD install API is single-flight); a busy queue is retried automatically, and a 400 &#8220;offering required&#8221; error is retried with the offering id.</li>
             <li>Once launching finishes you can&#160;<strong>close the page</strong>: a scheduled job on the server tracks every install, verifies the installed version, and marks each&#160;<em>Complete</em>&#160;or&#160;<em>Failed</em>.</li>
+            <li>In the confirmation dialog you can choose&#160;<strong>Schedule for later</strong>: set the start time (in your browser's time zone) and what to do if an install fails (stop, or retry the next day). The platform runs the schedule on its own and it also appears in Application Manager. The Monitor shows it as&#160;<em>scheduled</em>, lets you reschedule or cancel it, and lists the other schedules of the instance as read-only.</li>
             <li>An install counts as&#160;<strong>Complete</strong>&#160;only if the application actually reaches the target version. If the platform reports success but the version did not change, the row is marked&#160;<strong>Failed</strong>&#160;with the version it stayed on.</li>
             <li>Whenever a row carries a message, a&#160;<strong>Details</strong>&#160;(or&#160;<strong>Why failed</strong>) button appears in the last column. It opens the exact text reported by the platform underneath that row &#8212; useful for telling apart an app that was rejected at launch from one whose install did not apply. If any application fails to launch, the wizard stays on the Launch step so you can read the reasons before moving on.</li>
             <li>The&#160;<strong>Monitor</strong>&#160;tab shows the batch with five counters &#8212; Total,&#160;<strong>Installing</strong>&#160;(running right now),&#160;<strong>Queued</strong>&#160;(waiting in the server queue), Complete, Failed &#8212; and a sortable per-app table. When the batch ends a summary appears, with a shortcut to list only the failures.</li>
@@ -583,6 +603,7 @@ html,body{background:#f5f5f7;margin:0}
     // completa di getQueueHealth (Monitor), queueHome = versione leggera di
     // getHomeData, queueResult = esito dell'ultimo sblocco mostrato nella scheda.
     queue:null, queueHome:null, queueResult:null,
+    scheduleBusy:false,   // spostamento o annullo di una schedulazione in corso
     // 2.11b (R10): istanza su cui lavora la pagina ('' = questa). ctxGen cresce a
     // ogni cambio: le risposte partite prima vengono scartate. Dopo un reload si
     // riparte sempre dall'istanza locale.
@@ -593,7 +614,7 @@ html,body{background:#f5f5f7;margin:0}
 
   // ---- Moduli. Ogni modulo dichiara cio' che esporta; i riferimenti tra moduli sono Modulo.nome. ----
   // State = S (sopra). Gli alias (var $ = Render.$ ...) sono presi alla costruzione: Render e Api vengono per primi.
-  var Render, Api, Router, Home, Sync, Wizard, Launch, Monitor, Queue, Guide, Context, Instances, Fleet, Matrix, FleetRun;
+  var Render, Api, Router, Home, Sync, Wizard, Launch, Monitor, Queue, Guide, Context, Instances, Fleet, Matrix, FleetRun, Schedule;
 
   // ---- Render: Helper di rendering e di interazione condivisi: escaping, pill, dialog, ordinamento, paginazione. ----
   Render = (function(){
@@ -629,7 +650,7 @@ html,body{background:#f5f5f7;margin:0}
     // Pill di stato con icona oltre al colore: il colore da solo non è distinguibile
     // per chi ha una deficienza nella visione dei colori.
     var STATUS_ICO = { complete:'✓', failed:'✕', installing:'⟳', queued:'•', cancelled:'⊘', running:'⟳', partial:'!',
-                       healthy:'✓', busy:'⟳', blocked:'!', unavailable:'?' };
+                       healthy:'✓', busy:'⟳', blocked:'!', unavailable:'?', scheduled:'◷' };
     function statusPill(st){
       st=(st||'queued');
       var ico=STATUS_ICO[st]||'•';
@@ -906,7 +927,7 @@ html,body{background:#f5f5f7;margin:0}
     // client darebbe l'errore mentre il server completa il lavoro.
     var AJAX_TIMEOUT=45000, AJAX_WRITE_TIMEOUT=180000;
     // launchRemote e testInstance chiamano il target piu' volte: stesso timeout lungo.
-    var WRITE_METHODS={ createBatch:1, releaseStuckOperation:1, cancelRemaining:1, failRows:1, launchRemote:1, testInstance:1, refreshSnapshot:1 };
+    var WRITE_METHODS={ createBatch:1, attachSchedule:1, rescheduleBatch:1, cancelSchedule:1, releaseStuckOperation:1, cancelRemaining:1, failRows:1, launchRemote:1, testInstance:1, refreshSnapshot:1 };
     // Metodi del registro: lavorano sulla console, non ricevono l'istanza corrente
     // e la loro risposta non viene scartata dopo un cambio di contesto.
     var REGISTRY_METHODS={ getFleetRun:1, listInstances:1, testInstance:1, getFleet:1, refreshSnapshot:1, refreshLive:1, getMatrixColumn:1 };
@@ -999,6 +1020,7 @@ html,body{background:#f5f5f7;margin:0}
     function refreshMonitor(){
       S.monForce=true; Monitor.startMonitorPolling();
       if(S.currentBatch){ Monitor.loadBatchList(S.currentBatch); }
+      Schedule.loadList();
       if(!S.releasing){ S.queueResult=null; } Queue.loadQueueHealth();
     }
     function refreshCurrentView(){
@@ -1047,6 +1069,7 @@ html,body{background:#f5f5f7;margin:0}
       Monitor.wireMonitor();   // handler del Monitor agganciati una volta sola
       $('mon-refresh').onclick=refreshMonitor;
       $('mon-cancel').onclick=Monitor.cancelQueued;
+      $('mon-sched').onclick=Schedule.onListClick;
       // Un solo handler per la scheda della coda (event delegation): i
       // pulsanti vengono ricreati a ogni render.
       $('mon-queue').onclick=function(e){
@@ -1819,15 +1842,20 @@ html,body{background:#f5f5f7;margin:0}
             + '<div class="impact-list confirm-union-list" id="confirm-union-list">{}</div>'
             + '</div>', raw(u), u===1?'application':'applications', raw(confirmListHtml('cfdep', union)));
         }
+        var schedule=null;
         Render.confirmModal({
           title: 'Install '+plural(n,'update','updates')+'?',
           bodyHtml: baseHtml,
-          extraHtml: selectedHtml + unionHtml,   // liste fuori dal paragrafo
+          extraHtml: Schedule.formHtml(true) + selectedHtml + unionHtml,   // liste fuori dal paragrafo
           confirmLabel: 'Install '+n,
           cancelLabel: 'Review selection',
           opener: $('sel-install'),
-          onConfirm: function(){ Launch.startInstalls(snapIds, snapApps); }
+          onConfirm: function(){
+            var v=schedule();
+            if(v.later){ Schedule.create(snapApps, v.start, v.strategy); } else { Launch.startInstalls(snapIds, snapApps); }
+          }
         });
+        schedule=Schedule.wireForm({ count:n, yesLabel:function(later){ return (later?'Schedule ':'Install ')+n; } });
         confirmToggle('confirm-selected-toggle', 'confirm-selected-list');
         confirmToggle('confirm-union-toggle', 'confirm-union-list');
         wireConfirmList('confirm-selected-list', 'cfsel', selApps);
@@ -1912,6 +1940,7 @@ html,body{background:#f5f5f7;margin:0}
       S.launch=L;
       setLaunching(true);
       Router.showView('wizard3'); $('launch-actions').style.display='none';
+      Schedule.title('Launching Installs');
       showSteps(true);
       renderLaunch('Creating batch…');
       // L'ultimo batch dell'utente PRIMA di createBatch: dopo un
@@ -2420,7 +2449,7 @@ html,body{background:#f5f5f7;margin:0}
       };
     }
 
-    return { startInstalls:startInstalls, startFleet:startFleet };
+    return { startInstalls:startInstalls, startFleet:startFleet, setLaunching:setLaunching };
   })();
 
   // ---- Monitor: Vista Monitor. ----
@@ -2438,6 +2467,7 @@ html,body{background:#f5f5f7;margin:0}
         : ''; }
       if(!S.releasing){ S.queueResult=null; }
       Queue.loadQueueHealth();   // stato della coda a ogni apertura
+      Schedule.loadList();
       if(batch){ selectMonBatch(batch); loadBatchList(batch); startMonitorPolling(); }
       else { ajax('getMyLatestBatch',{},function(e,d){ selectMonBatch((d&&d.batch)||''); loadBatchList(S.currentBatch); if(S.currentBatch){ startMonitorPolling(); } else { renderMonitorEmpty(); } }); }
     }
@@ -2473,7 +2503,7 @@ html,body{background:#f5f5f7;margin:0}
           // Lo stato viene dal server (stessa regola del Monitor).
           var bst=b.state||(b.active?'running':'');
           if(b.failed){ bits.push(b.failed+' failed'); }
-          else if(bst==='running'||bst==='partial'||bst==='cancelled'){ bits.push(bst); }
+          else if(bst==='running'||bst==='scheduled'||bst==='partial'||bst==='cancelled'){ bits.push(bst); }
           o.value=b.batch;
           o.textContent=(b.started||b.batch)+(bits.length?(' · '+bits.join(' · ')):'');
           if(b.batch===selected){ o.selected=true; found=true; }
@@ -2490,10 +2520,15 @@ html,body{background:#f5f5f7;margin:0}
       S.currentBatch=''; S.monData=null; S.monKey=''; S.monTok=null; S.monNotice=null; S.monRefreshError=''; S.monRefreshNote='';
       S.monDepsBatch=''; S.monDepCache={}; S.monDepFinal={}; S.monFilter=''; S.monOffset=0; S.monStatusFor=''; S.monAnnounced='';
       S.monForce=false; S.monNeedFull=false; S.monFails=0; Render.resetPage('mon');
-      ['mon-body','mon-batch','mon-ext','mon-queue'].forEach(function(id){ var el=$(id); if(el){ el.innerHTML=''; } });
+      ['mon-body','mon-batch','mon-ext','mon-queue','mon-sched'].forEach(function(id){ var el=$(id); if(el){ el.innerHTML=''; } });
       var c=$('mon-cancel'); if(c){ c.style.display='none'; }
     }
-    function monIsActive(d){ var c=(d&&d.counts)||{}; return ((c.installing||0)>0) || ((c.queued||0)>0); }
+    function monIsActive(d){ var c=(d&&d.counts)||{}; return ((c.installing||0)>0) || ((c.queued||0)>0) || ((c.scheduled||0)>0); }
+    // Batch solo programmato e lontano dall'orario: un controllo al minuto.
+    function monDelay(d){
+      var c=(d&&d.counts)||{}, at=d&&d.schedule&&d.schedule.startUtc;
+      return (!c.installing && !c.queued && at && Schedule.parseUtc(at).getTime()-Date.now()>300000) ? 60000 : 15000;
+    }
     // Ogni avvio esplicito (apertura, filtro, pagina, Refresh, esito di Cancel)
     // fa un poll completo: il token vale solo per i poll del timer (ogni 15 s).
     function startMonitorPolling(){ if(S.monTimer){ clearTimeout(S.monTimer); S.monTimer=null; } S.monTok=null; pollMonitor(); }
@@ -2567,7 +2602,7 @@ html,body{background:#f5f5f7;margin:0}
           if(S.monData && S.monData.batch===batch){
             S.monData.counts=d.counts; S.monData.status=d.status; S.monData.checkedAt=d.checkedAt;
             paintMonRefresh();
-            if(monIsActive(S.monData)){ S.monTimer=setTimeout(pollMonitor, 15000); }
+            if(monIsActive(S.monData)){ S.monTimer=setTimeout(pollMonitor, monDelay(S.monData)); }
           } else {
             S.monTok=null; S.monTimer=setTimeout(pollMonitor, 500);
           }
@@ -2578,7 +2613,7 @@ html,body{background:#f5f5f7;margin:0}
         mergeMonDeps(d, full);
         renderMonitorIfChanged(d);
         if(S.monNeedFull){ S.monTimer=setTimeout(pollMonitor, 1000); }
-        else if(monIsActive(d)){ S.monTimer=setTimeout(pollMonitor, 15000); }
+        else if(monIsActive(d)){ S.monTimer=setTimeout(pollMonitor, monDelay(d)); }
       });
     }
     function isFinalStatus(st){ return st==='complete' || st==='failed' || st==='cancelled'; }
@@ -2667,7 +2702,7 @@ html,body{background:#f5f5f7;margin:0}
     // soli fallimenti.
     function batchSummary(d){
       var c=d.counts||{}, bs=d.status||'running';
-      if(bs==='running'){ return ''; }
+      if(bs==='running' || bs==='scheduled'){ return ''; }
       var cls='summary-ok', ico='✓', title, text=[];
       if(c.complete){ text.push(c.complete+' updated'); }
       if(c.failed){ text.push(c.failed+' failed'); }
@@ -2689,7 +2724,7 @@ html,body{background:#f5f5f7;margin:0}
     // aggiorna solo "Last refreshed".
     function renderMonitorIfChanged(d){
       var key='';
-      try{ key=JSON.stringify([d.status, d.counts, d.rows, d.truncated, d.rowsShown, d.rowsMatched, d.offset, d.depsTruncated, S.monRefreshError||'']); }catch(eK){ key=''; }
+      try{ key=JSON.stringify([d.status, d.counts, d.rows, d.truncated, d.rowsShown, d.rowsMatched, d.offset, d.depsTruncated, d.schedule||null, !!S.scheduleBusy, S.monRefreshError||'']); }catch(eK){ key=''; }
       if(key && key===S.monKey){ S.monData.checkedAt=d.checkedAt; paintMonRefresh(); return; }
       S.monKey=key;
       renderMonitor(d);
@@ -2832,8 +2867,10 @@ html,body{background:#f5f5f7;margin:0}
       var markup=batchSummary(d)
         + notice
         + checkError
-        + '<div class="kpi-grid">'
+        + Schedule.bannerHtml(d)
+        + (c.scheduled?'<div class="kpi-grid npu-kpi3">':'<div class="kpi-grid">')
         + Home.kpi('Total', c.total||0, S.monFilter?'in this batch &#8226; clear filter':'in this batch','','__all__')
+        + (c.scheduled ? Home.kpi('Scheduled', c.scheduled, 'waiting for the start time','', 'scheduled') : '')
         + Home.kpi('Installing', c.installing||0, 'running now', (c.installing>0)?'accent':'', 'installing')
         + Home.kpi('Queued', c.queued||0, 'waiting in queue','', 'queued')
         + Home.kpi('Complete', c.complete||0, 'installed','success', 'complete')
@@ -2859,7 +2896,7 @@ html,body{background:#f5f5f7;margin:0}
 
       // Annuncio per screen reader: il polling cambia il DOM senza che l'utente
       // non vedente se ne accorga. Solo quando il testo cambia.
-      var said = (bs!=='running')
+      var said = (bs==='scheduled') ? ((c.scheduled||0)+' scheduled') : (bs!=='running')
         ? ('Batch '+bs+': '+(c.complete||0)+' complete, '+(c.failed||0)+' failed')
         : ((c.installing||0)+' installing, '+(c.queued||0)+' queued, '+(c.complete||0)+' complete');
       if(said!==S.monAnnounced){ S.monAnnounced=said; Render.announce(said); }
@@ -2906,6 +2943,8 @@ html,body{background:#f5f5f7;margin:0}
           renderMonitor(S.monData); Render.restoreFocus(root, '.why-btn[data-why="'+k+'"]');
           return;
         }
+        if(closest(e,'#mon-resched')){ Schedule.reschedule(); return; }
+        if(closest(e,'#mon-unsched')){ Schedule.cancel(); return; }
         if((b=closest(e,'#mon-onlyfailed'))){ applyMonFilter('failed'); return; }
         if((b=closest(e,'[data-win]'))){ moveMonWindow(b.getAttribute('data-win')); return; }
         if((b=closest(e,'#mon-showall-rows'))){ setMonFilter('__all__'); return; }
@@ -2937,6 +2976,305 @@ html,body{background:#f5f5f7;margin:0}
     }
 
     return { reset:reset, openMonitor:openMonitor, startMonitorPolling:startMonitorPolling, loadBatchList:loadBatchList, monitorActive:monitorActive, selectMonBatch:selectMonBatch, wireMonitor:wireMonitor, cancelQueued:cancelQueued };
+  })();
+
+  // ---- Schedule: installazioni programmate (SC1-SC5): form, creazione, spostamento, annullo, elenco. ----
+  // Decisione A: in locale la schedulazione la crea e la cancella il browser (wrapper
+  // REST di App Manager, sessione admin); in remoto fa tutto il server. Orari: la UI
+  // lavora nel fuso del browser, il server in UTC.
+  Schedule = (function(){
+    var $=Render.$, plural=Render.plural, h=Render.h, raw=Render.raw; var ajax=Api.ajax;
+    var REST_URL='/api/sn_appclient/v1/appmanager/schedule?action=', REST_TIMEOUT=60000, MIN_LEAD_MS=300000;
+    var UNCONFIRMED='The schedule could not be confirmed. The Monitor checks it within about ten minutes: do not schedule these applications again before that.';
+    var listSeq=0;
+
+    // cb(kind, result, message): 'ok' | 'refused' (certamente non eseguita) | 'unknown'.
+    function rest(action, params, body, cb){
+      var url=REST_URL+action, k;
+      for(k in (params||{})){ if(params.hasOwnProperty(k)){ url+='&'+k+'='+encodeURIComponent(params[k]); } }
+      var ac=(typeof AbortController!=='undefined')?new AbortController():null;
+      var done=Render.once(cb);
+      var tmo=setTimeout(function(){ if(ac){ try{ ac.abort(); }catch(eT){} } done('unknown', null, 'No answer from Application Manager.'); }, REST_TIMEOUT);
+      var opts={ method:'POST', credentials:'same-origin', redirect:'manual', body:JSON.stringify(body||{}),
+                 headers:{ 'X-UserToken':(window.g_ck||''), 'Accept':'application/json', 'Content-Type':'application/json' } };
+      if(ac){ opts.signal=ac.signal; }
+      fetch(url, opts).then(function(resp){
+        var st=resp.status;
+        if(resp.type==='opaqueredirect' || st===401 || st===403){ clearTimeout(tmo); done('refused', null, 'Your session has expired or lacks access: reload the page.'); return; }
+        return resp.json().then(function(b){
+          clearTimeout(tmo);
+          if(st>=200 && 300>st && b && b.result){ done('ok', b.result, ''); return; }
+          var msg=(b && b.error && (b.error.message||b.error.detail)) || ('HTTP '+st);
+          done((st>=400 && 500>st && st!==408)?'refused':'unknown', null, msg);
+        });
+      }).catch(function(err){ clearTimeout(tmo); done('unknown', null, 'Network error: '+((err&&err.message)||err)); });
+    }
+
+    // ---- orari ----
+    function pad(n){ return (10>n?'0':'')+n; }
+    function parseUtc(s){ return new Date((''+s).replace(' ','T')+'Z'); }
+    function toUtc(d){ return d.toISOString().replace('T',' ').substring(0,19); }
+    function toInput(d){ return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+'T'+pad(d.getHours())+':'+pad(d.getMinutes()); }
+    function zone(){ try{ return Intl.DateTimeFormat().resolvedOptions().timeZone||'your time'; }catch(e){ return 'your time'; } }
+    function fmt(utc){ return utc ? toInput(parseUtc(utc)).replace('T',' ') : '—'; }
+
+    // ---- form (dialog di conferma e Reschedule) ----
+    function formHtml(withNow){
+      var choice=withNow?('<div class="npu-sch-mode" role="radiogroup" aria-label="When to install">'
+        + '<label><input type="radio" name="npu-sch-mode" id="npu-sch-now" value="now" checked> Install now</label>'
+        + '<label><input type="radio" name="npu-sch-mode" id="npu-sch-later" value="later"> Schedule for later</label></div>'):'';
+      return choice + h('<div class="npu-sch" id="npu-sch"{}>'
+        + '<label class="npu-sch-field"><span>Start <span class="npu-sch-zone">({})</span></span><input type="datetime-local" id="npu-sch-when" class="search"></label>'
+        + '<label class="npu-sch-field">If an install fails<select id="npu-sch-fail" class="search"><option value="stop">Stop</option><option value="retry_next_day">Retry next day</option></select></label>'
+        + '<div class="npu-sch-hint" id="npu-sch-slot" aria-live="polite"></div>'
+        + '<div class="npu-sch-warn" id="npu-sch-warn" role="status"></div>'
+        + '<div class="npu-sch-hint">The platform installs at the chosen time, without this page. The schedule also appears in Application Manager.</div>'
+        + '</div>', raw(withNow?' hidden':''), zone());
+    }
+
+    // o: { count, scheduleId, start (UTC, Reschedule), yesLabel(later) }. Restituisce read().
+    function wireForm(o){
+      var when=$('npu-sch-when'), later=$('npu-sch-later'), yes=$('modal-yes');
+      var touched=false, suggested=false, seq=0, check=Render.debounce(validate, 500);
+      function isLater(){ return later ? later.checked : true; }
+      function startDate(){ var d=when.value?new Date(when.value):null; return (d && !isNaN(d.getTime()))?d:null; }
+      function open(){ return document.body.contains(when); }
+      function warn(t){ if(open()){ $('npu-sch-warn').textContent=t||''; } }
+      function sync(){
+        var d=startDate(), bad=isLater() && (!d || MIN_LEAD_MS>d.getTime()-Date.now());
+        yes.disabled=bad; yes.textContent=o.yesLabel(isLater());
+        if(bad){ warn('Choose a start time at least 5 minutes from now.'); } else { warn(''); }
+        return !bad;
+      }
+      function changed(){ seq++; if(sync() && isLater()){ check(); } }
+      // Conflitti: solo in locale (il fuso del target remoto non e' noto qui).
+      function validate(){
+        var d=startDate(), mine=seq;
+        if(S.ctx.id || !d || !open()) return;
+        rest('get_all_schedules', null, null, function(k){
+          if(k!=='ok' || mine!==seq || !open()) return;
+          ajax('scheduleTime', { utc:toUtc(d) }, function(e,t){
+            if(e || !t || mine!==seq || !open()) return;
+            var p={ scheduled_time:t.local, appCount:o.count };
+            if(o.scheduleId){ p.schedule_id=o.scheduleId; }
+            rest('validate_slot', p, null, function(k2, r){
+              if(k2!=='ok' || !r.conflict || mine!==seq || !open()) return;
+              var text='Another installation is scheduled close to this time.';
+              if(!r.nextSlot){ warn(text); return; }
+              ajax('scheduleTime', { local:r.nextSlot }, function(e3,n){
+                if(mine!==seq) return;
+                warn(text+((!e3 && n)?(' Next free time: '+fmt(n.utc)+'.'):''));
+              });
+            });
+          });
+        });
+      }
+      function suggest(){
+        if(suggested) return;
+        suggested=true;
+        var line=$('npu-sch-slot');
+        if(S.ctx.id){
+          ajax('nextSlot', { count:o.count }, function(e,d){
+            if(!e && d && d.nextSlot && open()){ line.textContent='Next free slot reported by the instance: '+d.nextSlot+' (instance time).'; }
+          });
+          return;
+        }
+        rest('get_all_schedules', null, null, function(k){
+          if(k!=='ok' || !open()) return;
+          rest('get_next_available_slot', { appCount:o.count }, null, function(k2, r){
+            if(k2!=='ok' || !r.nextSlot || !open()) return;
+            ajax('scheduleTime', { local:r.nextSlot }, function(e,d){
+              if(e || !d || !open()) return;
+              line.textContent='Next free slot: '+fmt(d.utc)+'.';
+              if(!touched && !o.start){ when.value=toInput(parseUtc(d.utc)); changed(); }
+            });
+          });
+        });
+      }
+      function mode(){
+        $('npu-sch').hidden=!isLater();
+        if(isLater()){ suggest(); }
+        changed();
+      }
+      // Valore iniziale: l'orario attuale, oppure la prossima ora piena.
+      var first=o.start?parseUtc(o.start):new Date(Date.now()+3600000);
+      if(!o.start){ first.setMinutes(0,0,0); first.setHours(first.getHours()+1); }
+      when.value=toInput(first); when.min=toInput(new Date(Date.now()+MIN_LEAD_MS));
+      when.oninput=function(){ touched=true; changed(); };
+      if(later){ later.onchange=mode; $('npu-sch-now').onchange=mode; yes.textContent=o.yesLabel(false); }
+      else { suggest(); changed(); }
+      var last={ later:false, start:'', strategy:'stop' };
+      // Il dialog si chiude prima di onConfirm: i valori si leggono al volo.
+      function read(){
+        if(open()){ var d=startDate(); last={ later:isLater(), start:d?toUtc(d):'', strategy:$('npu-sch-fail').value }; }
+        return last;
+      }
+      yes.addEventListener('click', read, true);
+      var y=yes.onclick;
+      yes.onclick=function(){ read(); if(y){ y.apply(this, arguments); } };
+      return read;
+    }
+
+    // ---- creazione dal Wizard ----
+    function create(apps, start, strategy){
+      if(S.launching) return;
+      var list=apps.map(function(a){
+        var depSnap={};
+        Wizard.rowImpactList(a.scope).forEach(function(d){ depSnap[d.scope]=d.current; });
+        return { sysId:a.sysId, name:a.name, depVersions:depSnap };
+      });
+      Launch.setLaunching(true);
+      Router.showView('wizard3');
+      $('launch-actions').style.display='none'; $('launch-steps').style.display='';
+      title('Scheduling Installs');
+      $('launch-body').innerHTML='<div class="loading"><div class="spinner"></div> Creating the schedule&#8230;</div>';
+      var skipped=[], batch='';
+      function end(message, open){
+        Launch.setLaunching(false);
+        Render.announce(message);
+        if(open && !skipped.length){ title('Launching Installs'); Monitor.openMonitor(batch); return; }
+        var lines=skipped.map(function(s){ return h('<li><strong>{}</strong>: {}</li>', s.name||'(unknown application)', s.reason||'refused by the server'); }).join('');
+        $('launch-body').innerHTML=h('<div class="alert {}" role="alert"><div>{}</div></div>{}', raw(open?'npu-alert-ok':'npu-alert-warn'), message,
+          raw(lines?('<div class="card npu-sch-skipped">Not scheduled:<ul>'+lines+'</ul></div>'):''));
+        $('launch-actions').style.display='flex';
+      }
+      ajax('createBatch', { apps:JSON.stringify(list), schedule_start:start, failure_strategy:strategy }, function(e,d){
+        skipped=(d&&d.skipped)||[];
+        if(e==='timeout'){ end('The server did not answer in time. Check the Monitor before scheduling again.'); return; }
+        if(e || !d || !d.batch){ end('The schedule was not created: '+((d&&d.error)||e||'unknown error')); return; }
+        batch=d.batch; Monitor.selectMonBatch(batch);
+        if(S.ctx.id){
+          if(d.confirmed){ end('Installs scheduled for '+fmt(start)+'.', true); } else { end(UNCONFIRMED); }
+          return;
+        }
+        nativeCreate(batch, d.payload, '', function(kind, message){
+          if(kind==='ok'){ end('Installs scheduled for '+fmt(start)+'.', true); return; }
+          if(kind==='unknown'){ end(UNCONFIRMED); return; }
+          ajax('cancelSchedule', { batch:batch }, function(){ end('The schedule was not created: '+message); });
+        });
+      });
+    }
+    function title(t){ var el=document.querySelector('.view[data-view="wizard3"] .section-title'); if(el){ el.textContent=t; } }
+
+    // Locale: crea la schedulazione nativa e la aggancia al batch.
+    function nativeCreate(batch, payload, previousId, cb){
+      rest('create_schedule', null, payload, function(kind, r, message){
+        var id=(kind==='ok' && r.list_of_apps && r.list_of_apps.length) ? r.list_of_apps[0].schedule_id : '';
+        if(kind!=='ok'){ cb(kind, message); return; }
+        if(!id){ cb('unknown', 'No schedule id in the answer.'); return; }
+        var p={ batch:batch, schedule_id:id };
+        if(previousId){ p.previous_id=previousId; }
+        ajax('attachSchedule', p, function(e){ cb(e?'unknown':'ok', e||''); });
+      });
+    }
+
+    // ---- Monitor: banner del batch programmato ----
+    function bannerHtml(d){
+      var c=d.counts||{}, s=d.schedule||{};
+      if(!c.scheduled) return '';
+      var wait=!s.id || S.scheduleBusy;
+      return h('<div class="alert npu-alert-info npu-sch-banner" role="status">'
+        + '<div>Scheduled for <strong>{}</strong> ({}). The platform installs on its own: you can close this page.{}</div>'
+        + '<div class="npu-sch-actions"><button class="btn btn-secondary btn-sm" id="mon-resched"{}>Reschedule</button>'
+        + '<button class="btn btn-secondary btn-sm" id="mon-unsched"{}>Cancel schedule</button></div></div>',
+        fmt(s.startUtc), zone(), s.id?'':' The schedule is still being confirmed.',
+        raw(wait?' disabled':''), raw(wait?' disabled':''));
+    }
+
+    function finish(batch, cls, text){
+      S.scheduleBusy=false;
+      loadList();
+      if(batch!==S.currentBatch) return;
+      S.monNotice={ cls:cls, text:text };
+      Render.announce(text);
+      S.monKey='';
+      Monitor.startMonitorPolling();
+    }
+
+    function reschedule(){
+      var d=S.monData; if(!d || !d.schedule || !d.schedule.id || S.scheduleBusy) return;
+      var batch=S.currentBatch, read=null;
+      Render.confirmModal({
+        title:'Reschedule installs', body:'Choose the new start time. The failure choice is not kept from the previous schedule.',
+        extraHtml:formHtml(false), confirmLabel:'Reschedule', cancelLabel:'Keep as is', opener:$('mon-resched'),
+        onConfirm:function(){ move(batch, read()); }
+      });
+      read=wireForm({ count:d.counts.scheduled, scheduleId:d.schedule.id, start:d.schedule.startUtc, yesLabel:function(){ return 'Reschedule'; } });
+    }
+
+    function move(batch, v){
+      S.scheduleBusy=true;
+      var moved='Installs rescheduled for '+fmt(v.start)+'.';
+      ajax('rescheduleBatch', { batch:batch, schedule_start:v.start, failure_strategy:v.strategy }, function(e,d){
+        if(e==='timeout'){ finish(batch, 'warn', UNCONFIRMED); return; }
+        if(e || !d){ finish(batch, 'danger', 'Reschedule failed: '+(e||'no answer from the server')+'.'); return; }
+        if(S.ctx.id){
+          if(d.confirmed){ finish(batch, 'info', moved); } else { finish(batch, 'warn', UNCONFIRMED); }
+          return;
+        }
+        rest('delete_schedule', { schedule_id:d.previousId }, null, function(kind, r, message){
+          if(kind!=='ok'){
+            ajax('attachSchedule', { batch:batch, schedule_id:d.previousId }, function(e2){
+              finish(batch, e2?'warn':'danger', e2?UNCONFIRMED:('The schedule could not be moved and is unchanged: '+message));
+            });
+            return;
+          }
+          nativeCreate(batch, d.payload, d.previousId, function(k, m){
+            if(k==='ok'){ finish(batch, 'info', moved); return; }
+            if(k==='unknown'){ finish(batch, 'warn', UNCONFIRMED); return; }
+            ajax('cancelSchedule', { batch:batch }, function(){ finish(batch, 'danger', 'The previous schedule was deleted and the new one was refused ('+m+'). Schedule again from the Wizard.'); });
+          });
+        });
+      });
+    }
+
+    function cancel(){
+      var d=S.monData; if(!d || !d.schedule || !d.schedule.id || S.scheduleBusy) return;
+      var batch=S.currentBatch, id=d.schedule.id, n=d.counts.scheduled;
+      Render.confirmModal({
+        title:'Cancel the schedule?',
+        bodyHtml:h('The {} scheduled {} will not be installed.', raw(n), n===1?'application':'applications'),
+        confirmLabel:'Cancel schedule', cancelLabel:'Keep it', danger:true, opener:$('mon-unsched'),
+        onConfirm:function(){
+          S.scheduleBusy=true;
+          function server(){
+            ajax('cancelSchedule', { batch:batch }, function(e,r){
+              if(e || !r){ finish(batch, 'danger', 'The schedule was not cancelled: '+(e||'no answer from the server')); return; }
+              finish(batch, 'info', plural(r.cancelled||0,'scheduled install was','scheduled installs were')+' cancelled.');
+            });
+          }
+          if(S.ctx.id){ server(); return; }
+          // L'arbitro e' il server: rifiuta se la schedulazione e' ancora attiva.
+          rest('delete_schedule', { schedule_id:id }, null, server);
+        }
+      });
+    }
+
+    // ---- Monitor: elenco delle schedulazioni (SC3) ----
+    function loadList(){
+      var box=$('mon-sched'), mine=++listSeq, gen=S.ctxGen; if(!box) return;
+      ajax('listSchedules', {}, function(e,d){
+        if(mine!==listSeq || gen!==S.ctxGen) return;
+        var list=(d&&d.schedules)||[];
+        if(e){ box.innerHTML=h('<div class="alert npu-alert-warn" role="alert"><div>The scheduled installs could not be read: {}</div></div>', e); return; }
+        if(!list.length){ box.innerHTML=''; return; }
+        var rows=list.map(function(s){
+          var when=s.startUtc?fmt(s.startUtc):(s.start+' (instance time)');
+          return h('<tr><td class="col-name">{}</td><td>{}</td><td>{}</td><td>{}</td></tr>',
+            s.name||(s.batch?'Now Plugin Updater':'Scheduled install'), when, raw(s.apps),
+            raw(s.batch?h('<button class="link-btn" data-batch="{}">Open batch</button>', s.batch):'<span class="npu-sch-hint">External, read-only</span>'));
+        }).join('');
+        box.innerHTML=h('<div class="card npu-sch-list"><div class="npu-sch-title">Scheduled installs <span class="npu-sch-zone">(times in {})</span></div>'
+          + '<div class="tbl-wrap"><table><thead><tr><th>Schedule</th><th>Start</th><th>Apps</th><th></th></tr></thead><tbody>{}</tbody></table></div></div>', zone(), raw(rows));
+
+      });
+    }
+    function onListClick(e){
+      var b=e.target.closest?e.target.closest('[data-batch]'):null;
+      if(b){ Monitor.openMonitor(b.getAttribute('data-batch')); }
+    }
+
+    return { title:title, formHtml:formHtml, wireForm:wireForm, create:create, bannerHtml:bannerHtml, reschedule:reschedule, cancel:cancel, loadList:loadList, onListClick:onListClick, parseUtc:parseUtc };
   })();
 
   // ---- Queue: Coda di installazione della piattaforma (scheda nel Monitor). ----

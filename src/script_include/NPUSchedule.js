@@ -269,7 +269,30 @@ NPUSchedule.prototype = Object.extendsObject(NPUBase, {
             }
         }
         // start locale = UTC; remoto = come lo mostra il target al suo utente.
+        // startUtc: per le schedulazioni NPU sempre quello del batch.
+        for (i = 0; i < out.length; i++) {
+            var b = out[i].batch ? this._batchRecord(out[i].batch) : null;
+            out[i].startUtc = b ? '' + (b.getValue('u_schedule_start') || '') : (this._remote() ? '' : out[i].start);
+        }
         return this._ok({ schedules: out, startIsUtc: !this._remote() });
+    },
+
+    // Solo locale: App Manager legge e scrive gli orari nel fuso di chi chiama, il
+    // browser lavora in UTC. Si passa `utc` oppure `local` (formato dell'utente).
+    times: function(utc, local) {
+        utc = '' + (utc || ''); local = '' + (local || '');
+        var iso = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
+        var d;
+        if (iso.test(utc)) {
+            d = new GlideDateTime(utc);
+            return this._ok({ utc: utc, local: '' + d.getDisplayValueInternal() });
+        }
+        if (!local) { return this._err('bad_request', 'A UTC or local date and time is required.'); }
+        d = new GlideDateTime();
+        if (iso.test(local)) { d.setDisplayValueInternal(local); } else { d.setDisplayValue(local); }
+        var value = '' + (d.getValue() || '');
+        if (!value) { return this._err('bad_request', 'The date and time could not be read.'); }
+        return this._ok({ utc: value, local: local });
     },
 
     nextSlot: function(count) {

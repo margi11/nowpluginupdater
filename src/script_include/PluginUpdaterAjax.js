@@ -268,6 +268,11 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
         return this._run('listSchedules', function() { return this._schedule().list(); });
     },
 
+    // scheduleTime (solo locale) — params: utc oppure local.
+    scheduleTime: function() {
+        return this._run('scheduleTime', function() { return this._schedule().times(this._p('utc').trim(), this._p('local').trim()); });
+    },
+
     // nextSlot (solo remoto) — param: count.
     nextSlot: function() {
         return this._run('nextSlot', function() { return this._schedule().nextSlot(this._p('count')); });
