@@ -327,6 +327,14 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
         });
     },
 
+    // attachPlan — params: log_sys_id, plan_id. Solo righe locali con demo data,
+    // lanciate dal browser con batch/install (results.id).
+    attachPlan: function() {
+        return this._run('attachPlan', function() {
+            return this._log().attachPlan(this._p('log_sys_id'), this._p('plan_id'));
+        });
+    },
+
     // failRow — params: log_sys_id, reason (codice), http_status (opzionale).
     // Il client non invia testo: il server compone il messaggio dal codice.
     failRow: function() {

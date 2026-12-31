@@ -43,6 +43,16 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
             return this._err('error', 'The install log has no schedule fields: schedules are not available.', { skipped: [] });
         }
 
+        // Demo data (DD): non in un fleet run (decisione J) ne' in una schedulazione
+        // (decisione I: la schedulazione nativa usa il flag per item solo per le suite).
+        var wantsDemo = false;
+        for (var w = 0; w < apps.length; w++) { if (apps[w] && apps[w].loadDemoData === true) { wantsDemo = true; break; } }
+        if (wantsDemo && fleetRun) { return this._err('bad_request', 'Demo data cannot be loaded in a fleet run.', { skipped: [] }); }
+        if (wantsDemo && schedule) { return this._err('bad_request', 'Demo data cannot be loaded by a scheduled install.', { skipped: [] }); }
+        if (wantsDemo && !new GlideRecord(this.LOG_TABLE).isValidField('u_load_demo_data')) {
+            return this._err('error', 'The install log has no demo data field: demo data is not available.', { skipped: [] });
+        }
+
         // Le app oltre il tetto non vengono troncate in silenzio: sono riportate in
         // `skipped` e il client non le lancia.
         var CAP = 1000, skipped = [];
@@ -75,6 +85,17 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
                     latest:  s.latestVersion,
                     ok:      s.active === '1' || s.active === 'true'
                 };
+            }
+        }
+        // La richiesta del client vale solo se la versione target ha demo data
+        // (DD1): si rilegge dalla piattaforma. Se la lettura fallisce si rifiuta il
+        // batch invece di installare senza i demo data chiesti.
+        var demoSet = {};
+        if (wantsDemo) {
+            try { demoSet = this._catalog().demoDataSet(ids); }
+            catch (eD) {
+                gs.warn('[PluginUpdater] createBatch: demo data not read: ' + eD);
+                return this._err('error', 'The demo data of the selected updates could not be checked. Nothing was queued.', { skipped: [] });
             }
         }
         // Un'app con una riga attiva (queued/installing) in un
@@ -112,7 +133,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
                        '_' + ('' + gs.getUserID()).substring(0, 8) +
                        '_' + ('000' + Math.floor(Math.random() * 1679616).toString(36)).slice(-4);
         var now = new GlideDateTime();
-        var rows = [], queuedIds = {};
+        var rows = [], queuedIds = {}, demoDropped = [];
         for (var i = 0; i < apps.length; i++) {
             var a = apps[i] || {};
             var sid = this._sysId(a.sysId), rec = sid ? store[sid] : null;
@@ -149,6 +170,12 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
             gr.setValue('u_started_at',       now);
             gr.setValue('u_percent_complete', 0);
             if (inst) { gr.setValue('u_target_instance', inst); }
+            var demo = false;
+            if (a.loadDemoData === true) {
+                demo = demoSet.hasOwnProperty(sid + '@' + rec.latest);
+                if (!demo) { demoDropped.push(label); }
+                gr.setValue('u_load_demo_data', demo);
+            }
             var logId = gr.insert();
             if (!this._sysId(logId)) {
                 gs.error('[PluginUpdater] createBatch: insert failed for app ' + sid + ' in batch ' + batchKey);
@@ -157,7 +184,11 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
             }
             queuedIds[sid] = true;
             // target: il client lancia la versione validata qui, non la sua copia.
-            rows.push({ sysId: sid, logSysId: '' + logId, target: rec.latest });
+            var row = { sysId: sid, logSysId: '' + logId, target: rec.latest, demo: demo };
+            // In locale una riga con demo data la lancia il browser con batch/install
+            // (decisioni B, K): il corpo, con il marcatore nelle note, lo compone il server.
+            if (demo && !inst) { row.body = this._installBody({ id: '' + logId, name: rec.name, appId: sid, target: rec.latest, demo: true }); }
+            rows.push(row);
         }
         if (skipped.length) {
             gs.info('[PluginUpdater] createBatch batch=' + batchKey + ' queued=' + rows.length + ' skipped=' + skipped.length);
@@ -170,7 +201,10 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         if (!this._insertBatch(batchKey, rows.length, now, inst, fleetRun, schedule)) {
             gs.error('[PluginUpdater] createBatch: the batch record of ' + batchKey + ' could not be created; the batch is read from the log');
         }
-        return this._ok({ batch: batchKey, total: rows.length, rows: rows, skipped: skipped });
+        if (demoDropped.length) {
+            gs.info('[PluginUpdater] createBatch batch=' + batchKey + ': demo data not available for ' + demoDropped.length + ' application(s), installed without');
+        }
+        return this._ok({ batch: batchKey, total: rows.length, rows: rows, skipped: skipped, demoDropped: demoDropped });
     },
 
     // Serializza un oggetto piatto {chiave: valore} aggiungendo
@@ -477,6 +511,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
                     current:    gr.getValue('u_previous_version'),
                     latest:     gr.getValue('u_target_version'),
                     status:     st,
+                    demo:       this._isTrue(gr.getValue('u_load_demo_data')),
                     pct:        parseInt(gr.getValue('u_percent_complete'), 10) || 0,
                     // Il claim di lancio e' un marcatore interno: in UI
                     // diventa una frase leggibile.
@@ -627,6 +662,9 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
     },
 
     // Istantanea di una riga (stringhe JS). E' la base delle scritture condizionate.
+    // Booleano di un campo: '1' o 'true' (NULL non e' vero).
+    _isTrue: function(v) { v = '' + v; return v === 'true' || v === '1'; },
+
     snap: function(gr) {
         return {
             id:      '' + gr.getUniqueValue(),
@@ -637,6 +675,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
             inst:    this._sysId(gr.getValue('u_target_instance')),
             plan:    this._sysId(gr.getValue('u_remote_plan')),
             schedule: this._sysId(gr.getValue('u_schedule')),
+            demo:    this._isTrue(gr.getValue('u_load_demo_data')),
             name:    '' + (gr.getValue('u_app_name') || ''),
             appId:   this._sysId(gr.getValue('u_store_app_id')),
             target:  '' + (gr.getValue('u_target_version') || ''),
@@ -905,7 +944,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         return {
             name:  ('Now Plugin Updater: ' + r.name).substring(0, 100),
             notes: notes,
-            packages: [{ id: r.appId, type: 'application', requested_version: r.target, load_demo_data: false, notes: notes }]
+            packages: [{ id: r.appId, type: 'application', requested_version: r.target, load_demo_data: !!r.demo, notes: notes }]
         };
     },
 
@@ -977,6 +1016,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         if (!r) { return this._err('not_found', 'log row not found'); }
         if (r.inst) { return this._remoteRow(); }
         if (r.pid) { return this._ok({ found: true, progressId: r.pid, status: r.status }); }
+        if (r.demo) { return this._findDemoLaunch(r); }
         if (!r.appId) { return this._ok({ found: false }); }
         // Senza claim non si cerca: una ricerca basata su u_started_at potrebbe
         // agganciare l'install di un altro admin (Application Manager). Ogni POST del
@@ -1007,6 +1047,43 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
                     now.status + '): not linked');
         }
         return this._ok({ found: true, progressId: op.id, attached: attached, status: now.status });
+    },
+
+    // Riga locale con demo data (lanciata con batch/install): il piano si ritrova
+    // dal marcatore nelle note. Senza claim non si cerca (come findLaunch).
+    _findDemoLaunch: function(r) {
+        if (r.plan) { return this._ok({ found: true, planId: r.plan, status: r.status }); }
+        if (!this.claimTimeMs(r.msg)) { return this._ok({ found: false, unknown: true, reason: 'not claimed' }); }
+        var planId = '';
+        try { planId = this._sysId(this.adapter.findInstallPlan(this.LAUNCH_MARKER + r.id)); }
+        catch (e) {
+            gs.warn('[PluginUpdater] findLaunch: the install plan of row ' + r.id + ' could not be searched: ' + e);
+            return this._ok({ found: false, unknown: true });
+        }
+        if (!planId) { return this._ok({ found: false }); }
+        var res = this._attachPlan(r, planId, '', true);
+        gs.info('[PluginUpdater] findLaunch: row ' + r.id + ' matched install plan ' + planId + ' (response lost in the browser)');
+        return this._ok({ found: true, planId: planId, attached: !!(res.data && res.data.attached), status: r.status });
+    },
+
+    // attachPlan — solo locale, solo righe con demo data: registra sulla riga il
+    // piano di batch/install lanciato dal browser. La riga si giudica poi come una
+    // schedulazione partita (stato del piano + versione installata), senza worker.
+    attachPlan: function(logSysIdIn, planIdIn) {
+        var logSysId = this._sysId(logSysIdIn), planId = this._sysId(planIdIn);
+        if (!logSysId) { return this._err('bad_request', 'valid log_sys_id required'); }
+        if (!planId) { return this._err('bad_request', 'valid plan_id required'); }
+        var r = this.rowSnap(logSysId);
+        if (!r) { return this._err('not_found', 'log row not found'); }
+        if (r.inst) { return this._remoteRow(); }
+        if (!r.demo) { return this._err('bad_request', 'This row does not load demo data.'); }
+        if (r.plan === planId) { return this._ok({ status: r.status }); }
+        if (r.plan || r.pid) { return this._err('conflict', 'different plan', { reason: 'different plan', status: r.status }); }
+        if (r.status !== 'queued') { return this._err('conflict', 'status changed', { reason: 'status changed', status: r.status }); }
+        var res = this._attachPlan(r, planId, '', false);
+        if (res.data && res.data.attached) { return this._ok({ status: r.status }); }
+        var now = this.rowSnap(logSysId);
+        return this._err('conflict', 'status changed', { reason: 'status changed', status: now ? now.status : '' });
     },
 
     // attachWorker — UPDATE ONLY: registra il worker sulla riga di log.
@@ -1060,6 +1137,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         launch_timeout:         'The install took too long to launch (no answer within 120 seconds).',
         reserve_failed:         'The row could not be reserved for launch.',
         no_progress_id:         'The install was accepted but no progress ID was returned, so it cannot be tracked.',
+        no_plan_id:             'The install was accepted but no install plan was returned, so it cannot be tracked.',
         http_rejected:          'The platform rejected the install request{status}.',
         retries_exhausted:      'The platform kept rejecting the install request after 8 retries{status}.',
         unverified_after_error: 'The install request failed and it could not be checked whether the install was accepted. If it was, its row turns Complete by itself.',

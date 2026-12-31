@@ -195,6 +195,25 @@ NPULocalAdapter.prototype = {
         return out;
     },
 
+    // Demo data (DD1): { sys_id dell'app: { versione: true } } per le versioni
+    // has_demo_data delle app indicate. Il flag sta su sys_app_version (§9 V5).
+    demoDataVersions: function(ids) {
+        var out = {}, CHUNK = 500;
+        for (var c = 0; c < ids.length; c += CHUNK) {
+            var g = new GlideRecord('sys_app_version');
+            g.addQuery('source_app_id', 'IN', ids.slice(c, c + CHUNK).join(','));
+            g.addQuery('demo_data', 'has_demo_data');
+            g.setLimit(20000);
+            g.query();
+            while (g.next()) {
+                var a = '' + g.getValue('source_app_id');
+                if (!out.hasOwnProperty(a)) { out[a] = {}; }
+                out[a]['' + g.getValue('version')] = true;
+            }
+        }
+        return out;
+    },
+
     suiteConfigs: function(limit) {
         var out = [];
         var sc = new GlideRecord('sys_suite_config');
@@ -582,14 +601,31 @@ NPULocalAdapter.prototype = {
         return out;
     },
 
-    // Primo motivo scritto sugli item della schedulazione del piano, o ''.
+    // Primo motivo scritto sugli item della schedulazione del piano; per un piano
+    // lanciato dal browser (demo data) il primo status_message dei suoi item; o ''.
     planMessage: function(planId) {
         var g = new GlideRecord('sys_installation_schedule_item');
         g.addQuery('batch_install_plan', planId);
         g.addNotNullQuery('failure_reason');
         g.setLimit(1);
         g.query();
-        return g.next() ? ('' + g.getValue('failure_reason')) : '';
+        if (g.next()) { return '' + g.getValue('failure_reason'); }
+        var it = new GlideRecord('sys_batch_install_item');
+        it.addQuery('batch_install_plan', planId);
+        it.addNotNullQuery('status_message');
+        it.setLimit(1);
+        it.query();
+        return it.next() ? ('' + it.getValue('status_message')) : '';
+    },
+
+    // sys_id del piano le cui note contengono il marcatore, o '' (come il remoto).
+    findInstallPlan: function(marker) {
+        var g = new GlideRecord('sys_batch_install_plan');
+        g.addQuery('notes', 'CONTAINS', marker);
+        g.orderByDesc('sys_created_on');
+        g.setLimit(1);
+        g.query();
+        return (g.next() && ('' + g.getValue('notes')).indexOf(marker) >= 0) ? '' + g.getUniqueValue() : '';
     },
 
     _schedules: function(field, value, limit) {

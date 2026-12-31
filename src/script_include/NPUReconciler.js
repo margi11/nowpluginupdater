@@ -238,6 +238,18 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
         try { this._schedule().pass(batchFilter || ''); }
         catch (es) { gs.warn('[PluginUpdater] schedule check failed: ' + es); }
         var rows = this._log().activeRows(batchFilter, this.ACTIVE_STATUSES);
+        // Righe con demo data lanciate dal browser con batch/install (decisione K):
+        // con il claim scaduto e senza piano (risposta persa, aggancio fallito) il
+        // piano si cerca dal marcatore nelle note prima di giudicarle.
+        var nowMs0 = new GlideDateTime().getNumericValue(), log0 = this._log();
+        for (var d0 = 0; d0 < rows.length; d0++) {
+            var rd = rows[d0];
+            if (!rd.demo || rd.plan || rd.pid || !log0.isClaim(rd.msg) || log0.claimFresh(rd.msg, nowMs0)) { continue; }
+            try {
+                var dPlan = this._sysId(this.adapter.findInstallPlan(log0.LAUNCH_MARKER + rd.id));
+                if (dPlan) { log0._attachPlan(rd, dPlan, '', true); rows[d0] = log0.rowSnap(rd.id) || rd; }
+            } catch (ed) { gs.warn('[PluginUpdater] monitor: the install plan of row ' + rd.id + ' could not be searched: ' + ed); }
+        }
         var ops = this.loadOps(this._log().pidsOf(rows));
         var verifyCache = this.loadVersions(this._log().appIdsOf(rows));
         var checked = 0, finalized = 0, nowMs = new GlideDateTime().getNumericValue(), batchLast = {}, touched = {};

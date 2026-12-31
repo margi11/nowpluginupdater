@@ -833,6 +833,10 @@ function catalogFixture() {
     put('sys_suite_config_app_version_m2m', { suite_config: t3.sys_id, app_scope: 'x_e', app_version: '1.9' });
     put('sys_suite_config_app_version_m2m', { suite_config: t3.sys_id, app_scope: 'x_d', app_version: '5' });
 }
+// 4.5: hasDemoData e' un campo nuovo delle app; per i confronti con 0.5 si toglie
+// dopo aver controllato che sia un booleano.
+function noDemo(apps) { return (apps || []).map(function(a) { var c = {}; for (var k in a) { if (k !== 'hasDemoData') { c[k] = a[k]; } }
+    if (typeof a.hasDemoData !== 'boolean') { throw new Error('hasDemoData missing on ' + a.name); } return c; }); }
 function noWorkers() { var sh = { mods: {}, states: null }; sh.mods.reconciler = { liveInstallWorkers: function() { return []; }, liveAnyWorkers: function() { return []; } }; return sh; }
 
 console.log('\nP1 — sys_store_app read once for the Home');
@@ -840,6 +844,7 @@ test('updatableApps: same apps, count and impact as 0.5; sys_store_app 3 queries
     catalogFixture();
     var o = measure(function() { return new (oldMod('NPUCatalog'))(undefined, noWorkers()).updatableApps(); });
     var n = measure(function() { return new NPUCatalog(undefined, noWorkers()).updatableApps(); });
+    n.out.apps = noDemo(n.out.apps);
     eq(J(noImpactTrunc(n.out)), J(o.out), 'result');
     eq(o.q.by.sys_store_app, 3, 'old sys_store_app queries'); eq(n.q.by.sys_store_app, 1, 'new sys_store_app queries');
     eq(n.out.appsUpToDate, 3, 'up to date: x_e, x_f, x_u1 (active, visible, no update)');
@@ -851,7 +856,7 @@ test('NULL booleans count as in the 0.5 queries (update_available NULL is neithe
     put('sys_store_app', { scope: 'x_n2', name: 'Null hide', version: '1.0', latest_version: '2.0', active: 'true', update_available: 'true', hide_on_ui: '' });
     var o = new (oldMod('NPUCatalog'))(undefined, noWorkers()).updatableApps();
     var n = new NPUCatalog(undefined, noWorkers()).updatableApps();
-    eq(n.appsUpToDate, o.appsUpToDate, 'up to date'); eq(J(n.apps), J(o.apps), 'apps');
+    eq(n.appsUpToDate, o.appsUpToDate, 'up to date'); eq(J(noDemo(n.apps)), J(o.apps), 'apps');
     // Valori '1'/'0' (come li restituisce la piattaforma): contati. L'emulazione non
     // traduce true in '1' nelle query, quindi qui non c'e' il confronto con la 0.5.
     put('sys_store_app', { scope: 'x_n3', name: 'Numeric', version: '1.0', latest_version: '1.0', active: '1', update_available: '0', hide_on_ui: '0' });
@@ -1654,7 +1659,7 @@ test('UI 0.8b (U17): a queue-health exception shows its text, not the word "erro
 });
 test('UI 0.8b (U18): the confirmation dialog passes the lists as extraHtml, never inside the <p> body', function() {
     var code = uiSrc.slice(uiSrc.indexOf('<script>'));
-    ok(/bodyHtml: baseHtml,\s*extraHtml: Schedule\.formHtml\(true\) \+ selectedHtml \+ unionHtml,/.test(code));
+    ok(/bodyHtml: baseHtml,\s*extraHtml: Schedule\.formHtml\(true, nDemo>0\) \+ selectedHtml \+ unionHtml,/.test(code));
     ok(code.indexOf('baseHtml + selectedHtml') < 0);
 });
 
@@ -4721,6 +4726,175 @@ test('4.4 times: converts between UTC and the user time zone, refuses empty inpu
     var r = n43_sched().times(START, '').data; eq(r.utc, START);
     eq(n43_sched().times('', r.local).data.utc, START);
     eq(n43_sched().times('', '').code, 'bad_request');
+});
+
+
+console.log('\n4.5 — demo data (DD1-DD4)');
+var BIP = 'sys_batch_install_plan', BII = 'sys_batch_install_item';
+// Versioni con demo data: sys_app_version con source_app_id (il flag di DD1).
+function n45_demo(appId, version) { return put('sys_app_version', { source_app_id: appId, version: version, demo_data: 'has_demo_data' }); }
+function n45_apps() { storeFixture(); n45_demo(APP, '2.0.0'); n45_demo(APP2, '1.5.0'); }   // APP2: demo data solo su una versione vecchia
+function n45_batch(apps, extra) { var p = { apps: JSON.stringify(apps) }; for (var k in (extra || {})) { p[k] = extra[k]; } return ajax('createBatch', p); }
+function n45_claim(id, at) { var r = logRow(id); r.u_error_message = 'Launching: claimed by the browser at ' + (at || NOW) + ' UTC'; return r; }
+
+test('4.5 updatableApps: hasDemoData only where the target version has demo data, local and remote', function() {
+    n45_apps();
+    var local = new NPUCatalog().updatableApps().apps, by = {};
+    local.forEach(function(a) { by[a.sysId] = a.hasDemoData; });
+    eq(by[APP], true, 'target 2.0.0 has demo data'); eq(by[APP2], false, 'only an older version has it');
+    var remote = new NPUCatalog(new NPURemoteAdapter(remoteTarget())).updatableApps().apps, rb = {};
+    remote.forEach(function(a) { rb[a.sysId] = a.hasDemoData; });
+    eq(rb[APP], true, 'remote'); eq(rb[APP2], false, 'remote');
+});
+test('4.5 updatableApps: a failed demo data read turns every box off and says so', function() {
+    n45_apps();
+    var c = new NPUCatalog(); c.adapter.demoDataVersions = function() { throw new Error('boom'); };
+    var r = c.updatableApps();
+    ok(r.apps.length > 0); ok(r.apps.every(function(a) { return a.hasDemoData === false; })); ok(r.demoDataError, 'error reported');
+});
+test('4.5 createBatch: the flag is kept only where the platform has demo data; the local row gets the batch/install body', function() {
+    n45_apps();
+    var r = n45_batch([{ sysId: APP, loadDemoData: true }, { sysId: APP2, loadDemoData: true }]);
+    ok(r.ok, r.error);
+    var rows = {}; r.data.rows.forEach(function(x) { rows[x.sysId] = x; });
+    eq(rows[APP].demo, true); eq(logRow(rows[APP].logSysId).u_load_demo_data, 'true');
+    eq(rows[APP2].demo, false); eq(logRow(rows[APP2].logSysId).u_load_demo_data, 'false'); eq(r.data.demoDropped.join(), 'App 2');
+    var b = rows[APP].body, p = b.packages[0];
+    eq(b.packages.length, 1); eq(p.id, APP); eq(p.requested_version, '2.0.0'); eq(p.load_demo_data, true);
+    ok(b.notes.indexOf('[npu:' + rows[APP].logSysId + ']') > 0, b.notes); eq(p.notes, b.notes);
+    ok(!rows[APP2].hasOwnProperty('body'), 'no body without demo data');
+    var plain = n45_batch([{ sysId: APP }]);
+    eq(plain.code, 'conflict', 'already queued');
+});
+test('4.5 createBatch: demo data is refused in a fleet run, in a schedule, and when the flag cannot be checked', function() {
+    n45_apps();
+    eq(n45_batch([{ sysId: APP, loadDemoData: true }], { fleet_run: 'f_' + 'k12345678_abcdefgh_ab12' }).code, 'bad_request');
+    eq(n45_batch([{ sysId: APP, loadDemoData: true }], { schedule_start: '2026-12-21 12:00:00', failure_strategy: 'stop' }).code, 'bad_request');
+    eq(table(LOG).length, 0, 'nothing queued');
+    var log = new NPUInstallLog(); log._catalog().adapter.demoDataVersions = function() { throw new Error('down'); };
+    var r = log.createBatch([{ sysId: APP, loadDemoData: true }]);
+    eq(r.ok, false); eq(table(LOG).length, 0);
+    ok(n45_batch([{ sysId: APP, loadDemoData: 'true' }]).data.rows[0].demo === false, 'only a real true asks for demo data');
+});
+test('4.5 remote: the launch body carries load_demo_data of the row; no body is returned to the browser', function() {
+    n45_apps();
+    var t = installTarget();
+    var r = ajax('createBatch', { instance: t.id, apps: JSON.stringify([{ sysId: APP, loadDemoData: true }]) });
+    ok(r.ok, r.error); eq(r.data.rows[0].demo, true); ok(!r.data.rows[0].body, 'remote rows are launched by the server');
+    // PLAN qui e' il nome della tabella (sezione 4.3): conta solo il corpo della POST.
+    launch(t, r.data.rows[0].logSysId);
+    eq(t.posts.length, 1); eq(t.posts[0].body.packages[0].load_demo_data, true);
+});
+test('4.5 attachPlan: only local demo rows; links the plan, clears the claim; another plan is a conflict', function() {
+    n45_apps();
+    var r = n45_batch([{ sysId: APP, loadDemoData: true }, { sysId: APP2 }]), rows = {};
+    r.data.rows.forEach(function(x) { rows[x.sysId] = x.logSysId; });
+    var PL = 'b1000000000000000000000000000001';
+    eq(ajax('attachPlan', { log_sys_id: rows[APP2], plan_id: PL }).code, 'bad_request', 'not a demo row');
+    eq(ajax('attachPlan', { log_sys_id: rows[APP], plan_id: 'x' }).code, 'bad_request');
+    n45_claim(rows[APP]);
+    var a = ajax('attachPlan', { log_sys_id: rows[APP], plan_id: PL });
+    ok(a.ok, a.error); eq(logRow(rows[APP]).u_remote_plan, PL); eq(logRow(rows[APP]).u_error_message, ''); eq(logRow(rows[APP]).u_status, 'queued');
+    ok(ajax('attachPlan', { log_sys_id: rows[APP], plan_id: PL }).ok, 'same plan again is fine');
+    var c = ajax('attachPlan', { log_sys_id: rows[APP], plan_id: 'b1000000000000000000000000000002' });
+    eq(c.code, 'conflict'); eq(c.data.reason, 'different plan');
+});
+test('4.5 local demo row: judged by the plan, complete only at the installed target version', function() {
+    n45_apps();
+    var id = n45_batch([{ sysId: APP, loadDemoData: true }]).data.rows[0].logSysId;
+    var plan = put(BIP, { state: 'in_progress', notes: 'x' });
+    n45_claim(id); ok(ajax('attachPlan', { log_sys_id: id, plan_id: plan.sys_id }).ok);
+    new NPUReconciler().run('');
+    eq(logRow(id).u_status, 'installing');
+    plan.state = 'installed';
+    new NPUReconciler().run('');
+    eq(logRow(id).u_status, 'failed', 'plan installed but the version is still 1.0.0');
+    reset(); n45_apps();
+    id = n45_batch([{ sysId: APP, loadDemoData: true }]).data.rows[0].logSysId;
+    plan = put(BIP, { state: 'installed', notes: 'x' }); n45_claim(id); ajax('attachPlan', { log_sys_id: id, plan_id: plan.sys_id });
+    table('sys_store_app').forEach(function(a) { if (a.sys_id === APP) { a.version = '2.0.0'; } });
+    new NPUReconciler().run('');
+    eq(logRow(id).u_status, 'complete');
+});
+test('4.5 local demo row: the reason of a failed plan comes from its item', function() {
+    n45_apps();
+    var id = n45_batch([{ sysId: APP, loadDemoData: true }]).data.rows[0].logSysId;
+    var plan = put(BIP, { state: 'failed', notes: 'x' });
+    put(BII, { batch_install_plan: plan.sys_id, status_message: 'Package not found' });
+    n45_claim(id); ajax('attachPlan', { log_sys_id: id, plan_id: plan.sys_id });
+    new NPUReconciler().run('');
+    eq(logRow(id).u_status, 'failed'); ok(logRow(id).u_error_message.indexOf('Package not found') >= 0, logRow(id).u_error_message);
+});
+test('4.5 lost response: findLaunch finds the plan by its marker; without a claim it does not search', function() {
+    n45_apps();
+    var id = n45_batch([{ sysId: APP, loadDemoData: true }]).data.rows[0].logSysId;
+    eq(ajax('findLaunch', { log_sys_id: id }).data.unknown, true, 'not claimed');
+    n45_claim(id);
+    eq(ajax('findLaunch', { log_sys_id: id }).data.found, false, 'no plan yet');
+    var plan = put(BIP, { state: 'ready', notes: 'Launched by admin via Now Plugin Updater [npu:' + id + ']' });
+    var f = ajax('findLaunch', { log_sys_id: id });
+    eq(f.data.found, true); eq(f.data.planId, plan.sys_id); eq(logRow(id).u_remote_plan, plan.sys_id);
+});
+test('4.5 monitor: an expired claim without plan is linked by the marker before it is judged', function() {
+    n45_apps();
+    var id = n45_batch([{ sysId: APP, loadDemoData: true }]).data.rows[0].logSysId;
+    n45_claim(id, '2026-12-21 09:40:00');
+    var plan = put(BIP, { state: 'in_progress', notes: '[npu:' + id + ']' });
+    new NPUReconciler().run('');
+    eq(logRow(id).u_remote_plan, plan.sys_id); eq(logRow(id).u_status, 'installing');
+});
+test('4.5 Monitor rows carry demo; the 4.5 failure reason exists', function() {
+    n45_apps();
+    var r = n45_batch([{ sysId: APP, loadDemoData: true }, { sysId: APP2 }]);
+    var st = ajax('getBatchStatus', { batch: r.data.batch }), by = {};
+    st.data.rows.forEach(function(x) { by[x.name] = x.demo; });
+    eq(by['App 1'], true); eq(by['App 2'], false);
+    var id = r.data.rows[0].logSysId; n45_claim(id);
+    ok(ajax('failRow', { log_sys_id: id, reason: 'no_plan_id' }).ok);
+    eq(logRow(id).u_error_message, 'The install was accepted but no install plan was returned, so it cannot be tracked.');
+});
+
+// ---- UI: lancio di una riga con demo data ----
+function n45_launch(fetchImpl) {
+    var sb = launchSandbox(fetchImpl);
+    sb.item.demo = true;
+    sb.item.body = { name: 'Now Plugin Updater: App 01', notes: 'n [npu:' + sb.item.logSysId + ']', packages: [{ id: sb.item.app.sysId, type: 'application', requested_version: '1.1.0', load_demo_data: true, notes: 'n' }] };
+    return sb;
+}
+test('4.5 UI: a demo row is sent to batch/install with the server body and linked with attachPlan', function() {
+    var sb = n45_launch(function() { return { status: 200, body: { result: { links: { results: { id: 'p1' }, progress: { id: 'w1' } } } } }; });
+    sb.run();
+    eq(sb.fetchCalls.length, 1); eq(sb.fetchCalls[0].url, '/api/sn_cicd/app/batch/install');
+    eq(JSON.parse(sb.fetchCalls[0].body).packages[0].load_demo_data, true);
+    eq(sb.calls('attachWorker'), 0); eq(sb.calls('attachPlan'), 1);
+    var c = sb.ajaxCalls.filter(function(x) { return x.method === 'attachPlan'; })[0];
+    eq(c.params.plan_id, 'p1');
+    sb.answer('attachPlan', null, {}, { ok: true });
+    eq(sb.L.triggered, 1); eq(sb.done(), 1);
+});
+test('4.5 UI: a plan already linked (different plan) counts as linked; a 200 without plan fails with no_plan_id', function() {
+    var sb = n45_launch(function() { return { status: 200, body: { result: { links: { results: { id: 'p1' } } } } }; });
+    sb.run();
+    sb.answer('attachPlan', 'different plan', { reason: 'different plan' }, { ok: false, code: 'conflict' });
+    eq(sb.L.triggered, 1);
+    var sb2 = n45_launch(function() { return { status: 200, body: { result: { links: {} } } }; });
+    sb2.run();
+    eq(sb2.L.failed, 1);
+    eq(sb2.ajaxCalls.filter(function(x) { return x.method === 'failRow'; })[0].params.reason, 'no_plan_id');
+});
+test('4.5 UI: a 400 on a demo row is not retried with an offering', function() {
+    var sb = n45_launch(function() { return { status: 400, body: { error: { message: 'Offering required [off123]' } } }; });
+    sb.run();
+    eq(sb.fetchCalls.length, 1); eq(sb.L.failed, 1);
+});
+test('4.5 UI: the confirmation dialog turns scheduling off with demo data; the Select step has the demo column', function() {
+    var code = uiSrc.slice(uiSrc.indexOf('<script>'));
+    ok(code.indexOf("if(v.later && !nDemo){ Schedule.create(") > 0, 'a demo launch never goes to Schedule.create');
+    ok(code.indexOf("(noLater?' disabled':'')") > 0, 'later radio disabled');
+    ok(code.indexOf('class="check demo-cb"') > 0 && code.indexOf('id="sel-demoall"') > 0, 'demo boxes');
+    ok(code.indexOf('if(!a.hasDemoData){ return') > 0, 'no box without demo data');
+    // Il testo dei demo data e' dentro raw(): sommato fuori diventava "[object Object]" e tag escapati (visto offline).
+    ok(code.indexOf("raw((S.ctx.id?h('<br/><br/>Remote instance:") > 0, 'remote and demo sentences inside one raw()');
 });
 
 console.log('\n' + (count - failures) + '/' + count + ' passed');

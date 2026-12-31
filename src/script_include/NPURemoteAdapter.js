@@ -249,6 +249,22 @@ NPURemoteAdapter.prototype = {
         return out;
     },
 
+    // Demo data (DD1): { sys_id dell'app: { versione: true } }. sys_app_version e'
+    // leggibile dal service user (✔ 4.5a); il flag non e' nell'endpoint apps.
+    demoDataVersions: function(ids) {
+        var out = {}, parts = this._chunks(ids);
+        for (var c = 0; c < parts.length; c++) {
+            var rows = this._all('sys_app_version', 'source_app_idIN' + parts[c].join(',') + '^demo_data=has_demo_data^ORDERBYsys_id',
+                                 'source_app_id,version', 20000);
+            for (var i = 0; i < rows.length; i++) {
+                var a = this._s(rows[i].source_app_id);
+                if (!out.hasOwnProperty(a)) { out[a] = {}; }
+                out[a][this._s(rows[i].version)] = true;
+            }
+        }
+        return out;
+    },
+
     suiteConfigs: function(limit) {
         var rows = this._all('sys_suite_config', 'compatible=true^ORDERBYsys_id', 'sys_id,name,version', limit), out = [];
         for (var i = 0; i < rows.length; i++) {

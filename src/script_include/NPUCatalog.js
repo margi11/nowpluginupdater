@@ -125,6 +125,20 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
 
         result.apps = store.apps;
 
+        // Demo data (DD1): hasDemoData se la versione target e' has_demo_data. Un errore
+        // di lettura lascia tutte le caselle spente e lo dice (demoDataError).
+        var ids = [];
+        for (var a = 0; a < store.apps.length; a++) { store.apps[a].hasDemoData = false; ids.push(store.apps[a].sysId); }
+        try {
+            var demo = this.demoDataSet(ids);
+            for (var d = 0; d < store.apps.length; d++) {
+                store.apps[d].hasDemoData = demo.hasOwnProperty(store.apps[d].sysId + '@' + store.apps[d].latest);
+            }
+        } catch (eDemo) {
+            result.demoDataError = 'The demo data of the updates could not be read.';
+            gs.warn('[PluginUpdater] updatableApps: demo data not read: ' + eDemo);
+        }
+
         // Fold the dependency impact (§6) into the same response: no
         // second round-trip, consistent with the getHomeData consolidation.
         try { result.impact = this.updateImpact(null, store); }
@@ -134,6 +148,19 @@ NPUCatalog.prototype = Object.extendsObject(NPUBase, {
     },
 
     STORE_CAP: 20000,
+
+    // { "sys_id@versione": true } delle versioni con demo data delle app indicate.
+    // Puo' lanciare (lettura remota).
+    demoDataSet: function(ids) {
+        var out = {};
+        if (!ids || !ids.length) { return out; }
+        var byApp = this.adapter.demoDataVersions(ids);
+        for (var k in byApp) {
+            if (!byApp.hasOwnProperty(k)) { continue; }
+            for (var v in byApp[k]) { if (byApp[k].hasOwnProperty(v)) { out[k + '@' + v] = true; } }
+        }
+        return out;
+    },
 
     _isTrue: function(v) { v = '' + v; return v === 'true' || v === '1'; },
     // Un booleano NULL non e' ne' vero ne' falso, come nella query: su Brazil Patch

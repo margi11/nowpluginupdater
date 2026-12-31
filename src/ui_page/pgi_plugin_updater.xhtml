@@ -258,6 +258,9 @@ html,body{background:#f5f5f7;margin:0}
 #app .impact-row:first-child{border-top:none}
 #app .impact-name{font-weight:500;color:var(--text)}
 #app .impact-ver{font-family:ui-monospace,'SF Mono',monospace;color:var(--text-2);white-space:nowrap}
+#app .npu-demo-head{display:inline-flex;align-items:center;gap:6px;font-weight:inherit;white-space:nowrap}
+#app .npu-demo-badge{background:var(--accent-soft);color:var(--accent);font-size:9px;font-weight:600;padding:2px 7px;border-radius:var(--r-pill);margin-left:6px;white-space:nowrap}
+#app .npu-demo-none{color:var(--text-3);font-size:12px}
 #app .badge-hidden{background:rgba(110,110,115,.12);color:var(--text-2);font-size:9px;font-weight:600;padding:2px 7px;border-radius:var(--r-pill);margin-left:6px;white-space:nowrap}
 #app .tree-btn{display:inline-flex;align-items:center;gap:4px;background:none;border:none;font:inherit;font-size:11px;font-weight:500;color:var(--accent);cursor:pointer;padding:0}
 #app .tree-btn .chev{font-size:8px;transition:transform .2s}
@@ -526,6 +529,7 @@ html,body{background:#f5f5f7;margin:0}
             <li>They are enqueued&#160;<strong>one at a time</strong>&#160;(the platform's CICD install API is single-flight); a busy queue is retried automatically, and a 400 &#8220;offering required&#8221; error is retried with the offering id.</li>
             <li>Once launching finishes you can&#160;<strong>close the page</strong>: a scheduled job on the server tracks every install, verifies the installed version, and marks each&#160;<em>Complete</em>&#160;or&#160;<em>Failed</em>.</li>
             <li>In the confirmation dialog you can choose&#160;<strong>Schedule for later</strong>: set the start time (in your browser's time zone) and what to do if an install fails (stop, or retry the next day). The platform runs the schedule on its own and it also appears in Application Manager. The Monitor shows it as&#160;<em>scheduled</em>, lets you reschedule or cancel it, and lists the other schedules of the instance as read-only.</li>
+            <li>In the Select step, the&#160;<strong>Demo data</strong>&#160;column has a box only where the new version ships demo data. Ticking it selects the application and installs it with its demo data: sample records are added to the instance. The Monitor marks these rows&#160;<em>demo data</em>. The instance confirms that it accepted the request, not that the records were loaded, and the row is still judged by the installed version. Demo data cannot be scheduled for later and is not offered in a fleet run.</li>
             <li>An install counts as&#160;<strong>Complete</strong>&#160;only if the application actually reaches the target version. If the platform reports success but the version did not change, the row is marked&#160;<strong>Failed</strong>&#160;with the version it stayed on.</li>
             <li>Whenever a row carries a message, a&#160;<strong>Details</strong>&#160;(or&#160;<strong>Why failed</strong>) button appears in the last column. It opens the exact text reported by the platform underneath that row &#8212; useful for telling apart an app that was rejected at launch from one whose install did not apply. If any application fails to launch, the wizard stays on the Launch step so you can read the reasons before moving on.</li>
             <li>The&#160;<strong>Monitor</strong>&#160;tab shows the batch with five counters &#8212; Total,&#160;<strong>Installing</strong>&#160;(running right now),&#160;<strong>Queued</strong>&#160;(waiting in the server queue), Complete, Failed &#8212; and a sortable per-app table. When the batch ends a summary appears, with a shortcut to list only the failures.</li>
@@ -581,6 +585,7 @@ html,body{background:#f5f5f7;margin:0}
   var S = {
     info:{}, appData:{apps:[],inFlight:[],appsUpToDate:0},
     selected:{},
+    demo:{},
     version:'2.0.0',
     // Paginazione: S.selected e' indicizzato per sysId e vive fuori dal rendering, quindi la
     // selezione attraversa le pagine senza perdersi. Pagina e page size sono
@@ -1058,7 +1063,7 @@ html,body{background:#f5f5f7;margin:0}
       $('sel-filter').oninput=debounce(function(){ Render.resetPage('sel'); Wizard.renderSelect(); }, 150);
       $('sel-scope').onchange=function(){ Render.resetPage('sel'); Wizard.renderSelect(); };
       $('sel-all').onclick=function(){ var l=Wizard.filteredApps(), iff=Wizard.inFlightSet(); for(var i=0;i<l.length;i++){ if(!iff[l[i].sysId]) S.selected[l[i].sysId]=true; } Wizard.renderSelect(); };
-      $('sel-none').onclick=function(){ S.selected={}; Wizard.renderSelect(); };
+      $('sel-none').onclick=function(){ S.selected={}; S.demo={}; Wizard.renderSelect(); };
       $('sel-install').onclick=Wizard.confirmInstalls;
       $('sel-back').onclick=function(){ showView('wizard1'); };
       $('sel-cancel').onclick=function(){ showView('home'); };
@@ -1432,7 +1437,7 @@ html,body{background:#f5f5f7;margin:0}
       // spunte di un batch già installato resterebbero in S.selected (nessun punto
       // di uscita la pulirebbe) e un giro successivo mostrerebbe "N selected" con il
       // pulsante di install già attivo pur senza nessuna checkbox spuntata.
-      S.selected={};
+      S.selected={}; S.demo={};
       // Anche filtro e scope ripartono vuoti: un nuovo giro del
       // wizard non eredita la ricerca del precedente.
       var sf=$('sel-filter'); if(sf){ sf.value=''; }
@@ -1641,6 +1646,7 @@ html,body{background:#f5f5f7;margin:0}
             + '{}'
             + '</td><td class="col-scope">{}</td>'
             + '<td class="col-ver">{}</td>'
+            + '<td>{}</td>'
             + '<td>{}</td></tr>',
             a.sysId,
             a.name,
@@ -1650,14 +1656,18 @@ html,body{background:#f5f5f7;margin:0}
             raw(dn?h(' <button class="tree-btn tree-row-btn" data-id="{}" aria-expanded="{}">{} more <span class="chev">&#9660;</span></button>', a.scope, open?'true':'false', raw(dn)):''),
             a.scope,
             raw(Render.verCell(a.current,a.latest)),
+            raw(demoCell(a, dis)),
             raw(dis?statusPill('installing'):'<span class="pill pill-pending has-ico"><span class="pico" aria-hidden="true">•</span>pending</span>'));
-        if(open){ rows+=h('<tr class="tree-row"><td colspan="5">{}</td></tr>', raw(rowDepTreeHtml(a.scope))); }
+        if(open){ rows+=h('<tr class="tree-row"><td colspan="6">{}</td></tr>', raw(rowDepTreeHtml(a.scope))); }
       }
-      if(all.length===0){ rows='<tr><td colspan="5" class="empty">No applications match your filter.</td></tr>'; }
+      if(all.length===0){ rows='<tr><td colspan="6" class="empty">No applications match your filter.</td></tr>'; }
       var markup=impactBanner()
+        + (S.appData.demoDataError?'<div class="alert npu-alert-warn" role="status"><div>The demo data of the updates could not be read, so no update can load it now. Refresh to try again.</div></div>':'')
         + '<div class="card"><div class="tbl-wrap"><table><thead><tr>'
         + '<th style="width:36px"><input class="check" type="checkbox" id="sel-allcheck" aria-label="Select all matching applications" /></th>'
-        + Render.wth('name','Application')+Render.wth('scope','Scope')+Render.wth('current','Current &#8594; Latest')+Render.wth('status','Status')
+        + Render.wth('name','Application')+Render.wth('scope','Scope')+Render.wth('current','Current &#8594; Latest')
+        + '<th title="Load the demo data of the new version, where it has any"><label class="npu-demo-head"><input class="check" type="checkbox" id="sel-demoall" aria-label="Load demo data for every selected application that has it" /> Demo data</label></th>'
+        + Render.wth('status','Status')
         + '</tr></thead><tbody>'+rows+'</tbody></table></div>'
         + Render.pagerHtml('sel', pg)+'</div>';
       $('sel-table').innerHTML=markup;
@@ -1668,9 +1678,18 @@ html,body{background:#f5f5f7;margin:0}
       var tb=$('sel-table').querySelector('tbody');
       if(tb){
         tb.onchange=function(e){
-          var cb=e.target;
+          var cb=e.target, id=cb && cb.getAttribute ? cb.getAttribute('data-id') : '';
           if(cb && cb.className && cb.className.indexOf('sel-cb')>-1){
-            toggleApp(cb.getAttribute('data-id'));
+            toggleApp(id);
+            // Tolta la selezione, cade anche la richiesta di demo data.
+            if(!S.selected[id] && S.demo[id]){ delete S.demo[id]; var dc=tb.querySelector('.demo-cb[data-id="'+id+'"]'); if(dc){ dc.checked=false; } updateSelCount(); }
+          } else if(cb && cb.className && cb.className.indexOf('demo-cb')>-1){
+            if(cb.checked){
+              S.demo[id]=true;
+              // Chiedere i demo data seleziona l'applicazione.
+              if(!S.selected[id]){ S.selected[id]=true; var sc=tb.querySelector('.sel-cb[data-id="'+id+'"]'); if(sc){ sc.checked=true; } }
+            } else { delete S.demo[id]; }
+            updateSelCount();
           }
         };
         tb.onclick=function(e){
@@ -1693,9 +1712,43 @@ html,body{background:#f5f5f7;margin:0}
           var again=$('sel-allcheck'); if(again){ again.focus(); }   // il focus resta sulla casella
         };
       }
+      var da=$('sel-demoall');
+      if(da){
+        // Come la casella di selezione: tutte le selezionate con demo data spuntate
+        // -> le toglie, altrimenti le spunta.
+        da.onchange=function(){
+          var ds=demoHeaderState(), l=ds.list;
+          for(var x=0;x<l.length;x++){ if(ds.all) delete S.demo[l[x].sysId]; else S.demo[l[x].sysId]=true; }
+          renderSelect();
+          var again=$('sel-demoall'); if(again){ again.focus(); }
+        };
+      }
       Render.wireWizSort('sel-table', function(){ Render.resetPage('sel'); renderSelect(); });
       Render.wirePager('sel-table', 'sel', renderSelect);
       updateSelCount();
+    }
+    // DD1: casella solo se la versione target ha demo data.
+    function demoCell(a, dis){
+      if(!a.hasDemoData){ return '<span class="npu-demo-none" title="This version has no demo data">&#8212;</span>'; }
+      return h('<input class="check demo-cb" type="checkbox" data-id="{}" aria-label="Load demo data for {}"{}{} />',
+               a.sysId, a.name, S.demo[a.sysId]?' checked':'', dis?' disabled':'');
+    }
+    // Applicazioni selezionate del filtro corrente che hanno demo data.
+    function demoHeaderState(){
+      var l=filteredApps(), f=inFlightSet(), list=[], n=0;
+      for(var i=0;i<l.length;i++){ var a=l[i]; if(f[a.sysId] || !S.selected[a.sysId] || !a.hasDemoData) continue; list.push(a); if(S.demo[a.sysId]) n++; }
+      return { list:list, all:(list.length>0 && n===list.length), some:(n>0 && n!==list.length) };
+    }
+    function paintDemoHeader(){
+      var da=$('sel-demoall'); if(!da) return;
+      var ds=demoHeaderState();
+      da.checked=ds.all; da.indeterminate=ds.some; da.disabled=(ds.list.length===0);
+    }
+    // Id delle applicazioni selezionate per cui si caricano i demo data.
+    function demoIds(){
+      var o={}, byId={}; (S.appData.apps||[]).forEach(function(a){ byId[a.sysId]=a; });
+      for(var k in S.demo){ if(S.demo.hasOwnProperty(k) && S.selected[k] && byId[k] && byId[k].hasDemoData){ o[k]=true; } }
+      return o;
     }
     // App selezionabili del filtro corrente (le app in installazione
     // escluse) e quante sono selezionate: guida la casella a tre stati dell'intestazione.
@@ -1723,13 +1776,16 @@ html,body{background:#f5f5f7;margin:0}
       var ok={}, apps=S.appData.apps||[], iff=inFlightSet();
       for(var i=0;i<apps.length;i++){ if(!iff[apps[i].sysId]) ok[apps[i].sysId]=true; }
       for(var k in S.selected){ if(S.selected.hasOwnProperty(k) && !ok[k]) delete S.selected[k]; }
+      var demoOk={}; for(var j=0;j<apps.length;j++){ if(apps[j].hasDemoData) demoOk[apps[j].sysId]=true; }
+      for(var dk in S.demo){ if(S.demo.hasOwnProperty(dk) && (!ok[dk] || !demoOk[dk])) delete S.demo[dk]; }
       var v=Router.activeView();
       if(v==='wizard1'){ renderWizard1(); }
       else if(v==='wizard2'){ buildScopeFilter(); renderSelect(); }
     }
     function updateSelCount(){
-      var n=selectedIds().length, inf=inFlightCount();
-      $('sel-count').textContent=n+' selected';
+      var n=selectedIds().length, inf=inFlightCount(), nd=Object.keys(demoIds()).length;
+      $('sel-count').textContent=n+' selected'+(nd?(' · '+nd+' with demo data'):'');
+      paintDemoHeader();
       var hint=$('sel-hint');
       if(hint){ hint.textContent = inf ? (inf+' already installing (not selectable)') : ''; }
       paintHeaderCheck();
@@ -1745,7 +1801,7 @@ html,body{background:#f5f5f7;margin:0}
             + '{}</span>'
             + '<span class="impact-ver">{} &#8594; {}</span></div>',
             it.name,
-            raw(it.hidden?'<span class="badge-hidden">not selectable</span>':''),
+            raw((it.hidden?'<span class="badge-hidden">not selectable</span>':'')+(it.demo?'<span class="npu-demo-badge">demo data</span>':'')),
             it.current,
             it.target);
       }
@@ -1802,10 +1858,10 @@ html,body{background:#f5f5f7;margin:0}
       var ids=selectedIds();
       if(!ids.length) return;
       var byId={}; (S.appData.apps||[]).forEach(function(a){ byId[a.sysId]=a; });
-      var selApps=[], scopes=[], scopeSet={}, snapIds=[], snapApps=[];
+      var selApps=[], scopes=[], scopeSet={}, snapIds=[], snapApps=[], snapDemo=demoIds();
       for(var i=0;i<ids.length;i++){ var a=byId[ids[i]]; if(!a) continue;
         snapIds.push(a.sysId); snapApps.push(a);
-        selApps.push({ sysId:a.sysId, name:a.name, scope:a.scope, current:a.current, target:a.latest });
+        selApps.push({ sysId:a.sysId, name:a.name, scope:a.scope, current:a.current, target:a.latest, demo:!!snapDemo[a.sysId] });
         if(a.scope){ scopes.push(a.scope); scopeSet[a.scope]=true; }
       }
       if(!selApps.length) return;
@@ -1819,13 +1875,14 @@ html,body{background:#f5f5f7;margin:0}
         if(Router.activeView()!=='wizard2' || $('modal-back')) return;
         var impactFailed=!!(err || !res || res.error);
         var union=impactFailed ? [] : impactUnion(res, scopeSet);
-        var n=selApps.length, u=union.length;
+        var n=selApps.length, u=union.length, nDemo=selApps.filter(function(x){ return x.demo; }).length;
         Render.resetPage('cfsel'); Render.resetPage('cfdep');
         var target=S.ctx.id ? S.ctx.name : (S.info.instanceName||'this instance');
         var baseHtml=h('You are about to update <strong>{}</strong> {} on <strong>{}</strong>.'
           + '{}'
           + '<br/><br/>Installs are queued one at a time and cannot be undone. You can close the page once launching finishes — the server keeps going.', raw(n), n===1?'application':'applications', target,
-            raw(S.ctx.id?h('<br/><br/>Remote instance: <strong>{}</strong>. The installs use the <strong>service user</strong> of its credential alias, not your session.', S.ctx.url):''));
+            raw((S.ctx.id?h('<br/><br/>Remote instance: <strong>{}</strong>. The installs use the <strong>service user</strong> of its credential alias, not your session.', S.ctx.url):'')
+            + (nDemo?h('<br/><br/><strong>{}</strong> {} also load the <strong>demo data</strong> of the new version: sample records are added to the instance. Scheduling is not available for these installs.', raw(nDemo), nDemo===1?'application will':'applications will'):'')));
         var selectedHtml=h('<div class="confirm-union">'
           + '<strong>{}</strong> selected {} will be installed.'
           + ' <button class="tree-btn" id="confirm-selected-toggle" aria-expanded="false">Show all <span class="chev">&#9660;</span></button>'
@@ -1846,13 +1903,13 @@ html,body{background:#f5f5f7;margin:0}
         Render.confirmModal({
           title: 'Install '+plural(n,'update','updates')+'?',
           bodyHtml: baseHtml,
-          extraHtml: Schedule.formHtml(true) + selectedHtml + unionHtml,   // liste fuori dal paragrafo
+          extraHtml: Schedule.formHtml(true, nDemo>0) + selectedHtml + unionHtml,   // liste fuori dal paragrafo
           confirmLabel: 'Install '+n,
           cancelLabel: 'Review selection',
           opener: $('sel-install'),
           onConfirm: function(){
             var v=schedule();
-            if(v.later){ Schedule.create(snapApps, v.start, v.strategy); } else { Launch.startInstalls(snapIds, snapApps); }
+            if(v.later && !nDemo){ Schedule.create(snapApps, v.start, v.strategy); } else { Launch.startInstalls(snapIds, snapApps, snapDemo); }
           }
         });
         schedule=Schedule.wireForm({ count:n, yesLabel:function(later){ return (later?'Schedule ':'Install ')+n; } });
@@ -1920,8 +1977,9 @@ html,body{background:#f5f5f7;margin:0}
     // snapApps: le app viste nel dialog di conferma. Un Refresh della
     // Home fallito durante lo Step 2 non deve svuotare S.appData.apps e lasciare
     // Install senza effetto ne' messaggio.
-    function startInstalls(ids, snapApps){
+    function startInstalls(ids, snapApps, demoSel){
       if(S.launching) return;
+      demoSel = demoSel || {};
       ids = ids || Wizard.selectedIds();
       var byId={}; (snapApps || S.appData.apps || []).forEach(function(a){ byId[a.sysId]=a; });
       var apps=[];
@@ -1933,7 +1991,9 @@ html,body{background:#f5f5f7;margin:0}
         // sys_store_app.version è già il target.
         var depSnap={};
         Wizard.rowImpactList(a.scope).forEach(function(d){ depSnap[d.scope]=d.current; });
-        apps.push({sysId:a.sysId,name:a.name,scope:a.scope,current:a.current,latest:a.latest,depVersions:depSnap});
+        var it={sysId:a.sysId,name:a.name,scope:a.scope,current:a.current,latest:a.latest,depVersions:depSnap};
+        if(demoSel[a.sysId] && a.hasDemoData){ it.loadDemoData=true; }
+        apps.push(it);
       } }
       if(!apps.length) return;
       var L=newLaunch(apps.length, !!S.ctx.id, S.ctx.name);
@@ -2030,12 +2090,15 @@ html,body{background:#f5f5f7;margin:0}
           return;
         }
         L.batch=d.batch; if(L.inst===undefined){ Monitor.selectMonBatch(d.batch); }
+        // Demo data chiesti per una versione che non ne ha (piu'): installata senza.
+        L.demoDropped=(d.demoDropped||[]).slice();
         var byApp={}; (d.rows||[]).forEach(function(r){ if(r && r.logSysId){ byApp[r.sysId]=r; } });
         for(var q=0;q<apps.length;q++){
           var r=byApp[apps[q].sysId];
           if(!r) continue;            // niente riga di log, niente lancio
           var it=apps[q]; it.latest=r.target||it.latest;   // versione validata dal server
-          L.queue.push({ app:it, logSysId:r.logSysId });
+          // In locale una riga con demo data va con batch/install e il corpo del server.
+          L.queue.push({ app:it, logSysId:r.logSysId, demo:!!(r.demo && r.body && !L.remote), body:r.body||null });
         }
         L.total=L.queue.length;
         nextLaunch(L);
@@ -2143,6 +2206,8 @@ html,body{background:#f5f5f7;margin:0}
       });
     }
 
+    // Demo data (DD2, decisioni B e K): un pacchetto per chiamata, load_demo_data true.
+    var BATCH_URL='/api/sn_cicd/app/batch/install';
     function cicdUrl(row){
       return '/api/sn_cicd/app_repo/install?sys_id='+encodeURIComponent(row.sysId)+'&version='+encodeURIComponent(row.latest);
     }
@@ -2164,9 +2229,10 @@ html,body{background:#f5f5f7;margin:0}
       ctl.current=ac;
       var opts={ method:'POST', credentials:'same-origin', headers:headers(), redirect:'manual' };
       if(ac){ opts.signal=ac.signal; }
-      if(withOffering && offeringId){ opts.body=JSON.stringify({ offering:offeringId }); }
+      if(item.demo){ opts.body=JSON.stringify(item.body); }
+      else if(withOffering && offeringId){ opts.body=JSON.stringify({ offering:offeringId }); }
       var tmo=setTimeout(function(){ if(ac){ try{ ac.abort(); }catch(eT){} } }, FETCH_TIMEOUT_MS);
-      fetch(cicdUrl(a), opts)
+      fetch(item.demo ? BATCH_URL : cicdUrl(a), opts)
         .then(function(resp){
           clearTimeout(tmo);
           var ct=''+((resp.headers && resp.headers.get && resp.headers.get('content-type'))||'');
@@ -2206,12 +2272,18 @@ html,body{background:#f5f5f7;margin:0}
     }
     function handleTrigger(L, item, ctl, r, done, attempt, withOffering, offeringId){
       if(r.status===200||r.status===201){
-        var pid=r.body&&r.body.result&&r.body.result.links&&r.body.result.links.progress&&r.body.result.links.progress.id;
+        var links=r.body&&r.body.result&&r.body.result.links;
+        if(item.demo){
+          var plan=links&&links.results&&links.results.id;
+          if(plan){ attachAccepted(L, item, ctl, '', done, plan); return; }
+          failTrigger(L, item, ctl, 'The install was accepted but no install plan was returned, so it cannot be tracked.', done, 'no_plan_id'); return;
+        }
+        var pid=links&&links.progress&&links.progress.id;
         if(pid){ attachAccepted(L, item, ctl, pid, done); return; }
         failTrigger(L, item, ctl, 'The install was accepted but no progress ID was returned, so it cannot be tracked.', done, 'no_progress_id'); return;
       }
       var msg=trigErr(r);
-      if(r.status===400 && !withOffering){
+      if(r.status===400 && !withOffering && !item.demo){
         var m1=(''+msg).match(/\[([^\]]+)\]/), m2=(''+msg).match(/"offering"\s*:\s*"([^"]+)"/);
         var offering=(m1&&m1[1])||(m2&&m2[1])||null;
         if(offering && (''+msg).toLowerCase().indexOf('offering')>-1){ fire(L, item, ctl, done, attempt, true, offering); return; }
@@ -2226,16 +2298,18 @@ html,body{background:#f5f5f7;margin:0}
     // (che collega da solo l'operazione trovata); se neanche quello riesce, la riga
     // resta da verificare e la Launch view lo dice.
     var ATTACH_TRIES=3;
-    function attachAccepted(L, item, ctl, pid, done){
+    // plan: piano di batch/install (righe con demo data) al posto del worker.
+    function attachAccepted(L, item, ctl, pid, done, plan){
       ctl.accepted=true;
       var tries=0;
       function linked(){ if(ctl.aborted) return; ctl.aborted=true; ctl.settled=true; L.triggered++; done(); }
       function attempt(){
-        call(L,'attachWorker',{ log_sys_id:item.logSysId, progress_id:pid }, function(e,d,env){
+        var m=plan?'attachPlan':'attachWorker', p=plan?{ log_sys_id:item.logSysId, plan_id:plan }:{ log_sys_id:item.logSysId, progress_id:pid };
+        call(L,m,p, function(e,d,env){
           if(ctl.aborted) return;
           if(!e){ linked(); return; }
-          // La riga ha gia' un pid (trovato da findLaunch): e' collegata.
-          if(env && env.code==='conflict' && d && d.reason==='different worker'){ linked(); return; }
+          // La riga ha gia' un pid o un piano (trovato da findLaunch): e' collegata.
+          if(env && env.code==='conflict' && d && (d.reason==='different worker' || d.reason==='different plan')){ linked(); return; }
           tries++;
           if(tries<ATTACH_TRIES){ progress(L,'Recording the install on its row… (retry '+tries+'/'+(ATTACH_TRIES-1)+')'); setTimeout(attempt, 1500*tries); return; }
           call(L,'findLaunch',{ log_sys_id:item.logSysId }, function(e2,f){
@@ -2389,7 +2463,8 @@ html,body{background:#f5f5f7;margin:0}
         + '</div></div>',
           L.total,
           raw(L.remote?h('on <strong>{}</strong> with its service user', L.target):'with your session'),
-          raw(L.stopped==='session'?(h('<div class="alert alert-danger" role="alert"><div><strong>{}</strong></div></div>', SESSION_MSG)):''),
+          raw((L.stopped==='session'?(h('<div class="alert alert-danger" role="alert"><div><strong>{}</strong></div></div>', SESSION_MSG)):'')
+              + ((L.demoDropped&&L.demoDropped.length)?h('<div class="alert npu-alert-warn" role="status"><div>No demo data in the new version of {}: installed without it.</div></div>', L.demoDropped.join(', ')):'')),
           head,
           raw(bits.length?(h(' &#183; {}', bits.join(' · '))):''),
           raw(pct), raw(pct),
@@ -2768,13 +2843,14 @@ html,body{background:#f5f5f7;margin:0}
         } else {
           detail='<span style="color:var(--text-3);font-size:12px">&#8212;</span>';
         }
-        rows+=h('<tr><td class="col-name">{}</td><td class="col-scope">{}</td>'
+        rows+=h('<tr><td class="col-name">{}{}</td><td class="col-scope">{}</td>'
             + '<td class="col-ver">{}</td>'
             + '<td>{}</td>'
             + '<td><div style="font-size:11px;color:var(--text-2);margin-bottom:2px">{}%</div>'
             + '<div class="prog-wrap" role="progressbar" aria-label="Progress of {}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{}"><div class="prog-bar{}" style="width:{}%"></div></div></td>'
             + '<td>{}</td></tr>',
             r.name,
+            raw(r.demo?'<span class="npu-demo-badge" title="Demo data requested">demo data</span>':''),
             r.scope,
             raw(Render.verCell(r.current,r.latest)),
             raw(statusPill(st)),
@@ -3019,10 +3095,11 @@ html,body{background:#f5f5f7;margin:0}
     function fmt(utc){ return utc ? toInput(parseUtc(utc)).replace('T',' ') : '—'; }
 
     // ---- form (dialog di conferma e Reschedule) ----
-    function formHtml(withNow){
+    // noLater: nessuna schedulazione (demo data, decisione I).
+    function formHtml(withNow, noLater){
       var choice=withNow?('<div class="npu-sch-mode" role="radiogroup" aria-label="When to install">'
         + '<label><input type="radio" name="npu-sch-mode" id="npu-sch-now" value="now" checked> Install now</label>'
-        + '<label><input type="radio" name="npu-sch-mode" id="npu-sch-later" value="later"> Schedule for later</label></div>'):'';
+        + '<label'+(noLater?' title="Not available when demo data is loaded"':'')+'><input type="radio" name="npu-sch-mode" id="npu-sch-later" value="later"'+(noLater?' disabled':'')+'> Schedule for later</label></div>'):'';
       return choice + h('<div class="npu-sch" id="npu-sch"{}>'
         + '<label class="npu-sch-field"><span>Start <span class="npu-sch-zone">({})</span></span><input type="datetime-local" id="npu-sch-when" class="search"></label>'
         + '<label class="npu-sch-field">If an install fails<select id="npu-sch-fail" class="search"><option value="stop">Stop</option><option value="retry_next_day">Retry next day</option></select></label>'
@@ -3499,7 +3576,7 @@ html,body{background:#f5f5f7;margin:0}
       S.ctx=id?{ id:id, name:inst.name||inst.url, url:inst.url }:{ id:'', name:'', url:'' };
       Render.closeModal();
       S.info={}; S.appData={apps:[],inFlight:[],appsUpToDate:0}; S.appsFetchedAt=0;
-      S.selected={}; S.treeOpenW1={}; S.treeOpenSel={}; S.whyOpen={}; S.confirmLoading=false; S.launch=null;
+      S.selected={}; S.demo={}; S.treeOpenW1={}; S.treeOpenSel={}; S.whyOpen={}; S.confirmLoading=false; S.launch=null;
       S.queue=null; S.queueHome=null; S.queueHomeError=''; S.queueResult=null; S.syncView=null; S.syncGaveUp=false;
       ['wizard1-body','sel-table','launch-body'].forEach(function(x){ var el=$(x); if(el){ el.innerHTML=''; } });
       Monitor.reset();
