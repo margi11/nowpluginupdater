@@ -48,16 +48,19 @@ NPUPreflight.prototype = Object.extendsObject(NPUBase, {
         }
 
         // remote: prima di tutto, perche' ogni altra lettura passa dalla connessione.
+        // Le letture remote che falliscono diventano un blocco 'remote' (una sola riga); dopo il
+        // primo blocco 'remote' non parte nessun'altra lettura (ognuna aspetterebbe il proprio timeout).
+        var remoteFailed = false;
         if (remote) {
             var rc = this._remoteCheck();
             add('remote', rc.level, rc.message, rc.level === 'ok' ? '' : 'test');
+            if (rc.level === 'block') { remoteFailed = true; }
         }
 
         if (!remote) { this._pickerCheck(mode, add); }
 
-        // Le letture remote che falliscono diventano un blocco 'remote' (una sola riga).
-        var remoteFailed = false;
         function guard(id, fn) {
+            if (remoteFailed) { return; }
             try { fn(); }
             catch (e) {
                 if (remote && e && e.npuRemoteCode) {

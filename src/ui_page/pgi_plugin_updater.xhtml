@@ -783,6 +783,12 @@ html,body{background:#f5f5f7;margin:0}
     ctx:{id:'',name:'',url:''}, ctxGen:0, instances:[], testing:{},
     fleetOn:false   // almeno un'istanza remota attiva: Home e' la vista Fleet (da getFleet)
   };
+  // RF2: il batch di origine si invia solo se fra le app del nuovo batch c'e' almeno una delle app fallite preselezionate.
+  function relaunchKeyFor(apps){
+    var r=S.relaunch; if(!r || !apps){ return ''; }
+    for(var i=0;i!==apps.length;i++){ if(apps[i] && r.names.hasOwnProperty(apps[i].sysId)){ return r.batch; } }
+    return '';
+  }
 
 
   // ---- Moduli. Ogni modulo dichiara cio' che esporta; i riferimenti tra moduli sono Modulo.nome. ----
@@ -2423,7 +2429,7 @@ html,body{background:#f5f5f7;margin:0}
     function createBatchFor(L, apps, prev){
       var params={ apps: JSON.stringify(apps) };
       if(L.fleetRun){ params.fleet_run=L.fleetRun; }
-      else if(S.relaunch){ params.relaunch_of=S.relaunch.batch; }
+      else if(relaunchKeyFor(apps)){ params.relaunch_of=relaunchKeyFor(apps); }
       call(L,'createBatch',params, function(e,d){
         if(!alive(L)) return;
         if(e==='timeout'){ recoverBatch(L, prev); return; }
@@ -3573,7 +3579,7 @@ html,body{background:#f5f5f7;margin:0}
         $('launch-actions').style.display='flex';
       }
       var cp={ apps:JSON.stringify(list), schedule_start:start, failure_strategy:strategy };
-      if(S.relaunch){ cp.relaunch_of=S.relaunch.batch; }
+      if(relaunchKeyFor(list)){ cp.relaunch_of=relaunchKeyFor(list); }
       ajax('createBatch', cp, function(e,d){
         skipped=(d&&d.skipped)||[];
         if(e==='timeout'){ end('The server did not answer in time. Check the Monitor before scheduling again.'); return; }
@@ -4051,8 +4057,9 @@ html,body{background:#f5f5f7;margin:0}
       var b=e.target.closest?e.target.closest('[data-su]'):null;
       if(!b || b.disabled){ return; }
       var a=b.getAttribute('data-su');
-      if(a==='open'){ open=b.getAttribute('data-id'); filter='update'; Render.resetPage('su'); render(); }
-      else if(a==='back'){ open=''; render(); }
+      // RF2: aprire un'altra suite o tornare alla lista chiude il rilancio (il link andrebbe sul batch sbagliato).
+      if(a==='open'){ var id=b.getAttribute('data-id'); if(id!==open){ relaunchOf=''; } open=id; filter='update'; Render.resetPage('su'); render(); }
+      else if(a==='back'){ open=''; relaunchOf=''; render(); }
       else if(a==='filter'){ filter=b.getAttribute('data-state'); Render.resetPage('su'); render(); }
       else if(a==='review'){ review(open, b.getAttribute('data-scope')); }
       else if(a==='monitor'){ Monitor.openMonitor((notice&&notice.batch)||''); }

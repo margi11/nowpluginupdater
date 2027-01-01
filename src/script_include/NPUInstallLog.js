@@ -273,8 +273,16 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         this._whereInstance(b, this._instanceId());
         b.setLimit(1);
         b.query();
-        if (!b.next()) { return { error: 'The batch to relaunch was not found on this instance.' }; }
-        return { sysId: '' + b.getUniqueValue() };
+        if (b.next()) { return { sysId: '' + b.getUniqueValue() }; }
+        // Batch senza record (legacy 1.7.2, o _insertBatch fallito): esiste solo nel log. Il rilancio
+        // e' valido, ma non c'e' un record a cui puntare: u_relaunch_of resta vuoto.
+        var lg = new GlideRecord(this.LOG_TABLE);
+        lg.addQuery('u_session_id', key);
+        this._whereInstance(lg, this._instanceId());
+        lg.setLimit(1);
+        lg.query();
+        if (lg.hasNext()) { return { sysId: '' }; }
+        return { error: 'The batch to relaunch was not found on this instance.' };
     },
 
     // Serializza un oggetto piatto {chiave: valore} aggiungendo

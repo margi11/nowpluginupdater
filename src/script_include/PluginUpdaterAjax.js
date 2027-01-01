@@ -414,7 +414,10 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
     // since (token di una risposta precedente → {unchanged:true} se nulla e' cambiato).
     getBatchStatus: function() {
         return this._run('getBatchStatus', function() {
-            return this._log().batchStatus(this._p('batch'), this._p('reconcile') === '1', this._p('deps') === 'active', {
+            // RO: reconcile scrive (esiti, contatori, schedulazioni): solo un admin lo chiede; il
+            // viewer legge lo stato che il job Monitor Batches tiene aggiornato.
+            var reconcile = this._p('reconcile') === '1' && this._isAdmin();
+            return this._log().batchStatus(this._p('batch'), reconcile, this._p('deps') === 'active', {
                 status: this._p('status'),
                 offset: this._p('offset'),
                 limit:  this._p('limit'),

@@ -5490,7 +5490,7 @@ function pfRun(o, apps, mode) {
     o = o || {};
     var props = o.props || {};
     var adapter = { kind: o.remote ? 'remote' : 'local', instanceId: o.remote ? 'iiii0000000000000000000000000001' : '',
-        properties: function(names) { if (o.throwRemote) { var e = new Error('HTTP 401'); e.npuRemoteCode = 'unauthorized'; throw e; }
+        properties: function(names) { o.calls = (o.calls || 0) + 1; if (o.throwRemote) { var e = new Error('HTTP 401'); e.npuRemoteCode = 'unauthorized'; throw e; }
             var r = {}; names.forEach(function(n) { if (props.hasOwnProperty(n)) { r[n] = { value: props[n], updated: NOW }; } }); return r; },
         property: function(n, d) { return props.hasOwnProperty(n) ? props[n] : d; },
         storeAppsById: function(ids) { var r = {}; ids.forEach(function(i) { r[i] = { name: 'App ' + i.slice(-1), latestVersion: '2.0' }; }); return r; },
@@ -5558,6 +5558,26 @@ test('5 PF remote: last connection test decides; a failed remote read blocks onc
     table('u_plugin_updater_instance')[0].u_last_test_status = '';
     eq(pfCheck(pfRun({ remote: true, props: pfProps({}) }, []), 'remote').level, 'warn', 'never tested');
 });
+test('5 PF remote: after the first remote block no other remote read starts (one row, no extra timeouts)', function() {
+    reset();
+    put('u_plugin_updater_instance', { sys_id: 'iiii0000000000000000000000000001', u_name: 'Aus', u_last_test_status: '', u_last_test_message: '' });
+    var o1 = { remote: true, throwRemote: true, props: pfProps({}) }, t = pfRun(o1, [{ sysId: PF_A, name: 'A' }]);
+    eq(o1.calls, 1, 'one remote read'); eq(t.checks.length, 2, JSON.stringify(t.checks)); eq(t.checks[1].id, 'remote'); eq(t.blocked, true);
+    table('u_plugin_updater_instance')[0].u_last_test_status = 'failed';
+    var o2 = { remote: true, throwRemote: true, props: pfProps({}) }, f = pfRun(o2, [{ sysId: PF_A, name: 'A' }]);
+    eq(o2.calls || 0, 0, 'no remote read after a failed connection test'); eq(f.checks.length, 1); eq(f.checks[0].level, 'block');
+});
+test('5 RF relaunch of a batch without a batch record (legacy, or its insert failed): accepted, no link', function() {
+    reset(); catalogFixture();
+    var k = 'b_legacy0001_aaaaaaaa_0003';
+    put(LOG, { u_session_id: k, u_status: 'failed', u_store_app_id: PF_A, u_app_name: 'A', u_app_scope: 'x_a' });
+    var app0 = table('sys_store_app').filter(function(a) { return a.scope === 'x_a'; })[0];
+    var r = ajax('createBatch', { apps: JSON.stringify([{ sysId: app0.sys_id, name: 'x_a' }]), relaunch_of: k });
+    eq(r.ok, true, r.error); ok(!r.data.relaunchOf, 'no link');
+    var b = table('u_plugin_updater_batch').filter(function(x) { return x.u_batch_id === r.data.batch; })[0];
+    ok(!b.u_relaunch_of, 'u_relaunch_of empty');
+    eq(ajax('createBatch', { instance: 'iiii0000000000000000000000000001', apps: JSON.stringify([{ sysId: app0.sys_id, name: 'x_a' }]), relaunch_of: k }).code !== 'ok', true, 'not from another instance');
+});
 test('5 PF compact result fits u_preflight (4000)', function() {
     var r = { checkedAt: NOW, mode: 'now', excluded: [], checks: [] };
     for (var i = 0; i < 40; i++) { r.checks.push({ id: 'c' + i, level: 'warn', message: new Array(400).join('x') }); }
@@ -5616,6 +5636,16 @@ test('5 RO viewer: every read method allowed, every other method forbidden; canW
     } finally { HAS_ROLE = ['admin']; }
     eq(ajax('getHomeData', {}).canWrite, true, 'admin canWrite');
     HAS_ROLE = []; try { eq(ajax('getBatchStatus', { batch: 'b_1' }).code, 'forbidden', 'no role'); } finally { HAS_ROLE = ['admin']; }
+});
+test('5 RO viewer: getBatchStatus ignores reconcile (no writes); admin keeps it', function() {
+    reset();
+    var seen = [], orig = ctx.NPUInstallLog.prototype.batchStatus;
+    ctx.NPUInstallLog.prototype.batchStatus = function(b, rec) { seen.push(rec); return { ok: true, code: 'ok', error: '', data: {} }; };
+    try {
+        HAS_ROLE = ['npu_viewer']; ajax('getBatchStatus', { batch: 'b_1', reconcile: '1' });
+        HAS_ROLE = ['admin']; ajax('getBatchStatus', { batch: 'b_1', reconcile: '1' });
+    } finally { HAS_ROLE = ['admin']; ctx.NPUInstallLog.prototype.batchStatus = orig; }
+    eq(seen.join(), 'false,true');
 });
 
 
@@ -5685,8 +5715,14 @@ test('5 RO UI: the Api reads canWrite from every answer and hides the write cont
 });
 test('5 RF UI: Launch and Schedule send relaunch_of; a new Wizard entry drops it', function() {
     var code = uiSrc.slice(uiSrc.indexOf('<script>'));
-    ok(/else if\(S\.relaunch\)\{ params\.relaunch_of=S\.relaunch\.batch; \}/.test(code), 'launch');
-    ok(/if\(S\.relaunch\)\{ cp\.relaunch_of=S\.relaunch\.batch; \}/.test(code), 'schedule');
+    ok(/else if\(relaunchKeyFor\(apps\)\)\{ params\.relaunch_of=relaunchKeyFor\(apps\); \}/.test(code), 'launch');
+    ok(/if\(relaunchKeyFor\(list\)\)\{ cp\.relaunch_of=relaunchKeyFor\(list\); \}/.test(code), 'schedule');
+    // relaunchKeyFor: il batch di origine solo se il nuovo batch contiene almeno un'app fallita preselezionata
+    var fn = code.slice(code.indexOf('function relaunchKeyFor'), code.indexOf('\n  }', code.indexOf('function relaunchKeyFor')) + 4);
+    var c2 = { S: { relaunch: { batch: 'b_src', names: { a1: 'A' } } } };
+    vm.runInNewContext(fn + '\nthis.k1 = relaunchKeyFor([{ sysId: "a2" }, { sysId: "a1" }]); this.k2 = relaunchKeyFor([{ sysId: "a2" }]); S.relaunch = null; this.k3 = relaunchKeyFor([{ sysId: "a1" }]);', c2);
+    eq([c2.k1, c2.k2, c2.k3].join('|'), 'b_src||');
+    ok(/if\(id!==open\)\{ relaunchOf=''; \}/.test(code) && /a==='back'\)\{ open=''; relaunchOf='';/.test(code), 'Suites: another suite or back drops the relaunch');
     ok(/S\.selected=\{\}; S\.demo=\{\}; S\.relaunch=null;/.test(code), 'startWizard');
     ok(/if\(relaunchOf\)\{ params\.relaunch_of=relaunchOf; \}/.test(code), 'suite');
 });
