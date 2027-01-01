@@ -1,7 +1,7 @@
 # Now Plugin Updater 2.0 — Requirements, decisions and implementation plan
 
 **Application:** Now Plugin Updater · **Author:** Gianmario Marongiu
-**Status (2027-01-01):** Phases 0–4 closed (Phase 4 exit in `docs/v200_history.md` §7.3). Phase 5 (pre-flight, relaunch, roles, merged with Phase 6 UX) built, deployed and tested live, awaiting the exit review (§7.4); Phase 7 prepared offline in parallel (`docs/phase7_prep.md`). Working model from 2027-01-01: one approval per phase with a written write perimeter (CLAUDE.md). The step records of Phase 0 (§5.7–§5.18) and of Phases 2–4 (§7.1–§7.3) live in `docs/v200_history.md`, same numbering.
+**Status (2027-01-01):** Phases 0–4 closed (Phase 4 exit in `docs/v200_history.md` §7.3). Phase 5 (pre-flight, relaunch, roles, merged with Phase 6 UX) closed 2027-01-01 (§7.4). Next: Phase 7 plan (prepared offline in `docs/phase7_prep.md`). Working model from 2027-01-01: one approval per phase with a written write perimeter (CLAUDE.md). The step records of Phase 0 (§5.7–§5.18) and of Phases 2–4 (§7.1–§7.3) live in `docs/v200_history.md`, same numbering.
 **Baseline:** v1.7.2 (`NowPluginUpdater172.xml`, §18.8 of `plugin_updater_spec.md`).
 **Companion documents:** `plugin_updater_spec.md` (the v1.x specification; its §2 constraints and §15 lessons still apply unless this document overrides them explicitly), `v172_backlog.md` (finding ids S*, P*, U*, A*, C*, F*).
 
@@ -295,7 +295,7 @@ All new tables/roles/ACLs must be captured with their `sys_security_acl_role` ro
 | **4 — Scheduling, Suite, Demo data, Sync** | SC1–SC5, SU1–SU4, DD1–DD4, SY1–SY3. | As in each section; gates PG4–PG7 (§9.1) passed; A/B sync result documented. |
 | **5 — Pre-flight, Relaunch, Roles + UX** (Phases 5 and 6 merged, 2027-01-01) | PF, RF1–RF2, RO1–RO2, UX-R1–R3. | Each pre-flight check demonstrated failing and passing (the "Store download disabled" failure offline only, decided 2027-01-01); viewer cannot call any write method; layout usable at 768 px and in a Polaris side panel; dark mode on all views. |
 | **7 — Packaging & certification** | Update set built on the published 1.7.2 lineage; ATF tests (AR6); spec + README + landing page. | From-scratch install on empgmarongiu1 and 1.7.2 → 2.0 upgrade with 0 preview problems; ATF green; remote targets verified. |
-| **8 — GA test campaign** (added 2027-01-01) | A more thorough test pass before GA, to recover the depth cut from Phases 5–7 by the faster working model. | Scope to be planned at the end of Phase 7. |
+| **8 — GA test campaign** (added 2027-01-01) | A more thorough test pass before GA, to recover the depth cut from Phases 5–7 by the faster working model. Carried from Phase 5: failing side of the pre-flight checks live, PF bad host, Polaris side panel and dark theme. | Scope to be planned at the end of Phase 7. |
 
 From 2027-01-01: each phase starts with a plan that lists its write perimeter; its approval covers every write inside it; stop only for an exception, a destructive step not listed, or the phase exit (CLAUDE.md). Phase 7 is prepared offline in parallel with Phase 5.
 
@@ -303,7 +303,7 @@ From 2027-01-01: each phase starts with a plan that lists its write perimeter; i
 
 Moved to `docs/v200_history.md` (same numbering): Phase 2 closed 2026-12-30, Phase 3 closed 2026-12-30, Phase 4 closed 2027-01-01 (exit matrix in §7.3 there).
 
-### 7.4 Progress of Phase 5 (PF, RF, RO + UX), 2027-01-01 — awaiting the exit review
+### 7.4 Progress of Phase 5 (PF, RF, RO + UX) — closed 2027-01-01
 
 Steps (one line each):
 - **5.1 probe** ✔ read-only: `u_relaunch_of` present, `u_preflight` missing, `npu_viewer` free, 25 NPU ACLs all admin, `upload_base_url` empty on the 3 instances.
@@ -319,9 +319,10 @@ Steps (one line each):
 New platform facts:
 - `now-sdk exec` with `SN_SDK_*` environment variables runs a ~540 KB server script from stdin in one call (about 5 s), with output; `sys_security_acl` and `sys_security_acl_role` inserts from it work **without** `security_admin` elevation on empgmarongiu1.
 - `failRows` codes: `launch_failed` locally; on a remote instance only `batch_timeout` or `session_expired`.
-- With an NPU install running (local and remote), the queue check still reports "free": the platform queues a second CI/CD batch (PG3), and §4.8 blocks only a held or stuck queue. A second NPU launch is therefore not blocked by the pre-flight. **Open for the exit review.**
+- With an NPU install running (local and remote), the queue check still reports "free": the platform queues a second CI/CD batch (PG3), and §4.8 blocks only a held or stuck queue. A second NPU launch is therefore not blocked by the pre-flight (kept as specified, exit review 2027-01-01).
 
 Exit criteria (§7): pre-flight passing ✔ live; failing ◐ (offline for most checks, as decided for Store download); viewer cannot call any write method ✔; 768 px ✔ (700 px live), Polaris side panel ✗ not tested; dark mode ✔ (`prefers-color-scheme`; Polaris dark theme not detected, open UX point).
+- **5.5 exit** ✔ (user, 2027-01-01): application menu "Now Plugin Updater" roles = `admin,npu_viewer` (manifest `phase5d.json`, same update set, now 21 entries). Phase 5 closed; the items not tested live (failing side of the checks, PF bad host, Polaris side panel and dark theme) move to the Phase 8 GA test campaign; the job-capture gaps G1/G2 of `docs/phase7_prep.md` go into the Phase 7 plan. Left on the console: user `npu.viewer.test` (until Phase 7), the 2 seeded failed batches and their 2 relaunch batches.
 
 ## 8. Acceptance criteria (2.0 additions)
 
