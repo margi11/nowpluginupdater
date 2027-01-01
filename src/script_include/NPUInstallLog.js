@@ -304,10 +304,11 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         return json;
     },
 
-    // getMyLatestBatch — most recent batch key for the current user
-    myLatestBatch: function() {
+    // getMyLatestBatch — most recent batch key for the current user.
+    // allUsers (RO1, viewer): il piu' recente di qualsiasi utente.
+    myLatestBatch: function(allUsers) {
         var gr = new GlideRecord(this.LOG_TABLE);
-        gr.addQuery('u_triggered_by', gs.getUserID());
+        if (!allUsers) { gr.addQuery('u_triggered_by', gs.getUserID()); }
         gr.addNotNullQuery('u_session_id');
         this._whereInstance(gr, this._instanceId());
         gr.orderByDesc('sys_created_on');
@@ -380,12 +381,13 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
     // record ed e' limitato agli ultimi LIST_WINDOW_DAYS giorni.
     LIST_WINDOW_DAYS: 90,
 
-    listBatches: function() {
+    // allUsers (RO1): il viewer legge il Monitor e la cronologia di tutti gli utenti, non solo i propri.
+    listBatches: function(allUsers) {
         var order = [], meta = {};
 
         if (this._batchTableOk()) {
             var bt = new GlideRecord(this.BATCH_TABLE);
-            bt.addQuery('u_owner', gs.getUserID());
+            if (!allUsers) { bt.addQuery('u_owner', gs.getUserID()); }
             this._whereInstance(bt, this._instanceId());
             bt.orderByDesc('u_started_on');
             bt.setLimit(20);
@@ -404,7 +406,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
 
         // Batch legacy: aggregato sul log, nella finestra.
         var ag = new GlideAggregate(this.LOG_TABLE);
-        ag.addQuery('u_triggered_by', gs.getUserID());
+        if (!allUsers) { ag.addQuery('u_triggered_by', gs.getUserID()); }
         ag.addNotNullQuery('u_session_id');
         this._whereInstance(ag, this._instanceId());
         ag.addQuery('sys_created_on', '>=', gs.daysAgoStart(this.LIST_WINDOW_DAYS));

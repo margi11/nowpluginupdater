@@ -5637,6 +5637,20 @@ test('5 RO viewer: every read method allowed, every other method forbidden; canW
     eq(ajax('getHomeData', {}).canWrite, true, 'admin canWrite');
     HAS_ROLE = []; try { eq(ajax('getBatchStatus', { batch: 'b_1' }).code, 'forbidden', 'no role'); } finally { HAS_ROLE = ['admin']; }
 });
+test('5 RO viewer: Monitor lists and opens the batches of every user; admin keeps only its own', function() {
+    reset();
+    var other = 'uuuu0000000000000000000000000099';
+    put('u_plugin_updater_batch', { u_batch_id: 'b_other00001_aaaaaaaa_0001', u_owner: other, u_started_on: NOW, u_total: '1', u_failed: '1' });
+    put(LOG, { u_session_id: 'b_other00001_aaaaaaaa_0001', u_triggered_by: other, u_status: 'failed', sys_created_on: NOW });
+    var adm = ajax('listBatches', {}), admL = ajax('getMyLatestBatch', {});
+    HAS_ROLE = ['npu_viewer'];
+    try {
+        var v = ajax('listBatches', {}), vl = ajax('getMyLatestBatch', {});
+        ok(JSON.stringify(v.data).indexOf('b_other00001_aaaaaaaa_0001') >= 0, 'viewer sees it: ' + JSON.stringify(v.data));
+        eq(vl.data.batch, 'b_other00001_aaaaaaaa_0001');
+    } finally { HAS_ROLE = ['admin']; }
+    ok(JSON.stringify(adm.data).indexOf('b_other00001_aaaaaaaa_0001') < 0, 'admin list stays its own'); eq(admL.data.batch, '');
+});
 test('5 RO viewer: getBatchStatus ignores reconcile (no writes); admin keeps it', function() {
     reset();
     var seen = [], orig = ctx.NPUInstallLog.prototype.batchStatus;

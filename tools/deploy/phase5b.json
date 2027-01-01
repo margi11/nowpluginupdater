@@ -1,0 +1,22 @@
+{
+  "instance": "empgmarongiu1",
+  "tag": "NPU5",
+  "updateSet": "Now Plugin Updater 2.0.0 - Phase 5",
+  "description": "Now Plugin Updater 2.0, Phase 5 (Phases 5 and 6 merged): pre-flight check, relaunch failed, npu_viewer read-only role, responsive layout and dark mode. Built by tools/deploy (phase5.json).",
+  "baseRev": "7b856d0",
+  "files": [
+    {
+      "table": "sys_script_include",
+      "name": "NPUInstallLog",
+      "field": "script",
+      "file": "src/script_include/NPUInstallLog.js"
+    },
+    {
+      "table": "sys_script_include",
+      "name": "PluginUpdaterAjax",
+      "field": "script",
+      "file": "src/script_include/PluginUpdaterAjax.js"
+    }
+  ],
+  "ops": []
+}

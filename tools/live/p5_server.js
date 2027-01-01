@@ -106,7 +106,8 @@ var PART = '__PART__';
             var bd = cb.data, ids = [];
             for (var x = 0; x < bd.rows.length; x++) { ids.push(bd.rows[x].logSysId); }
             log('S5 ' + S.label + ' batch=' + bd.batch + ' rows=' + ids.join(',') + ' preflight=' + (bd.preflight ? bd.preflight.blocked + '/' + bd.preflight.checks.length : 'none'));
-            var F = { log_sys_ids: ids.join(','), reason: 'NPU 5.4 seeded failure for the Relaunch test (nothing was installed)' };
+            // codici di failRows: launch_failed in locale; in remoto solo batch_timeout o session_expired (misurato 5.4)
+            var F = { log_sys_ids: ids.join(','), reason: S.P.instance ? 'session_expired' : 'launch_failed' };
             if (S.P.instance) { F.instance = S.P.instance; }
             var fr = call('failRows', F);
             log('S5 ' + S.label + ' failRows ok=' + fr.ok + ' code=' + fr.code + ' ' + fr.error);

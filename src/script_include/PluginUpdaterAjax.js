@@ -398,7 +398,7 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
     },
 
     getMyLatestBatch: function() {
-        return this._run('getMyLatestBatch', function() { return this._log().myLatestBatch(); });
+        return this._run('getMyLatestBatch', function() { return this._log().myLatestBatch(!this._isAdmin()); });
     },
 
     getActiveBatch: function() {
@@ -406,7 +406,8 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
     },
 
     listBatches: function() {
-        return this._run('listBatches', function() { return this._log().listBatches(); });
+        // RO1: il viewer (non admin) vede i batch di tutti gli utenti.
+        return this._run('listBatches', function() { return this._log().listBatches(!this._isAdmin()); });
     },
 
     // getBatchStatus — params: batch, reconcile ('1'), deps ('active'),

@@ -17,7 +17,7 @@
   "ops": [
     { "op": "column", "table": "u_plugin_updater_batch", "element": "u_preflight", "type": "string", "max_length": 4000, "label": "Pre-flight" },
     { "op": "property", "name": "npu.preflight.max_sync_age_hours", "value": "24", "type": "integer",
-      "description": "Now Plugin Updater: the pre-flight warns when the last Store sync is older than this many hours (0-720, default 24; 0 turns the check off)." },
+      "description": "Now Plugin Updater: the pre-flight warns when the last Store sync is older than this many hours (0-720, default 24; 0 warns before every launch)." },
     { "op": "role", "name": "npu_viewer", "description": "Now Plugin Updater: read-only access to the console (Home, Monitor, Fleet, Suites, Instances lists). Cannot launch, schedule, cancel, sync or edit." },
     { "op": "acl_role", "acl": "be78219487b103103ad5851d8bbb3527", "label": "u_plugin_updater_install_log read", "role": "npu_viewer" },
     { "op": "acl_role", "acl": "6abdf02dc3555f1043a2bbaf0501317e", "label": "u_plugin_updater_batch read", "role": "npu_viewer" },
