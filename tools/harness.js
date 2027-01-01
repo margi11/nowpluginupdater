@@ -1659,7 +1659,7 @@ test('UI 0.8b (U17): a queue-health exception shows its text, not the word "erro
 });
 test('UI 0.8b (U18): the confirmation dialog passes the lists as extraHtml, never inside the <p> body', function() {
     var code = uiSrc.slice(uiSrc.indexOf('<script>'));
-    ok(/bodyHtml: baseHtml,\s*extraHtml: Schedule\.formHtml\(true, nDemo>0\) \+ selectedHtml \+ unionHtml,/.test(code));
+    ok(/bodyHtml: baseHtml,\s*extraHtml: Preflight\.html\(pf, pfErr, 'now'\) \+ Schedule\.formHtml\(true, nDemo>0\) \+ selectedHtml \+ unionHtml,/.test(code));
     ok(code.indexOf('baseHtml + selectedHtml') < 0);
 });
 
@@ -2043,6 +2043,8 @@ function matrixSandbox() {
     ctx.Render.$ = function(id) { return id === 'modal-back' ? null : real(id); };
     ctx.Wizard = vm.runInNewContext('(function(){' + w.match(/    function impactListFor\(imp, scope\)\{[\s\S]*?\n    \}\n/)[0] + w.match(/    function impactUnion\(res, selectedScopeSet\)\{[\s\S]*?\n    \}\n/)[0] + 'return { impactListFor:impactListFor, impactUnion:impactUnion }; })()', { Render: ctx.Render });
     ctx.Launch = { startFleet: function(plan, run) { launches.push({ plan: plan, run: run }); } };
+    // Il modulo Preflight vero, sopra lo stesso Api finto: le sue chiamate arrivano in `sent`.
+    vm.runInNewContext('var Preflight;\n' + uiModule('Preflight') + '\nthis.Preflight = Preflight;', ctx);
     vm.runInNewContext('var Matrix;\n' + uiModule('Matrix') + '\nthis.__m = Matrix;', ctx);
     ctx.__m.init();
     return { m: ctx.__m, sent: sent, modals: modals, launches: launches, view: function() { return view; }, el: function() { return els['matrix-body']; }, html: function() { return els['matrix-body'].innerHTML; } };
@@ -2090,17 +2092,39 @@ test('3.7 matrix: one plan per instance with its own ids and versions; an unreac
     x.sent.slice(3).forEach(function(c) { eq(c.method, 'getUpdateImpact'); eq(c.params.scopes, 'x_a'); });
     x.sent[3].cb(null, impact); x.sent[4].cb(null, impact);
     eq(x.modals.length, 0, 'waits for every queue');
-    x.sent[5].cb(null, { status: 'healthy' }); x.sent[6].cb(null, { status: 'blocked' });
+    eq(x.sent[5].method, 'getPreflight'); eq(x.sent[5].params.instance, ''); eq(x.sent[6].params.instance, 'i1');
+    eq(JSON.parse(x.sent[6].params.apps)[0].sysId, 'R');
+    x.sent[5].cb(null, { checks: [{ id: 'queue', level: 'ok', message: 'free' }], blocked: false, excluded: [] });
+    x.sent[6].cb(null, { checks: [{ id: 'queue', level: 'warn', message: 'The install queue <q> is busy' }], blocked: false, excluded: [] });
     eq(x.modals.length, 1);
     var m = x.modals[0];
     eq(m.title, 'Install 2 updates on 2 instances?');
     ok(m.extraHtml.indexOf('No route &lt;x&gt;') >= 0 && m.extraHtml.indexOf('is excluded') >= 0, m.extraHtml);
-    ok(m.extraHtml.indexOf('Dep &lt;b&gt;') >= 0 && m.extraHtml.indexOf('queue of this instance is blocked') >= 0);
+    ok(m.extraHtml.indexOf('Dep &lt;b&gt;') >= 0 && m.extraHtml.indexOf('The install queue &lt;q&gt; is busy') >= 0 && m.extraHtml.indexOf('Pre-flight check: 1 passed') >= 0, m.extraHtml);
     eq(x.launches.length, 0, 'nothing before the confirm');
     m.onConfirm();
     var p = x.launches[0];
     ok(/^f_[a-z0-9]{6,30}$/.test(p.run), p.run);
     eq(p.plan.map(function(t) { return t.id + ':' + t.apps[0].sysId + ':' + t.apps[0].latest + ':' + t.apps[0].depVersions.x_d; }).join(','), ':L:2.0:3,i1:R:1.5:3');
+});
+test('5 PF fleet run: an instance whose pre-flight blocks is excluded with the reason; one excluded app leaves the others', function() {
+    var x = matrixSandbox();
+    x.m.open(['', 'i1'].map(function(id) { return fleetCard(id, null); }));
+    x.sent[0].cb(null, { rows: [['x_a', 'Alpha', '1.0', '2.0'], ['x_b', 'Beta', '1.0', '2.0']] });
+    x.sent[1].cb(null, { rows: [['x_a', 'Alpha', '1.0', '2.0'], ['x_b', 'Beta', '1.0', '2.0']] });
+    pick(x, 's:x_a', true); pick(x, 's:x_b', true);
+    x.sent.length = 0; click(x, 'mx-update');
+    var apps = [{ sysId: 'A', name: 'Alpha', scope: 'x_a', current: '1.0', latest: '2.0' }, { sysId: 'B', name: 'Beta', scope: 'x_b', current: '1.0', latest: '2.0' }];
+    x.sent[0].cb(null, { apps: apps, inFlight: [] }); x.sent[1].cb(null, { apps: apps, inFlight: [] });
+    x.sent[2].cb(null, {}); x.sent[3].cb(null, {});
+    x.sent[4].cb(null, { checks: [{ id: 'in_flight', level: 'warn', message: 'left out' }], blocked: false, excluded: [{ sysId: 'B', name: 'Beta', reason: 'already being installed outside Now Plugin Updater' }] });
+    x.sent[5].cb(null, { checks: [{ id: 'store_download', level: 'block', message: 'Store downloads are disabled <d>.' }], blocked: true, excluded: [] });
+    eq(x.modals.length, 1);
+    var m = x.modals[0];
+    eq(m.title, 'Install 1 update on 1 instance?');
+    ok(m.extraHtml.indexOf('the pre-flight check failed. Store downloads are disabled &lt;d&gt;.') >= 0, m.extraHtml);
+    ok(m.extraHtml.indexOf('Beta: already being installed outside') >= 0, m.extraHtml);
+    m.onConfirm(); eq(x.launches[0].plan.length, 1); eq(x.launches[0].plan[0].apps.map(function(a) { return a.sysId; }).join(), 'A');
 });
 test('3.7 matrix: nothing selectable means no launch; hidden columns are not targets', function() {
     var x = matrixSandbox();
@@ -5334,6 +5358,11 @@ var SU_PLAN = { launchable: true, reasons: [], suiteName: 'Now assist', suiteVer
     outside: [{ scope: 'x_out', name: 'Outside', current: '', min: '1.2.0', status: 'will_be_installed' }] };
 var OKENV = { ok: true };
 // server: { metodo: function(params) -> [err, data, env] }; net: function(url, n) -> { status, body } | 'lost'.
+function pfStub(pf) {
+    pf = pf || { checks: [], blocked: false, excluded: [] };
+    return { fetch: function(apps, mode, cb) { cb(pf, ''); }, html: function() { return '<div id="npu-pf"></div>'; }, wire: function() {}, paint: function() {},
+             blocked: function(p) { return !!(p && p.blocked); }, summaryHtml: function() { return ''; }, blockText: function() { return 'blocked'; } };
+}
 function suitesSandbox(server, net, opts) {
     opts = opts || {};
     function SP(state, val) { this.st = state; this.v = val; }
@@ -5356,6 +5385,7 @@ function suitesSandbox(server, net, opts) {
         Router: { showView: function() {}, activeView: function() { return 'suites'; } },
         Monitor: { openMonitor: function(b) { opened.push(b); }, startMonitorPolling: function() {} },
         Launch: { setLaunching: function(on) { ctx.S.launching = on; launching.push(on); } },
+        Preflight: pfStub(opts.preflight),
         window: { g_ck: 't' }, setTimeout: function(fn, ms) { if (ms < 60000) { fn(); } return 1; }, clearTimeout: function() {},
         fetch: function(url, o) {
             posts.push({ url: url, body: o && o.body });
@@ -5586,6 +5616,79 @@ test('5 RO viewer: every read method allowed, every other method forbidden; canW
     } finally { HAS_ROLE = ['admin']; }
     eq(ajax('getHomeData', {}).canWrite, true, 'admin canWrite');
     HAS_ROLE = []; try { eq(ajax('getBatchStatus', { batch: 'b_1' }).code, 'forbidden', 'no role'); } finally { HAS_ROLE = ['admin']; }
+});
+
+
+// ---- Fase 5: moduli UI Preflight e Relaunch, accesso in sola lettura ----
+function pfUiSandbox(server) {
+    var H = uiHelpers(), calls = [], modals = [], els = {}, views = [], wiz = [], su = [];
+    var ctx = { S: { currentBatch: 'b_src', launching: false, canWrite: true },
+        Render: { $: function(id) { return id === 'modal-back' ? null : (els[id] || (els[id] = fakeEl())); }, h: H.h, raw: H.raw,
+                  confirmModal: function(o) { modals.push(o); }, closeModal: function() {} },
+        Api: { ajax: function(m, p, cb) { calls.push({ method: m, params: p }); var a = (server[m] || function() { return [null, {}]; })(p); cb(a[0], a[1]); } },
+        Router: { showView: function(v) { views.push(v); } }, Sync: { syncStore: function() {} }, Queue: { loadQueueHealth: function() {} }, Instances: { load: function() {} },
+        Wizard: { startRelaunch: function(b, apps) { wiz.push({ batch: b, apps: apps }); } },
+        Suites: { openForRelaunch: function(c, sc, b) { su.push([c, sc, b]); } }, document: { body: { contains: function() { return true; } } } };
+    vm.runInNewContext('var Preflight, Relaunch;\n' + uiModule('Preflight') + '\n' + uiModule('Relaunch') + '\nthis.P = Preflight; this.R = Relaunch;', ctx);
+    return { P: ctx.P, R: ctx.R, S: ctx.S, calls: calls, modals: modals, views: views, wiz: wiz, su: su };
+}
+var PF_UI = { checks: [{ id: 'queue', level: 'block', message: 'Queue <busy>', action: 'queue' }, { id: 'sync_age', level: 'warn', message: 'old', action: 'sync' },
+                       { id: 'picker', level: 'ok', message: 'Global' }], blocked: true, excluded: [] };
+test('5 PF UI: blocking check first, escaped, with its action; a schedule turns picker/queue blocks into warnings', function() {
+    var x = pfUiSandbox({});
+    var t = x.P.html(PF_UI, '', 'now');
+    ok(t.indexOf('npu-pf-blocked') > 0 && t.indexOf('the launch is blocked') > 0, t);
+    ok(t.indexOf('Queue &lt;busy&gt;') > 0 && t.indexOf('data-pf-act="queue"') > 0 && t.indexOf('data-pf-act="sync"') > 0, t);
+    ok(t.indexOf('Queue &lt;busy&gt;') < t.indexOf('old') && t.indexOf('old') < t.indexOf('Global'), 'order block, warn, ok');
+    eq(x.P.blocked(PF_UI, 'now'), true); eq(x.P.blocked(PF_UI, 'schedule'), false);
+    ok(x.P.html(PF_UI, '', 'schedule').indexOf('passed') > 0);
+    var store = { checks: [{ id: 'store_download', level: 'block', message: 'disabled' }], blocked: true, excluded: [] };
+    eq(x.P.blocked(store, 'schedule'), true, 'a Store block stays in a schedule');
+    eq(x.P.blocked({ checks: [{ id: 'in_flight', level: 'warn', message: 'x' }], blocked: true, excluded: [{}] }, 'schedule'), true, 'all apps excluded');
+    ok(x.P.html(null, 'timeout', 'now').indexOf('could not be run (timeout)') > 0);
+});
+test('5 PF UI: fetch sends apps and mode; a failed call gives null and the error', function() {
+    var got = null, x = pfUiSandbox({ getPreflight: function() { return ['down', null]; } });
+    x.P.fetch([{ sysId: 'a' }], 'suite', function(pf, err) { got = [pf, err]; }, { instance: 'i1' });
+    eq(x.calls[0].params.mode, 'suite'); eq(x.calls[0].params.instance, 'i1'); eq(JSON.parse(x.calls[0].params.apps)[0].sysId, 'a');
+    eq(got[0], null); eq(got[1], 'down');
+});
+test('5 PF UI: the stored result is summarised in the Monitor', function() {
+    var x = pfUiSandbox({});
+    var t = x.P.summaryHtml({ mode: 'now', checks: [{ id: 'a', level: 'ok', message: 'm1' }, { id: 'b', level: 'warn', message: 'm<2>' }] });
+    ok(t.indexOf('Pre-flight at creation: 1 passed, 1 warning') > 0 && t.indexOf('m&lt;2&gt;') > 0, t);
+    eq(x.P.summaryHtml(null), '');
+});
+test('5 RF UI: banner only for an ended batch with failures, admin only; source link; routes to Wizard, Suites or a notice', function() {
+    var x = pfUiSandbox({ relaunchCandidates: function(p) { return [null, { batch: p.batch, apps: [{ sysId: 'A', name: 'Alpha' }] }]; } });
+    ok(x.R.bannerHtml({ counts: { failed: 2, complete: 1 } }).indexOf('id="mon-relaunch"') > 0);
+    ok(x.R.bannerHtml({ counts: { failed: 2, installing: 1 } }).indexOf('mon-relaunch') < 0, 'still running');
+    ok(x.R.bannerHtml({ counts: { failed: 0 } }).indexOf('mon-relaunch') < 0, 'nothing failed');
+    x.S.canWrite = false; ok(x.R.bannerHtml({ counts: { failed: 1 } }).indexOf('mon-relaunch') < 0, 'viewer'); x.S.canWrite = true;
+    ok(x.R.bannerHtml({ counts: {}, relaunchOf: 'b_<o>' }).indexOf('data-relaunch-src="b_&lt;o&gt;"') > 0);
+    x.R.start(); eq(x.calls[0].params.batch, 'b_src'); eq(x.wiz[0].batch, 'b_src'); eq(x.wiz[0].apps[0].sysId, 'A');
+    var y = pfUiSandbox({ relaunchCandidates: function() { return [null, { apps: [], suite: { configId: 'c1', rootScope: 'x_r' } }]; } });
+    y.R.start(); eq(y.su[0].join(), 'c1,x_r,b_src'); eq(y.wiz.length, 0);
+    var z = pfUiSandbox({ relaunchCandidates: function() { return [null, { apps: [] }]; } });
+    z.R.start(); eq(z.modals.length, 1); eq(z.modals[0].noConfirm, true); eq(z.wiz.length, 0);
+    var w = pfUiSandbox({ relaunchCandidates: function() { return ['boom', null]; } });
+    w.R.start(); ok(w.modals[0].body.indexOf('boom') > 0);
+});
+test('5 RO UI: the Api reads canWrite from every answer and hides the write controls once', function() {
+    var code = uiSrc.slice(uiSrc.indexOf('<script>'));
+    ok(/if\(typeof parsed\.canWrite==='boolean'\)\{ applyAccess\(parsed\.canWrite\); \}/.test(code));
+    ['#tab-wizard', '#mon-cancel', '#mon-relaunch', '#qh-release', '#mx-update', '[data-su="review"]', '#home-sync'].forEach(function(c) { ok(code.indexOf("'" + c + "'") > 0, c); });
+    var x = apiSandbox(); var r = null;
+    x.ajax('getFleet', {}, function(e, d) { r = d; });
+    x.sent[0].reply(JSON.stringify({ ok: true, code: 'ok', error: '', data: { a: 1 }, apiVersion: '2.0.0', canWrite: false }));
+    eq(x.S.canWrite, false); eq(r.a, 1);
+});
+test('5 RF UI: Launch and Schedule send relaunch_of; a new Wizard entry drops it', function() {
+    var code = uiSrc.slice(uiSrc.indexOf('<script>'));
+    ok(/else if\(S\.relaunch\)\{ params\.relaunch_of=S\.relaunch\.batch; \}/.test(code), 'launch');
+    ok(/if\(S\.relaunch\)\{ cp\.relaunch_of=S\.relaunch\.batch; \}/.test(code), 'schedule');
+    ok(/S\.selected=\{\}; S\.demo=\{\}; S\.relaunch=null;/.test(code), 'startWizard');
+    ok(/if\(relaunchOf\)\{ params\.relaunch_of=relaunchOf; \}/.test(code), 'suite');
 });
 
 console.log('\n' + (count - failures) + '/' + count + ' passed');

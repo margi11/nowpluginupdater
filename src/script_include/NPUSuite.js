@@ -328,7 +328,7 @@ NPUSuite.prototype = Object.extendsObject(NPUBase, {
             apps.push({ sysId: p.id, name: p.name, target: p.target, depVersions: snap });
         }
         var name = (plan.suiteName + ' ' + plan.suiteVersion).trim();
-        var res = this._log().createBatch(apps, '', null, { suite: { configId: plan.configId, name: name }, preflight: (extra && extra.preflight) ? extra.preflight : null });
+        var res = this._log().createBatch(apps, '', null, { suite: { configId: plan.configId, name: name }, preflight: (extra && extra.preflight) ? extra.preflight : null, relaunchOf: (extra && extra.relaunchOf) ? extra.relaunchOf : '' });
         if (res.ok && res.data) { res.data.suite = { configId: plan.configId, name: name, packages: plan.packages.length, outside: plan.outside.length }; }
         return res;
     },

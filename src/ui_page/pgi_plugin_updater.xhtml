@@ -506,6 +506,19 @@ html,body{background:#f5f5f7;margin:0}
   #app #fr-body thead th:nth-child(2),#app #fr-body td.col-ver,
   #app #su-body thead th:nth-child(2),#app #su-body tbody td:nth-child(2){display:none}
 }
+/* Fase 5 — pre-flight nel dialog di conferma (PF) e batch di relaunch (RF) */
+#app .npu-pf{border:1px solid var(--border);border-radius:var(--r-md);padding:10px 12px;margin:0 0 14px;background:var(--surface-2)}
+#app .npu-pf-blocked{border-color:var(--danger-ring);background:var(--danger-wash)}
+#app .npu-pf-title{font-weight:600;font-size:13px;margin-bottom:6px;color:var(--text)}
+#app .npu-pf-row{display:flex;gap:8px;align-items:baseline;font-size:12.5px;line-height:1.45;padding:2px 0;color:var(--text-2)}
+#app .npu-pf-ic{flex:0 0 16px;text-align:center;font-weight:700}
+#app .npu-pf-msg{flex:1 1 auto}
+#app .npu-pf-block .npu-pf-ic{color:var(--danger-fg)}
+#app .npu-pf-block .npu-pf-msg{color:var(--danger-ink)}
+#app .npu-pf-warn .npu-pf-ic{color:var(--warning-fg)}
+#app .npu-pf-ok .npu-pf-ic{color:var(--success-fg)}
+#app .npu-pf-sum summary{cursor:pointer}
+#app .npu-pf-sum .npu-pf-row{padding-left:4px}
 </style>
 <div id="app">
   <div id="mon-live" class="sr-only" role="status" aria-live="polite"></div>
@@ -774,7 +787,7 @@ html,body{background:#f5f5f7;margin:0}
 
   // ---- Moduli. Ogni modulo dichiara cio' che esporta; i riferimenti tra moduli sono Modulo.nome. ----
   // State = S (sopra). Gli alias (var $ = Render.$ ...) sono presi alla costruzione: Render e Api vengono per primi.
-  var Render, Api, Router, Home, Sync, Wizard, Launch, Monitor, Queue, Guide, Context, Instances, Fleet, Matrix, FleetRun, Schedule, Suites;
+  var Render, Api, Router, Home, Sync, Wizard, Launch, Monitor, Queue, Guide, Context, Instances, Fleet, Matrix, FleetRun, Schedule, Suites, Preflight, Relaunch;
 
   // ---- Render: Helper di rendering e di interazione condivisi: escaping, pill, dialog, ordinamento, paginazione. ----
   Render = (function(){
@@ -1128,6 +1141,7 @@ html,body{background:#f5f5f7;margin:0}
           try{ parsed=JSON.parse(ans); }catch(e){ done('Parse error: '+e.message+' :: '+(''+ans).substring(0,300), null); return; }
           if(!parsed || typeof parsed!=='object' || !parsed.hasOwnProperty('ok')){ apiMismatch(''); done('Unexpected response from the server (the app may have been updated: reload the page)', null); return; }
           if(parsed.apiVersion!==API_VERSION){ apiMismatch(parsed.apiVersion); }
+          if(typeof parsed.canWrite==='boolean'){ applyAccess(parsed.canWrite); }
           if(parsed.ok){ done(null, parsed.data, parsed); }
           else { done(parsed.error||parsed.code||'Server error', parsed.data||null, parsed); }
         });
@@ -1149,6 +1163,26 @@ html,body{background:#f5f5f7;margin:0}
       app.insertBefore(b, app.firstChild);
     }
 
+    // RO2: senza il ruolo admin la pagina e' in sola lettura. Le azioni di scrittura
+    // si nascondono con una regola sola; il server rifiuta comunque ogni scrittura.
+    var WRITE_CONTROLS=['#tab-wizard','#home-start','#home-sync','#home-add','#fleet-add','#mon-cancel','#mon-resched','#mon-unsched',
+      '#mon-suite-launch','#mon-relaunch','#qh-release','#mx-update','[data-test]','[data-su="review"]','.npu-inst-actions a'];
+    function applyAccess(canWrite){
+      if(S.canWrite===canWrite){ return; }
+      S.canWrite=canWrite;
+      var app=$('app'); if(!app){ return; }
+      app.classList.toggle('npu-readonly', !canWrite);
+      if(!canWrite && !$('npu-ro-style')){
+        var st=document.createElement('style'); st.id='npu-ro-style';
+        st.textContent=WRITE_CONTROLS.map(function(x){ return '#app.npu-readonly '+x; }).join(',')+'{display:none !important}';
+        document.head.appendChild(st);
+        var b=document.createElement('div');
+        b.className='alert npu-alert-info'; b.setAttribute('role','status'); b.id='npu-ro-banner';
+        b.innerHTML='<div>Read-only view: you have the Now Plugin Updater viewer role. Installs, schedules and releases need the admin role.</div>';
+        app.insertBefore(b, app.firstChild);
+      }
+    }
+
     function normalizeApps(d){
       d=d||{}; d.apps=d.apps||[]; d.inFlight=d.inFlight||[];
       if(d.appsUpToDate==null) d.appsUpToDate='—';
@@ -1156,6 +1190,112 @@ html,body{background:#f5f5f7;margin:0}
     }
 
     return { ajax:ajax, normalizeApps:normalizeApps };
+  })();
+
+  // ---- Preflight: pre-flight check nei dialog di conferma (spec v2 §4.8, PF). Il server lo ripete alla creazione del batch. ----
+  Preflight = (function(){
+    var h=Render.h, raw=Render.raw, $=Render.$, ajax=Api.ajax;
+    var ICON={ block:'&#10006;', warn:'&#9888;', ok:'&#10003;', info:'&#8505;' };
+    var ACT={ sync:'Sync now', queue:'Queue health', test:'Test connection' };
+    var ORDER={ block:0, warn:1, info:2, ok:3 };
+    // apps: [{ sysId, name, loadDemoData }]; mode: 'now' | 'schedule' | 'suite'. cb(pf|null, err).
+    function fetch(apps, mode, cb, extra){
+      var p={ apps:JSON.stringify(apps||[]), mode:mode||'now' };
+      if(extra){ for(var k in extra){ if(extra.hasOwnProperty(k)){ p[k]=extra[k]; } } }
+      ajax('getPreflight', p, function(err, pf){ cb(err?null:(pf||null), err||(pf?'':'no answer')); });
+    }
+    // Lo stesso risultato visto per una schedulazione: picker e coda diventano avvisi, come sul server.
+    function levelFor(c, mode){ return (mode==='schedule' && c.level==='block' && (c.id==='picker' || c.id==='queue')) ? 'warn' : c.level; }
+    function blocked(pf, mode){
+      if(!pf){ return false; }
+      var anyBlock=false, modeBlock=false;
+      (pf.checks||[]).forEach(function(c){ if(c.level==='block'){ anyBlock=true; } if(levelFor(c, mode)==='block'){ modeBlock=true; } });
+      // Bloccato senza un controllo 'block': tutte le app sono escluse, in ogni modo.
+      return modeBlock || (!!pf.blocked && !anyBlock);
+    }
+    function rowsHtml(checks, mode, actions){
+      var list=(checks||[]).slice().sort(function(a,b){ return ORDER[levelFor(a,mode)]-ORDER[levelFor(b,mode)]; }), out='';
+      list.forEach(function(c){
+        var lv=levelFor(c, mode);
+        out+=h('<div class="npu-pf-row npu-pf-{}"><span class="npu-pf-ic" aria-hidden="true">{}</span><span class="npu-pf-msg">{}</span>{}</div>',
+          lv, raw(ICON[lv]||''), c.message,
+          raw(actions && c.action && lv!=='ok' && ACT[c.action] ? h('<button class="link-btn" data-pf-act="{}">{}</button>', c.action, ACT[c.action]) : ''));
+      });
+      return out;
+    }
+    function html(pf, err, mode){
+      if(!pf){
+        return h('<div class="npu-pf" id="npu-pf"><div class="npu-pf-title">Pre-flight check</div><div class="npu-pf-row npu-pf-warn"><span class="npu-pf-ic" aria-hidden="true">{}</span>'
+          + '<span class="npu-pf-msg">The pre-flight check could not be run ({}). The server checks again when you confirm.</span></div></div>', raw(ICON.warn), err||'no answer');
+      }
+      var b=blocked(pf, mode);
+      return h('<div class="npu-pf{}" id="npu-pf" role="group" aria-label="Pre-flight check"><div class="npu-pf-title">Pre-flight check: {}</div>{}</div>',
+        raw(b?' npu-pf-blocked':''), b?'the launch is blocked':'passed', raw(rowsHtml(pf.checks, mode, true)));
+    }
+    // Ridisegna il riquadro per il modo scelto e collega i pulsanti d'azione.
+    function paint(pf, err, mode){
+      var box=$('npu-pf'); if(!box){ return; }
+      var tmp=document.createElement('div'); tmp.innerHTML=html(pf, err, mode);
+      box.parentNode.replaceChild(tmp.firstChild, box);
+      wire();
+    }
+    function wire(){
+      var box=$('npu-pf'); if(!box){ return; }
+      box.onclick=function(e){
+        var b=e.target.closest?e.target.closest('[data-pf-act]'):null; if(!b){ return; }
+        var a=b.getAttribute('data-pf-act');
+        Render.closeModal();
+        if(a==='sync'){ Router.showView('home'); Sync.syncStore(); }
+        else if(a==='queue'){ Router.showView('monitor'); Queue.loadQueueHealth(); }
+        else if(a==='test'){ Router.showView('instances'); Instances.load(); }
+      };
+    }
+    // Esito salvato sul batch (forma compatta di NPUPreflight.compact), per il Monitor.
+    // title: prefisso del riassunto (default: esito salvato alla creazione del batch).
+    function summaryHtml(c, title){
+      if(!c || !c.checks){ return ''; }
+      var nw=0, nb=0;
+      c.checks.forEach(function(x){ if(x.level==='warn'){ nw++; } if(x.level==='block'){ nb++; } });
+      var head=(title||'Pre-flight at creation')+': '+(c.checks.length-nw-nb)+' passed'+(nw?(', '+nw+(nw===1?' warning':' warnings')):'')+(nb?(', '+nb+' blocking'):'');
+      return h('<details class="npu-pf npu-pf-sum"><summary class="npu-pf-title">{}</summary>{}</details>', head, raw(rowsHtml(c.checks, c.mode, false)));
+    }
+    // Testo dei blocchi (o dell'esclusione di tutte le app) per un'istanza esclusa da un fleet run.
+    function blockText(pf){
+      var out=[];
+      (pf.checks||[]).forEach(function(c){ if(c.level==='block'){ out.push(c.message); } });
+      return out.length ? out.join(' ') : 'every selected application is being installed outside Now Plugin Updater';
+    }
+    return { fetch:fetch, html:html, paint:paint, wire:wire, blocked:blocked, summaryHtml:summaryHtml, blockText:blockText };
+  })();
+
+  // ---- Relaunch: Relaunch failed dal riepilogo di un batch (spec v2 §4.9, RF1-RF2). ----
+  Relaunch = (function(){
+    var h=Render.h, raw=Render.raw, $=Render.$, ajax=Api.ajax;
+    function bannerHtml(d){
+      var c=d.counts||{}, out='';
+      if(d.relaunchOf){ out+=h('<div class="alert npu-alert-info" role="status"><div>This batch relaunches the failed applications of batch <button class="link-btn" data-relaunch-src="{}">{}</button>.</div></div>', d.relaunchOf, d.relaunchOf); }
+      if(d.preflight){ out+=Preflight.summaryHtml(d.preflight); }
+      var over=!(c.queued || c.installing || c.scheduled);
+      if(c.failed>0 && over && S.canWrite!==false){
+        out+=h('<div class="alert npu-alert-warn npu-sch-banner" role="status"><div><strong>{}</strong> {} of this batch failed. Relaunch opens the {} with only {} selected, at the latest version available now.</div>'
+          + '<div class="npu-sch-actions"><button class="btn btn-primary btn-sm" id="mon-relaunch"{}>Relaunch failed</button></div></div>',
+          raw(c.failed), c.failed===1?'application':'applications', d.suite?'suite review':'Wizard', c.failed===1?'it':'them', raw(S.launching?' disabled':''));
+      }
+      return out;
+    }
+    function info(text){ Render.confirmModal({ title:'Relaunch failed', body:text, noConfirm:true, cancelLabel:'Close' }); }
+    function start(){
+      var batch=S.currentBatch; if(!batch || S.launching){ return; }
+      var btn=$('mon-relaunch'); if(btn){ btn.disabled=true; btn.textContent='Loading…'; }
+      ajax('relaunchCandidates', { batch:batch }, function(err, d){
+        if(btn && document.body.contains(btn)){ btn.disabled=false; btn.textContent='Relaunch failed'; }
+        if(err || !d){ info('The failed applications of this batch could not be read: '+(err||'no answer from the server')+'.'); return; }
+        if(d.suite){ Suites.openForRelaunch(d.suite.configId, d.suite.rootScope, batch); return; }
+        if(!d.apps || !d.apps.length){ info('This batch has no failed application to relaunch.'); return; }
+        Wizard.startRelaunch(batch, d.apps);
+      });
+    }
+    return { bannerHtml:bannerHtml, start:start };
   })();
 
   // ---- Router: Cambio vista, refresh e avvio (init). ----
@@ -1597,7 +1737,7 @@ html,body{background:#f5f5f7;margin:0}
       // spunte di un batch già installato resterebbero in S.selected (nessun punto
       // di uscita la pulirebbe) e un giro successivo mostrerebbe "N selected" con il
       // pulsante di install già attivo pur senza nessuna checkbox spuntata.
-      S.selected={}; S.demo={};
+      S.selected={}; S.demo={}; S.relaunch=null;
       // Anche filtro e scope ripartono vuoti: un nuovo giro del
       // wizard non eredita la ricerca del precedente.
       var sf=$('sel-filter'); if(sf){ sf.value=''; }
@@ -1786,6 +1926,43 @@ html,body{background:#f5f5f7;margin:0}
       sel.innerHTML=html;
       if(keep){ sel.value=keep; }
     }
+    // RF1: il Wizard dell'istanza corrente con le sole app fallite del batch preselezionate,
+    // alla versione latest di adesso. Le app non piu' aggiornabili restano fuori, con il nome.
+    function startRelaunch(batch, cands){
+      if(S.launching){ Router.showView('wizard3'); return; }
+      S.selected={}; S.demo={};
+      S.relaunch={ batch:batch, names:{} };
+      var sf=$('sel-filter'); if(sf){ sf.value=''; }
+      var ss=$('sel-scope'); if(ss){ ss.value=''; }
+      Router.showView('wizard1');
+      $('wizard1-body').innerHTML='<div class="loading"><div class="spinner"></div> Reading the updates available now&#8230;</div>';
+      ajax('getUpdatableApps',{},function(e,d){
+        if(e){ $('wizard1-body').innerHTML=h('<div class="alert alert-danger">{}</div>', e); return; }
+        S.appData=Api.normalizeApps(d);
+        S.appsFetchedAt=new Date().getTime();
+        afterAppsReload();
+        var avail={}, iff=inFlightSet(), gone=[];
+        (S.appData.apps||[]).forEach(function(a){ avail[a.sysId]=a; });
+        cands.forEach(function(c){
+          if(avail[c.sysId] && !iff[c.sysId]){ S.selected[c.sysId]=true; S.relaunch.names[c.sysId]=c.name; }
+          else { gone.push(c.name||c.scope||c.sysId); }
+        });
+        S.relaunch.left=gone;
+        if(!Object.keys(S.selected).length){
+          S.relaunch=null; renderWizard1();
+          Render.confirmModal({ title:'Relaunch failed', noConfirm:true, cancelLabel:'Close',
+            body:'None of the failed applications can be updated now: '+gone.join(', ')+'. They are already up to date or being installed.' });
+          return;
+        }
+        openSelect();
+      });
+    }
+    function relaunchNoteHtml(){
+      var r=S.relaunch; if(!r){ return ''; }
+      return h('<div class="alert npu-alert-info" role="status"><div>Relaunch of the failed applications of batch <strong>{}</strong>: {} preselected.{}</div></div>',
+        r.batch, raw(Object.keys(r.names).length), r.left && r.left.length ? (' Not updatable any more, left out: '+r.left.join(', ')+'.') : '');
+    }
+
     function openSelect(){
       Router.showView('wizard2');
       Render.resetPage('sel');     // ogni ingresso nello step riparte da pagina 1
@@ -1830,7 +2007,7 @@ html,body{background:#f5f5f7;margin:0}
         + Render.wth('status','Status')
         + '</tr></thead><tbody>'+rows+'</tbody></table></div>'
         + Render.pagerHtml('sel', pg)+'</div>';
-      $('sel-table').innerHTML=markup;
+      $('sel-table').innerHTML=h('{}{}', raw(relaunchNoteHtml()), raw(markup));
 
       // Event delegation: un solo handler sul tbody invece di uno per checkbox.
       // Una spunta non deve ricostruire l'intera tabella e riagganciare N handler —
@@ -2027,7 +2204,12 @@ html,body{background:#f5f5f7;margin:0}
       if(!selApps.length) return;
       selApps.sort(Render.byNameAsc);
       S.confirmLoading=true; updateSelCount();
-      ajax('getUpdateImpact', { scopes: scopes.join(',') }, function(err, res){
+      // Impatto e pre-flight (PF) in parallelo: il dialog si apre quando arrivano entrambi.
+      var waiting=2, impErr=null, impRes=null, pf=null, pfErr='';
+      var pfApps=snapApps.map(function(a){ return { sysId:a.sysId, name:a.name, loadDemoData:!!snapDemo[a.sysId] }; });
+      Preflight.fetch(pfApps, 'now', function(p, e){ pf=p; pfErr=e; if(!--waiting){ opened(impErr, impRes); } });
+      ajax('getUpdateImpact', { scopes: scopes.join(',') }, function(err, res){ impErr=err; impRes=res; if(!--waiting){ opened(impErr, impRes); } });
+      function opened(err, res){
         S.confirmLoading=false; updateSelCount();
         if(S.launching) return;
         // La risposta puo' arrivare fino a 45 s dopo: se l'utente ha lasciato
@@ -2063,7 +2245,7 @@ html,body{background:#f5f5f7;margin:0}
         Render.confirmModal({
           title: 'Install '+plural(n,'update','updates')+'?',
           bodyHtml: baseHtml,
-          extraHtml: Schedule.formHtml(true, nDemo>0) + selectedHtml + unionHtml,   // liste fuori dal paragrafo
+          extraHtml: Preflight.html(pf, pfErr, 'now') + Schedule.formHtml(true, nDemo>0) + selectedHtml + unionHtml,   // liste fuori dal paragrafo
           confirmLabel: 'Install '+n,
           cancelLabel: 'Review selection',
           opener: $('sel-install'),
@@ -2072,15 +2254,23 @@ html,body{background:#f5f5f7;margin:0}
             if(v.later && !nDemo){ Schedule.create(snapApps, v.start, v.strategy); } else { Launch.startInstalls(snapIds, snapApps, snapDemo); }
           }
         });
-        schedule=Schedule.wireForm({ count:n, yesLabel:function(later){ return (later?'Schedule ':'Install ')+n; } });
+        // Il pre-flight segue il modo scelto: un blocco di picker o coda vale solo per Install now.
+        schedule=Schedule.wireForm({ count:n, yesLabel:function(later){
+          var mode=(later && !nDemo)?'schedule':'now';
+          Preflight.paint(pf, pfErr, mode);
+          if(Preflight.blocked(pf, mode)){ var y=$('modal-yes'); if(y){ y.disabled=true; } }
+          return (later?'Schedule ':'Install ')+n; } });
+        Preflight.wire();
+        var v0=schedule(), m0=(v0.later && !nDemo)?'schedule':'now';
+        if(Preflight.blocked(pf, m0)){ var y0=$('modal-yes'); if(y0){ y0.disabled=true; } }
         confirmToggle('confirm-selected-toggle', 'confirm-selected-list');
         confirmToggle('confirm-union-toggle', 'confirm-union-list');
         wireConfirmList('confirm-selected-list', 'cfsel', selApps);
         wireConfirmList('confirm-union-list', 'cfdep', union);
-      });
+      }
     }
 
-    return { impactListFor:impactListFor, impactUnion:impactUnion, afterAppsReload:afterAppsReload, startWizard:startWizard, updateSelCount:updateSelCount, selectedIds:selectedIds, rowImpactList:rowImpactList, renderSelect:renderSelect, filteredApps:filteredApps, inFlightSet:inFlightSet, confirmInstalls:confirmInstalls };
+    return { startRelaunch:startRelaunch, relaunchNoteHtml:relaunchNoteHtml, impactListFor:impactListFor, impactUnion:impactUnion, afterAppsReload:afterAppsReload, startWizard:startWizard, updateSelCount:updateSelCount, selectedIds:selectedIds, rowImpactList:rowImpactList, renderSelect:renderSelect, filteredApps:filteredApps, inFlightSet:inFlightSet, confirmInstalls:confirmInstalls };
   })();
 
   // ---- Launch: Wizard passo 3: lancio delle installazioni dal browser. ----
@@ -2233,6 +2423,7 @@ html,body{background:#f5f5f7;margin:0}
     function createBatchFor(L, apps, prev){
       var params={ apps: JSON.stringify(apps) };
       if(L.fleetRun){ params.fleet_run=L.fleetRun; }
+      else if(S.relaunch){ params.relaunch_of=S.relaunch.batch; }
       call(L,'createBatch',params, function(e,d){
         if(!alive(L)) return;
         if(e==='timeout'){ recoverBatch(L, prev); return; }
@@ -2250,6 +2441,7 @@ html,body{background:#f5f5f7;margin:0}
           return;
         }
         L.batch=d.batch; if(L.inst===undefined){ Monitor.selectMonBatch(d.batch); }
+        if(!L.fleetRun){ S.relaunch=null; }   // RF2: il collegamento e' sul batch creato
         // Demo data chiesti per una versione che non ne ha (piu'): installata senza.
         L.demoDropped=(d.demoDropped||[]).slice();
         var byApp={}; (d.rows||[]).forEach(function(r){ if(r && r.logSysId){ byApp[r.sysId]=r; } });
@@ -3105,6 +3297,7 @@ html,body{background:#f5f5f7;margin:0}
         + checkError
         + Schedule.bannerHtml(d)
         + Suites.bannerHtml(d)
+        + Relaunch.bannerHtml(d)
         + (c.scheduled?'<div class="kpi-grid npu-kpi3">':'<div class="kpi-grid">')
         + Home.kpi('Total', c.total||0, S.monFilter?'in this batch &#8226; clear filter':'in this batch','','__all__')
         + (c.scheduled ? Home.kpi('Scheduled', c.scheduled, 'waiting for the start time','', 'scheduled') : '')
@@ -3183,6 +3376,8 @@ html,body{background:#f5f5f7;margin:0}
         if(closest(e,'#mon-resched')){ Schedule.reschedule(); return; }
         if(closest(e,'#mon-unsched')){ Schedule.cancel(); return; }
         if(closest(e,'#mon-suite-launch')){ Suites.launchFromMonitor(); return; }
+        if(closest(e,'#mon-relaunch')){ Relaunch.start(); return; }
+        if((b=closest(e,'[data-relaunch-src]'))){ Monitor.selectMonBatch(b.getAttribute('data-relaunch-src')); return; }
         if((b=closest(e,'#mon-onlyfailed'))){ applyMonFilter('failed'); return; }
         if((b=closest(e,'[data-win]'))){ moveMonWindow(b.getAttribute('data-win')); return; }
         if((b=closest(e,'#mon-showall-rows'))){ setMonFilter('__all__'); return; }
@@ -3377,11 +3572,13 @@ html,body{background:#f5f5f7;margin:0}
           raw(lines?('<div class="card npu-sch-skipped">Not scheduled:<ul>'+lines+'</ul></div>'):''));
         $('launch-actions').style.display='flex';
       }
-      ajax('createBatch', { apps:JSON.stringify(list), schedule_start:start, failure_strategy:strategy }, function(e,d){
+      var cp={ apps:JSON.stringify(list), schedule_start:start, failure_strategy:strategy };
+      if(S.relaunch){ cp.relaunch_of=S.relaunch.batch; }
+      ajax('createBatch', cp, function(e,d){
         skipped=(d&&d.skipped)||[];
         if(e==='timeout'){ end('The server did not answer in time. Check the Monitor before scheduling again.'); return; }
         if(e || !d || !d.batch){ end('The schedule was not created: '+((d&&d.error)||e||'unknown error')); return; }
-        batch=d.batch; Monitor.selectMonBatch(batch);
+        batch=d.batch; Monitor.selectMonBatch(batch); S.relaunch=null;
         if(S.ctx.id){
           if(d.confirmed){ end('Installs scheduled for '+fmt(start)+'.', true); } else { end(UNCONFIRMED); }
           return;
@@ -3732,9 +3929,11 @@ html,body{background:#f5f5f7;margin:0}
     var STATES=[['update','Update available','queued'], ['current','Current','complete'], ['notInstalled','Not installed','cancelled'],
                 ['blocked','Blocked','failed'], ['unavailable','Unavailable','partial']];
     var list=null, error='', open='', filter='update', notice=null, busy='', reviewing='', seq=0;
+    // RF1: chiave del batch di suite da rilanciare (il nuovo batch vi punta, RF2).
+    var relaunchOf='';
 
     function reset(){
-      seq++; list=null; error=''; open=''; filter='update'; notice=null; busy=''; reviewing='';
+      seq++; list=null; error=''; open=''; filter='update'; notice=null; busy=''; reviewing=''; relaunchOf='';
       var box=$('su-body'); if(box){ box.innerHTML=''; }
     }
 
@@ -3750,7 +3949,25 @@ html,body{background:#f5f5f7;margin:0}
 
     function show(){
       Router.showView('suites');
+      relaunchOf='';
       if(busy){ render(); } else { load(); }
+    }
+
+    // RF1 per una suite: apre la suite del batch e, se il membro scelto e' noto, la sua review.
+    function openForRelaunch(configId, scope, batch){
+      if(S.launching){ return; }
+      Router.showView('suites');
+      open=configId||''; filter='update'; relaunchOf=batch||'';
+      notice=scope ? null : { cls:'info', text:'Relaunch of batch '+batch+': choose the application of this suite to update again.' };
+      var mine=++seq; list=null; error=''; render();
+      ajax('getSuites', {}, function(e,d){
+        if(mine!==seq){ return; }
+        if(e || !d){ error='The suites could not be read: '+(e||'no answer from the server'); list=[]; }
+        else { list=d.suites||[]; }
+        if(open && !suiteById(open)){ open=''; notice={ cls:'warn', text:'The suite of batch '+batch+' is not available on this instance any more.' }; }
+        render();
+        if(scope && open){ review(open, scope); }
+      });
     }
 
     // ---- elenco e dettaglio ----
@@ -3897,7 +4114,11 @@ html,body{background:#f5f5f7;margin:0}
         render();
         // L'utente ha lasciato la scheda o ha gia' un dialog aperto: niente secondo dialog.
         if(Router.activeView()!=='suites' || $('modal-back')){ return; }
-        confirmPlan(configId, scope, plan, rawPlan);
+        if(!plan.launchable){ confirmPlan(configId, scope, plan, rawPlan, null, ''); return; }
+        Preflight.fetch([], 'suite', function(pf, pfErr){
+          if(gen!==S.ctxGen || Router.activeView()!=='suites' || $('modal-back')){ return; }
+          confirmPlan(configId, scope, plan, rawPlan, pf, pfErr);
+        });
       });
     }
 
@@ -3918,7 +4139,7 @@ html,body{background:#f5f5f7;margin:0}
       return h('<div class="npu-su-plan">{}</div>', raw(out));
     }
 
-    function confirmPlan(configId, scope, plan, rawPlan){
+    function confirmPlan(configId, scope, plan, rawPlan, pf, pfErr){
       var root=null, i;
       for(i=0;i<(plan.packages||[]).length;i++){ if(plan.packages[i].scope===plan.rootScope){ root=plan.packages[i]; } }
       var name=root?root.name:scope, n=(plan.packages||[]).length;
@@ -3933,11 +4154,16 @@ html,body{background:#f5f5f7;margin:0}
       Render.confirmModal({
         title: plan.launchable?('Update '+name+'?'):(name+' cannot be updated'),
         bodyHtml: body,
-        extraHtml: (reasons?h('<ul>{}</ul>', raw(reasons)):'')+planHtml(plan),
+        extraHtml: (plan.launchable?Preflight.html(pf, pfErr, 'suite'):'')+(reasons?h('<ul>{}</ul>', raw(reasons)):'')+planHtml(plan)
+          +(relaunchOf?h('<p>Relaunch of batch <strong>{}</strong>.</p>', relaunchOf):''),
         confirmLabel:'Update', cancelLabel:plan.launchable?'Cancel':'Close', wide:true,
         noConfirm:!plan.launchable,
         onConfirm:function(){ create(configId, scope, plan, rawPlan); }
       });
+      if(plan.launchable){
+        Preflight.wire();
+        if(Preflight.blocked(pf, 'suite')){ var y=$('modal-yes'); if(y){ y.disabled=true; } }
+      }
     }
 
     // ---- creazione e lancio ----
@@ -3951,9 +4177,11 @@ html,body{background:#f5f5f7;margin:0}
       if(S.launching){ return; }
       var params={ config_id:configId, app_scope:scope, confirm:plan.key };
       if(rawPlan){ params.plan=rawPlan; }
+      if(relaunchOf){ params.relaunch_of=relaunchOf; }
       notice=null;
       setBusy('Creating the suite batch…');
       ajax('createSuiteBatch', params, function(e,d,env){
+        if(env && env.ok){ relaunchOf=''; }
         if(!env){
           notice={ cls:'warn', text:'No answer while creating the batch: nothing was sent to install. If the batch shows in the Monitor, launch or cancel it there.', monitor:true };
           setBusy(''); return;
@@ -4063,7 +4291,7 @@ html,body{background:#f5f5f7;margin:0}
       $('su-body').onclick=onClick;
     }
 
-    return { init:init, load:load, reset:reset, bannerHtml:bannerHtml, launchFromMonitor:launchFromMonitor };
+    return { init:init, load:load, reset:reset, bannerHtml:bannerHtml, launchFromMonitor:launchFromMonitor, openForRelaunch:openForRelaunch };
   })();
 
   // ---- Context: l'unico punto che cambia l'istanza su cui lavora la pagina (R10). ----
@@ -4579,11 +4807,17 @@ html,body{background:#f5f5f7;margin:0}
               if(!failed){ Wizard.impactListFor(imp, a.scope).forEach(function(x){ snap[x.scope]=x.current; }); }
               a.depVersions=snap;
             });
-            ajax('getQueueHealth',{ instance:id },function(e3,q){
+            // M3: il pre-flight di ogni istanza; un'istanza con un blocco e' esclusa con il motivo.
+            Preflight.fetch(t.apps.map(function(a){ return { sysId:a.sysId, name:a.name }; }), 'now', function(pf, pfErr){
               if(mine!==seq){ return; }
-              t.queue=(!e3 && q && q.status)||'unavailable';
+              t.pf=pf; t.pfErr=pfErr;
+              if(pf && Preflight.blocked(pf, 'now')){ t.excluded='the pre-flight check failed. '+Preflight.blockText(pf); }
+              else if(pf && pf.excluded && pf.excluded.length){
+                var gone={}; pf.excluded.forEach(function(x){ gone[x.sysId]=true; t.skipped.push(x.name+': '+x.reason); });
+                t.apps=t.apps.filter(function(a){ return !gone[a.sysId]; });
+              }
               settle();
-            });
+            }, { instance:id });
           });
         });
       }
@@ -4603,7 +4837,7 @@ html,body{background:#f5f5f7;margin:0}
           raw(t.union.length?h('<div><strong>{}</strong> more {} will be updated as a result.<details><summary>Show applications</summary>{}</details></div>',
               t.union.length, t.union.length===1?'application':'applications', raw(more)):''),
           raw(t.impactFailed?'<div class="alert alert-danger" role="alert"><div>The dependency impact could not be computed &#8212; other applications may be updated too.</div></div>':''),
-          raw(t.queue==='blocked'?'<div class="alert npu-alert-warn" role="alert"><div>The install queue of this instance is blocked: these installs may wait.</div></div>':''),
+          raw(t.pf ? Preflight.summaryHtml(t.pf, 'Pre-flight check') : (t.pfErr ? h('<div class="alert npu-alert-warn" role="alert"><div>The pre-flight check could not be run ({}). The server checks again at launch.</div></div>', t.pfErr) : '')),
           raw(t.skipped.length?h('<div class="npu-fc-sub">Left out: {}</div>', t.skipped.join('; ')):''));
     }
 

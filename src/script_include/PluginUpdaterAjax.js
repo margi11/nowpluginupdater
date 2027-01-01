@@ -309,7 +309,7 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
             if (!this._remoteAdapter) { plan = this._planParam(); if (plan.err) { return plan.err; } }
             var pf = this._preflight().run([], 'suite');
             if (pf.blocked) { return this._preflightRefusal(pf); }
-            return this._suite().createSuiteBatch(this._p('config_id'), this._p('app_scope'), plan.value, this._p('confirm'), { preflight: pf });
+            return this._suite().createSuiteBatch(this._p('config_id'), this._p('app_scope'), plan.value, this._p('confirm'), { preflight: pf, relaunchOf: this._p('relaunch_of').trim() });
         });
     },
 
