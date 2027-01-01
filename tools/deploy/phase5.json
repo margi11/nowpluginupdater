@@ -1,0 +1,32 @@
+{
+  "instance": "empgmarongiu1",
+  "tag": "NPU5",
+  "updateSet": "Now Plugin Updater 2.0.0 - Phase 5",
+  "description": "Now Plugin Updater 2.0, Phase 5 (Phases 5 and 6 merged): pre-flight check, relaunch failed, npu_viewer read-only role, responsive layout and dark mode. Built by tools/deploy (phase5.json).",
+  "baseRev": "137a184",
+  "files": [
+    { "table": "sys_script_include", "name": "NPUPreflight", "field": "script", "file": "src/script_include/NPUPreflight.js", "new": true,
+      "init": { "api_name": "global.NPUPreflight", "active": "true", "access": "package_private", "client_callable": "false", "description": "Now Plugin Updater: pre-flight checks before a batch is queued (picker, Store download, queue, in-flight apps, sync age, demo data, remote instance)." } },
+    { "table": "sys_script_include", "name": "NPUBase", "field": "script", "file": "src/script_include/NPUBase.js" },
+    { "table": "sys_script_include", "name": "NPUInstallLog", "field": "script", "file": "src/script_include/NPUInstallLog.js" },
+    { "table": "sys_script_include", "name": "NPUSchedule", "field": "script", "file": "src/script_include/NPUSchedule.js" },
+    { "table": "sys_script_include", "name": "NPUSuite", "field": "script", "file": "src/script_include/NPUSuite.js" },
+    { "table": "sys_script_include", "name": "PluginUpdaterAjax", "field": "script", "file": "src/script_include/PluginUpdaterAjax.js" },
+    { "table": "sys_ui_page", "name": "pgi_plugin_updater", "field": "html", "file": "src/ui_page/pgi_plugin_updater.xhtml" }
+  ],
+  "ops": [
+    { "op": "column", "table": "u_plugin_updater_batch", "element": "u_preflight", "type": "string", "max_length": 4000, "label": "Pre-flight" },
+    { "op": "property", "name": "npu.preflight.max_sync_age_hours", "value": "24", "type": "integer",
+      "description": "Now Plugin Updater: the pre-flight warns when the last Store sync is older than this many hours (0-720, default 24; 0 turns the check off)." },
+    { "op": "role", "name": "npu_viewer", "description": "Now Plugin Updater: read-only access to the console (Home, Monitor, Fleet, Suites, Instances lists). Cannot launch, schedule, cancel, sync or edit." },
+    { "op": "acl_role", "acl": "be78219487b103103ad5851d8bbb3527", "label": "u_plugin_updater_install_log read", "role": "npu_viewer" },
+    { "op": "acl_role", "acl": "6abdf02dc3555f1043a2bbaf0501317e", "label": "u_plugin_updater_batch read", "role": "npu_viewer" },
+    { "op": "acl_role", "acl": "3c33d86483619b5076f69320ceaad319", "label": "u_plugin_updater_fleet_snapshot read", "role": "npu_viewer" },
+    { "op": "acl_role", "acl": "8a70145087251b50188eeace8bbb352e", "label": "u_plugin_updater_instance read", "role": "npu_viewer" },
+    { "op": "acl_role", "acl": "06abc2edc35ddf109bf7310a050131f9", "label": "u_plugin_updater_state read", "role": "npu_viewer" },
+    { "op": "acl_role", "acl": "a24da91ceb710310a9e2f5b9bad0cd2a", "label": "pgi_plugin_updater read", "role": "npu_viewer" },
+    { "op": "acl", "type": "record", "name": "u_plugin_updater_instance.u_alias", "operation": "read", "roles": ["admin"],
+      "description": "Now Plugin Updater: only admins read the Credential Alias of a remote instance (npu_viewer reads the rest of the record)." },
+    { "op": "set_field", "table": "sys_app_module", "sys_id": "5bebe5d4877503103ad5851d8bbb355e", "label": "module Plugin Updater", "field": "roles", "from": "admin", "value": "admin,npu_viewer" }
+  ]
+}
