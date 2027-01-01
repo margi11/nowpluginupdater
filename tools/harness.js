@@ -5139,22 +5139,22 @@ function suiteTarget(opt) {
     return { id: id, posts: posts, plans: plans };
 }
 function remoteSuiteBatch(t) {
-    var p = ajax('getSuitePlan', { instance: t.id, config_id: S_CFG, scope: 'x_root' }); ok(p.ok, p.error);
-    var r = ajax('createSuiteBatch', { instance: t.id, config_id: S_CFG, scope: 'x_root', confirm: p.data.key }); ok(r.ok, r.error);
+    var p = ajax('getSuitePlan', { instance: t.id, config_id: S_CFG, app_scope: 'x_root' }); ok(p.ok, p.error);
+    var r = ajax('createSuiteBatch', { instance: t.id, config_id: S_CFG, app_scope: 'x_root', confirm: p.data.key }); ok(r.ok, r.error);
     return r.data.batch;
 }
 test('4.7c remote getSuitePlan: batch/dependencies through the alias with targetRelease=false and suiteInfo', function() {
     suiteFixture();
-    var t = suiteTarget(), p = ajax('getSuitePlan', { instance: t.id, config_id: S_CFG, scope: 'x_root' });
+    var t = suiteTarget(), p = ajax('getSuitePlan', { instance: t.id, config_id: S_CFG, app_scope: 'x_root' });
     ok(p.ok, p.error); eq(p.data.launchable, true); eq(p.data.packages.length, 2);
     eq(t.plans.length, 1); eq(JSON.stringify(t.plans[0].query), JSON.stringify([['targetRelease', 'false']]));
     eq(t.plans[0].body.suiteInfo.selectedSuiteId, S_CFG); eq(t.plans[0].body.dependencies[0].scope, 'x_root');
     ok(ajax('getSuites', { instance: t.id }).ok);
-    eq(ajax('checkSuitePlan', { instance: t.id, config_id: S_CFG, scope: 'x_root', plan: '{}' }).code, 'bad_request', 'local only');
+    eq(ajax('checkSuitePlan', { instance: t.id, config_id: S_CFG, app_scope: 'x_root', plan: '{}' }).code, 'bad_request', 'local only');
 });
 test('4.7c remote createSuiteBatch recomputes the plan on the server: a plan changed since it was shown is refused', function() {
     suiteFixture();
-    var t = suiteTarget(), r = ajax('createSuiteBatch', { instance: t.id, config_id: S_CFG, scope: 'x_root', confirm: S_ROOT + '@2.0.0',
+    var t = suiteTarget(), r = ajax('createSuiteBatch', { instance: t.id, config_id: S_CFG, app_scope: 'x_root', confirm: S_ROOT + '@2.0.0',
         plan: JSON.stringify(suiteRaw()) });
     eq(r.code, 'conflict'); eq(r.data.reason, 'plan changed'); eq(t.plans.length, 1, 'browser plan ignored, server asked');
     var b = remoteSuiteBatch(t);
@@ -5237,5 +5237,12 @@ test('4.7c façade: suite methods are admin only; local claim methods refuse an 
     var o = ajax('getSuites', {}); ok(o.ok, o.error); eq(o.data.suites[0].configId, S_CFG);
 });
 
+test('4.7d façade: no method reads a parameter that xmlhttp.do reserves (sysparm_scope, _name, _processor, _ck)', function() {
+    var src = require('fs').readFileSync(__dirname + '/../src/script_include/PluginUpdaterAjax.js', 'utf8');
+    var used = (src.match(/this\._p\('([a-z_]+)'\)/g) || []).map(function(x) { return x.replace(/^this\._p\('|'\)$/g, ''); });
+    ok(used.length > 20, 'parameters found: ' + used.length);
+    ['scope', 'name', 'processor', 'ck', 'want_session_messages'].forEach(function(r) { ok(used.indexOf(r) < 0, 'reserved parameter read: ' + r); });
+    ok(used.indexOf('app_scope') >= 0, 'app_scope used');
+});
 console.log('\n' + (count - failures) + '/' + count + ' passed');
 process.exit(failures ? 1 : 0);

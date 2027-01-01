@@ -252,28 +252,30 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
         return this._run('getSuites', function() { return this._suite().overview(); });
     },
 
-    // getSuitePlan — params: config_id, scope. Remoto: il piano validato; locale: il
+    // Lo scope dell'app si chiama app_scope: sysparm_scope lo legge xmlhttp.do per scegliere lo
+    // scope del processor (con uno scope di app risponde 404 e getXMLAnswer non richiama mai; misurato 4.7d).
+    // getSuitePlan — params: config_id, app_scope. Remoto: il piano validato; locale: il
     // corpo di batch/dependencies, che il browser invia (decisione A).
     getSuitePlan: function() {
-        return this._run('getSuitePlan', function() { return this._suite().planFor(this._p('config_id'), this._p('scope')); });
+        return this._run('getSuitePlan', function() { return this._suite().planFor(this._p('config_id'), this._p('app_scope')); });
     },
 
-    // checkSuitePlan (solo locale) — params: config_id, scope, plan (il result della POST, JSON).
+    // checkSuitePlan (solo locale) — params: config_id, app_scope, plan (il result della POST, JSON).
     checkSuitePlan: function() {
         return this._run('checkSuitePlan', function() {
             var plan = this._planParam();
             if (plan.err) { return plan.err; }
-            return this._suite().checkPlan(this._p('config_id'), plan.value, this._p('scope'));
+            return this._suite().checkPlan(this._p('config_id'), plan.value, this._p('app_scope'));
         });
     },
 
-    // createSuiteBatch — params: config_id, scope, confirm (chiave del piano mostrato),
+    // createSuiteBatch — params: config_id, app_scope, confirm (chiave del piano mostrato),
     // plan (solo locale). Remoto: il piano si ricalcola sul server.
     createSuiteBatch: function() {
         return this._run('createSuiteBatch', function() {
             var plan = { value: null };
             if (!this._remoteAdapter) { plan = this._planParam(); if (plan.err) { return plan.err; } }
-            return this._suite().createSuiteBatch(this._p('config_id'), this._p('scope'), plan.value, this._p('confirm'));
+            return this._suite().createSuiteBatch(this._p('config_id'), this._p('app_scope'), plan.value, this._p('confirm'));
         });
     },
 
