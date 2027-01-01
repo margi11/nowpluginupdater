@@ -1894,7 +1894,7 @@ function contextSandbox() {
         S: { ctx: { id: '', name: '', url: '' }, ctxGen: 0, instances: [], selected: { a: true }, confirmLoading: true, launching: false, syncing: false, releasing: false, appData: { apps: [1] } },
         Render: { $: function(id) { return els[id] || (els[id] = fakeEl()); }, h: H.h, raw: H.raw, closeModal: function() {}, announce: function() {} },
         Monitor: { reset: function() { calls.push('reset'); } }, Router: { showView: function(v) { calls.push('view ' + v); }, refresh: function() { calls.push('refresh'); }, activeView: function() { return 'home'; } },
-        Sync: { attach: function() { calls.push('attach'); } }
+        Sync: { attach: function() { calls.push('attach'); } }, Suites: { reset: function() {} }
     };
     vm.runInNewContext('var Context;\n' + uiModule('Context') + '\nthis.__c = Context;', ctx);
     return { S: ctx.S, c: ctx.__c, calls: calls, el: function(id) { return els[id]; } };
@@ -5109,7 +5109,7 @@ test('4.7c findSuiteLaunch and the local monitor: a lost answer is found by the 
 test('4.7c batchStatus of a suite batch: suite named, dependencies outside the plan observed by version', function() {
     suiteFixture();
     var b = localSuiteBatch(), s = new NPUInstallLog().batchStatus(b); ok(s.ok, s.error);
-    eq(JSON.stringify(s.data.suite), JSON.stringify({ configId: S_CFG, name: 'Now assist 30.10.1' }));
+    eq(JSON.stringify(s.data.suite), JSON.stringify({ configId: S_CFG, name: 'Now assist 30.10.1', notLaunched: true }));
     var root = s.data.rows.filter(function(r) { return r.latest === '2.0.0'; })[0];
     eq(root.deps.length, 1); eq(root.deps[0].scope, 'x_out'); eq(root.deps[0].status, 'queued'); eq(root.deps[0].name, 'Outside App');
     table('sys_store_app').filter(function(x) { return x.sys_id === S_OUT; })[0].version = '1.2.0';
@@ -5244,5 +5244,160 @@ test('4.7d façade: no method reads a parameter that xmlhttp.do reserves (syspar
     ['scope', 'name', 'processor', 'ck', 'want_session_messages'].forEach(function(r) { ok(used.indexOf(r) < 0, 'reserved parameter read: ' + r); });
     ok(used.indexOf('app_scope') >= 0, 'app_scope used');
 });
+console.log('\n4.8a — suite batches: not-launched flag, Cancel queued, rejection');
+function notLaunched(batch, a) { return new ctx.NPUInstallLog(a).batchStatus(batch, false, false, {}).data.suite.notLaunched; }
+function reconciler(a) { return new ctx.NPUReconciler(a); }
+test('4.8a notLaunched: true only while no row has a claim, a plan or a final state', function() {
+    suiteFixture(); var b = localSuiteBatch();
+    eq(notLaunched(b), true, 'created');
+    new ctx.NPUInstallLog().claimSuite(b); eq(notLaunched(b), false, 'claimed');
+    new ctx.NPUInstallLog().attachSuitePlan(b, S_PLAN); eq(notLaunched(b), false, 'launched: rows are still queued');
+});
+test('4.8a cancelRemaining on a never launched suite batch cancels every row; it cannot be claimed afterwards', function() {
+    suiteFixture(); var b = localSuiteBatch();
+    var r = reconciler().cancelRemaining(b); ok(r.ok, r.error); eq(r.data.cancelled, 2);
+    suiteRows().forEach(function(x) { eq(x.u_status, 'cancelled'); });
+    eq(notLaunched(b), false);
+    eq(new ctx.NPUInstallLog().claimSuite(b).code, 'conflict');
+});
+test('4.8a cancelRemaining leaves suite rows being launched, and rows with a plan', function() {
+    suiteFixture(); var b = localSuiteBatch();
+    new ctx.NPUInstallLog().claimSuite(b);
+    var r = reconciler().cancelRemaining(b); eq(r.data.launching, 2); eq(r.data.cancelled, 0);
+    new ctx.NPUInstallLog().attachSuitePlan(b, S_PLAN);
+    r = reconciler().cancelRemaining(b); eq(r.data.alreadyQueued, 2); eq(r.data.cancelled, 0);
+    suiteRows().forEach(function(x) { eq(x.u_status, 'queued'); eq(x.u_remote_plan, S_PLAN); });
+});
+test('4.8a failRows on claimed suite rows (POST refused): every row failed with the reason, batch not launchable', function() {
+    suiteFixture(); var b = localSuiteBatch();
+    new ctx.NPUInstallLog().claimSuite(b);
+    var ids = suiteRows().map(function(x) { return x.sys_id; }).join(',');
+    var r = new ctx.NPUInstallLog().failRows(ids, 'http_rejected', ''); ok(r.ok, r.error); eq(r.data.failed, 2);
+    suiteRows().forEach(function(x) { eq(x.u_status, 'failed'); eq(x.u_error_message, 'The platform rejected the install request.'); });
+    eq(notLaunched(b), false);
+});
+
+console.log('\n4.8a — UI: Suites tab with a fake server');
+var SU_PLAN = { launchable: true, reasons: [], suiteName: 'Now assist', suiteVersion: '30.10.1', rootScope: 'x_root', key: 'a@1.5.0,b@2.0.0',
+    packages: [{ scope: 'x_dep', name: 'Dep <b>', current: '1.0.0', target: '1.5.0' }, { scope: 'x_root', name: 'Root App', current: '1.0.0', target: '2.0.0' }],
+    outside: [{ scope: 'x_out', name: 'Outside', current: '', min: '1.2.0', status: 'will_be_installed' }] };
+var OKENV = { ok: true };
+// server: { metodo: function(params) -> [err, data, env] }; net: function(url, n) -> { status, body } | 'lost'.
+function suitesSandbox(server, net, opts) {
+    opts = opts || {};
+    function SP(state, val) { this.st = state; this.v = val; }
+    SP.prototype.then = function(f, r) {
+        var h = this.st === 'ok' ? f : r; if (!h) { return this; }
+        try { var o = h(this.v); return (o instanceof SP) ? o : new SP('ok', o); } catch (e) { return new SP('err', e); }
+    };
+    SP.prototype['catch'] = function(r) { return this.then(null, r); };
+    var els = {}, calls = [], posts = [], modals = [], opened = [], launching = [], H = uiHelpers();
+    var ctx = {
+        S: { ctx: { id: opts.instance || '', name: 'Remote', url: '' }, ctxGen: 0, info: {}, page: {}, pageSize: {}, launching: false, monData: null, currentBatch: '' },
+        Render: { $: function(id) { if (id === 'modal-back') { return null; } return els[id] || (els[id] = fakeEl()); }, h: H.h, raw: H.raw,
+                  plural: function(n, a, b) { return n + ' ' + (n === 1 ? a : b); }, announce: function() {}, verCell: function() { return ''; }, pagerHtml: function() { return ''; },
+                  wirePager: function() {}, resetPage: function() {}, paginate: function(l) { return { rows: l }; }, confirmModal: function(o) { modals.push(o); } },
+        Api: { ajax: function(method, params, cb) {
+            calls.push({ method: method, params: params });
+            var a = server[method] ? server[method](params) : [null, {}, OKENV];
+            cb(a[0], a[1], a[2] === undefined ? OKENV : a[2]);
+        } },
+        Router: { showView: function() {}, activeView: function() { return 'suites'; } },
+        Monitor: { openMonitor: function(b) { opened.push(b); }, startMonitorPolling: function() {} },
+        Launch: { setLaunching: function(on) { ctx.S.launching = on; launching.push(on); } },
+        window: { g_ck: 't' }, setTimeout: function(fn, ms) { if (ms < 60000) { fn(); } return 1; }, clearTimeout: function() {},
+        fetch: function(url, o) {
+            posts.push({ url: url, body: o && o.body });
+            var r = net(url, posts.length);
+            if (r === 'lost') { return new SP('err', new Error('network')); }
+            return new SP('ok', { type: 'basic', status: r.status, headers: { get: function() { return 'application/json'; } }, json: function() { return new SP('ok', r.body); } });
+        }
+    };
+    vm.runInNewContext('var Suites;\n' + uiModule('Suites') + '\nthis.__s = Suites;', ctx);
+    ctx.__s.init();
+    var x = { s: ctx.__s, S: ctx.S, calls: calls, posts: posts, modals: modals, opened: opened, launching: launching,
+        of: function(m) { return calls.filter(function(c) { return c.method === m; }); },
+        installs: function() { return posts.filter(function(p) { return p.url === '/api/sn_cicd/app/batch/install'; }).length; },
+        html: function() { return els['su-body'].innerHTML; },
+        click: function(attrs) { els['su-body'].onclick({ target: { closest: function() { return { disabled: false, getAttribute: function(n) { return attrs[n]; } }; } } }); },
+        review: function() { x.click({ 'data-su': 'open', 'data-id': S_CFG }); x.click({ 'data-su': 'review', 'data-scope': 'x_root' }); } };
+    return x;
+}
+function suServer(extra) {
+    var s = {
+        getSuites: function() { return [null, { suites: [{ name: 'Now <assist>', configId: S_CFG, version: '30.10.1', installedVersion: '', counts: { update: 1, current: 0, notInstalled: 0, blocked: 0, unavailable: 0 },
+            members: [{ scope: 'x_root', name: 'Root App', current: '1.0.0', target: '2.0.0', status: 'update' }] }] }]; },
+        getSuitePlan: function() { return [null, { local: true, endpoint: '/api/sn_appclient/v1/appmanager/batch/dependencies?targetRelease=false', request: { q: 1 } }]; },
+        checkSuitePlan: function() { return [null, SU_PLAN]; },
+        createSuiteBatch: function() { return [null, { batch: 'b_1' }]; },
+        claimSuite: function() { return [null, { claimed: 2, body: { name: 'n', notes: 'gc_id:x', packages: [] } }]; },
+        attachSuitePlan: function() { return [null, { attached: 2, rows: 2 }]; },
+        findSuiteLaunch: function() { return [null, { found: false }]; },
+        getBatchStatus: function() { return [null, { rows: [{ logSysId: 'l1' }, { logSysId: 'l2' }] }]; }
+    };
+    for (var k in (extra || {})) { s[k] = extra[k]; }
+    return s;
+}
+function suNet(install) {
+    return function(url) { return url.indexOf('dependencies') > 0 ? { status: 200, body: { result: { install_plan: {} } } } : install; };
+}
+var INSTALL_OK = { status: 200, body: { result: { links: { results: { id: 'bbbb0000000000000000000000000c01' } } } } };
+function opened(x) { x.s.load(); x.review(); return x; }
+test('4.8a local: review, confirm, one install POST, plan attached, Monitor opened; names escaped', function() {
+    var x = opened(suitesSandbox(suServer(), suNet(INSTALL_OK)));
+    ok(x.html().indexOf('Now <assist>') < 0, 'escaped');
+    var m = x.modals[0]; eq(m.noConfirm, false); ok(m.extraHtml.indexOf('Dep &lt;b&gt;') >= 0, m.extraHtml);
+    ok(m.extraHtml.indexOf('new install') >= 0 && m.extraHtml.indexOf('not installed') >= 0);
+    m.onConfirm();
+    var c = x.of('createSuiteBatch')[0].params; eq(c.confirm, SU_PLAN.key); eq(c.config_id, S_CFG); eq(c.app_scope, 'x_root'); ok(c.plan);
+    eq(x.installs(), 1); eq(x.of('attachSuitePlan')[0].params.plan_id, 'bbbb0000000000000000000000000c01');
+    eq(x.of('findSuiteLaunch').length, 0); eq(x.opened.join(), 'b_1'); eq(x.launching.join(), 'true,true,false');
+});
+test('4.8a lost answer: the plan is searched up to 3 times, the POST is never repeated; found -> Monitor', function() {
+    var x = opened(suitesSandbox(suServer(), suNet('lost'))); x.modals[0].onConfirm();
+    eq(x.installs(), 1); eq(x.of('findSuiteLaunch').length, 3); eq(x.of('failRows').length, 0); eq(x.opened.length, 0);
+    ok(x.html().indexOf('not sent again') >= 0, x.html()); eq(x.S.launching, false);
+    var y = opened(suitesSandbox(suServer({ findSuiteLaunch: function() { return [null, { found: true }]; } }), suNet({ status: 500, body: {} })));
+    y.modals[0].onConfirm(); eq(y.installs(), 1); eq(y.of('findSuiteLaunch').length, 1); eq(y.opened.join(), 'b_1');
+});
+test('4.8a refused POST (400): rows failed in one call, no retry, no search; session expired the same', function() {
+    var x = opened(suitesSandbox(suServer(), suNet({ status: 400, body: { error: { message: 'bad <package>' } } }))); x.modals[0].onConfirm();
+    eq(x.installs(), 1); eq(x.of('findSuiteLaunch').length, 0);
+    var f = x.of('failRows')[0].params; eq(f.log_sys_ids, 'l1,l2'); eq(f.reason, 'http_rejected');
+    ok(x.html().indexOf('bad &lt;package&gt;') >= 0, x.html()); eq(x.opened.length, 0);
+    var y = opened(suitesSandbox(suServer(), suNet({ status: 401, body: {} }))); y.modals[0].onConfirm();
+    eq(y.of('failRows')[0].params.reason, 'session_expired'); eq(y.installs(), 1);
+});
+test('4.8a claim refused or unanswered: nothing is posted', function() {
+    var x = opened(suitesSandbox(suServer({ claimSuite: function() { return ['already claimed', null, { code: 'conflict' }]; } }), suNet(INSTALL_OK)));
+    x.modals[0].onConfirm(); eq(x.installs(), 0); ok(x.html().indexOf('Not launched: already claimed') >= 0, x.html());
+    var y = opened(suitesSandbox(suServer({ claimSuite: function() { return ['timeout', null, null]; } }), suNet(INSTALL_OK)));
+    y.modals[0].onConfirm(); eq(y.installs(), 0); eq(y.S.launching, false);
+});
+test('4.8a remote: launchSuite once, no browser request; unverified is reported, not repeated', function() {
+    var x = opened(suitesSandbox(suServer({ getSuitePlan: function() { return [null, SU_PLAN]; }, launchSuite: function() { return [null, { launched: true }]; } }), suNet(INSTALL_OK), { instance: 'i1' }));
+    x.modals[0].onConfirm(); eq(x.posts.length, 0); eq(x.of('launchSuite').length, 1); eq(x.opened.join(), 'b_1');
+    eq(x.of('createSuiteBatch')[0].params.plan, undefined);
+    var y = opened(suitesSandbox(suServer({ getSuitePlan: function() { return [null, SU_PLAN]; }, launchSuite: function() { return ['it may have reached the instance', { unverified: true }, { code: 'error' }]; } }), suNet(INSTALL_OK), { instance: 'i1' }));
+    y.modals[0].onConfirm(); eq(y.of('launchSuite').length, 1); eq(y.posts.length, 0); eq(y.opened.length, 0); ok(y.html().indexOf('may have reached') >= 0);
+});
+test('4.8a a plan that cannot be launched: reasons shown, no confirm button', function() {
+    var x = opened(suitesSandbox(suServer({ checkSuitePlan: function() { return [null, { launchable: false, reasons: ['Blocked <x>.'], packages: [], outside: [], rootScope: 'x_root' }]; } }), suNet(INSTALL_OK)));
+    eq(x.modals[0].noConfirm, true); ok(x.modals[0].extraHtml.indexOf('Blocked &lt;x&gt;.') >= 0); eq(x.of('createSuiteBatch').length, 0);
+});
+test('4.8a plan changed at creation: nothing launched, the new plan is read again for a new confirmation', function() {
+    var x = opened(suitesSandbox(suServer({ createSuiteBatch: function() { return ['The suite plan changed', { reason: 'plan changed' }, { code: 'conflict' }]; } }), suNet(INSTALL_OK)));
+    x.modals[0].onConfirm(); eq(x.installs(), 0); eq(x.modals.length, 2); eq(x.of('claimSuite').length, 0);
+});
+test('4.8a Monitor banner: launch offered only for a never launched batch; one POST from the Monitor', function() {
+    var x = suitesSandbox(suServer(), suNet(INSTALL_OK));
+    var b = x.s.bannerHtml({ suite: { name: 'Now <a>', notLaunched: true } }); ok(b.indexOf('mon-suite-launch') > 0); ok(b.indexOf('Now &lt;a&gt;') >= 0);
+    ok(x.s.bannerHtml({ suite: { name: 'n', notLaunched: false } }).indexOf('mon-suite-launch') < 0); eq(x.s.bannerHtml({}), '');
+    x.s.launchFromMonitor(); eq(x.modals.length, 0, 'no data, nothing');
+    x.S.monData = { suite: { name: 'n', notLaunched: true }, counts: { total: 2 } }; x.S.currentBatch = 'b_9';
+    x.s.launchFromMonitor(); x.modals[0].onConfirm();
+    eq(x.of('claimSuite')[0].params.batch, 'b_9'); eq(x.installs(), 1); eq(x.S.launching, false); eq(x.S.monNotice, null);
+});
+
 console.log('\n' + (count - failures) + '/' + count + ' passed');
 process.exit(failures ? 1 : 0);

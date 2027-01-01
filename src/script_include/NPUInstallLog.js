@@ -601,7 +601,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         var bStatus = this.batchState(counts);
         var out = {
             batch:    batch,
-            suite:    suiteOf ? { configId: suiteOf.config, name: suiteOf.name } : null,
+            suite:    suiteOf ? { configId: suiteOf.config, name: suiteOf.name, notLaunched: this._suiteNotLaunched(batch) } : null,
             status:   bStatus,
             counts:   counts,
             rows:     rows,
@@ -1104,6 +1104,16 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
     // =======================================================================
     SUITE_ROW_CAP: 100,
     SUITE_GC_PREFIX: 'gc_id:',
+
+    // Batch di suite creato e mai lanciato: tutte le righe in attesa, senza piano,
+    // worker o claim. Il Monitor offre il lancio solo in questo caso (4.8): una riga
+    // gia' lanciata e' 'queued' anche lei e dal solo stato non si distingue.
+    _suiteNotLaunched: function(batch) {
+        var rows = this._suiteRows(batch);
+        if (!rows.length) { return false; }
+        var st = this._suiteState(rows);
+        return !st.err && !st.claimed;
+    },
 
     // { config, name } del batch di suite, o null.
     _suiteOf: function(batch) {

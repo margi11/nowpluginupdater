@@ -367,6 +367,15 @@ html,body{background:#f5f5f7;margin:0}
 #app .npu-fr-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:14px 18px;border-bottom:1px solid var(--border)}
 #app .npu-fr-name{font-size:15px;font-weight:600;margin-right:8px}
 #app .npu-fr-msg{font-size:12px;color:var(--text-2);margin-top:4px;overflow-wrap:anywhere}
+
+/* --- Suites (2.0, 4.8) --- */
+#app .npu-su-chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
+#app .npu-su-chip{padding:6px 13px;border:1px solid var(--border-2);border-radius:var(--r-pill);background:var(--surface);font:inherit;font-size:12px;font-weight:500;color:var(--text);cursor:pointer}
+#app .npu-su-chip.current{background:var(--accent);border-color:var(--accent);color:#fff}
+#app .npu-su-title{font-size:16px;font-weight:600;letter-spacing:-.01em;margin:12px 0}
+#app .npu-su-counts{font-size:12px;color:var(--text-2)}
+#app .npu-su-plan{margin:10px 0 0}
+#app .npu-su-plan h4{font-size:13px;font-weight:600;color:var(--text);margin:12px 0 2px}
 </style>
 <div id="app">
   <div id="mon-live" class="sr-only" role="status" aria-live="polite"></div>
@@ -378,6 +387,7 @@ html,body{background:#f5f5f7;margin:0}
     <div class="nav-tabs">
       <button class="nav-tab active" data-tab="home" id="tab-home" aria-current="page">Home</button>
       <button class="nav-tab" data-tab="wizard" id="tab-wizard">Wizard</button>
+      <button class="nav-tab" data-tab="suites" id="tab-suites">Suites</button>
       <button class="nav-tab" data-tab="monitor" id="tab-monitor">Monitor</button>
       <button class="nav-tab" data-tab="instances" id="tab-instances">Instances</button>
       <button class="nav-tab" data-tab="guide" id="tab-guide">Guide</button>
@@ -464,6 +474,12 @@ html,body{background:#f5f5f7;margin:0}
         <button class="btn btn-primary" id="launch-monitor">Go to Monitor &#8594;</button>
         <button class="btn btn-secondary" id="launch-home">Home</button>
       </div>
+    </div>
+
+    <!-- SUITES -->
+    <div class="view" data-view="suites">
+      <div class="section-title">Suites</div>
+      <div id="su-body"></div>
     </div>
 
     <!-- MONITOR (server-side, persistent) -->
@@ -590,9 +606,9 @@ html,body{background:#f5f5f7;margin:0}
     // Paginazione: S.selected e' indicizzato per sysId e vive fuori dal rendering, quindi la
     // selezione attraversa le pagine senza perdersi. Pagina e page size sono
     // indipendenti per vista (w1 = Step 1, sel = Step 2, mon = Monitor).
-    page:{w1:1,sel:1,mon:1,cfsel:1,cfdep:1},
+    page:{w1:1,sel:1,mon:1,cfsel:1,cfdep:1,su:1},
     // cfsel / cfdep: liste del dialog di conferma, 25 fisse.
-    pageSize:{w1:25,sel:25,mon:25,cfsel:25,cfdep:25},
+    pageSize:{w1:25,sel:25,mon:25,cfsel:25,cfdep:25,su:25},
     PAGE_SIZES:[25,50,100,150,200],
     // Righe di dettaglio aperte, per chiave: sopravvive ai refresh del polling.
     // S.launch: stato del lancio in corso, uno per lancio.
@@ -619,7 +635,7 @@ html,body{background:#f5f5f7;margin:0}
 
   // ---- Moduli. Ogni modulo dichiara cio' che esporta; i riferimenti tra moduli sono Modulo.nome. ----
   // State = S (sopra). Gli alias (var $ = Render.$ ...) sono presi alla costruzione: Render e Api vengono per primi.
-  var Render, Api, Router, Home, Sync, Wizard, Launch, Monitor, Queue, Guide, Context, Instances, Fleet, Matrix, FleetRun, Schedule;
+  var Render, Api, Router, Home, Sync, Wizard, Launch, Monitor, Queue, Guide, Context, Instances, Fleet, Matrix, FleetRun, Schedule, Suites;
 
   // ---- Render: Helper di rendering e di interazione condivisi: escaping, pill, dialog, ordinamento, paginazione. ----
   Render = (function(){
@@ -703,6 +719,8 @@ html,body{background:#f5f5f7;margin:0}
       function bail(){ closeModal(); if(opts.onCancel) opts.onCancel(); }
       yes.onclick=function(){ if(yes.disabled) return; closeModal(); if(opts.onConfirm) opts.onConfirm(); };
       no.onclick=bail;
+      // Dialog di sola lettura (piano di suite che non si puo' lanciare).
+      if(opts.noConfirm){ yes.style.display='none'; yes.disabled=true; }
       // Click sullo sfondo = annulla; Esc idem.
       back.onclick=function(e){ if(e.target===back) bail(); };
       // Tab e Shift+Tab restano dentro il dialog.
@@ -726,7 +744,7 @@ html,body{background:#f5f5f7;margin:0}
       } else {
         // Nei dialog distruttivi il focus va su "annulla": un Invio
         // accidentale in Cancel queued annullerebbe le installazioni.
-        if(danger){ no.focus(); } else { yes.focus(); }
+        if(danger || opts.noConfirm){ no.focus(); } else { yes.focus(); }
       }
     }
 
@@ -932,7 +950,8 @@ html,body{background:#f5f5f7;margin:0}
     // client darebbe l'errore mentre il server completa il lavoro.
     var AJAX_TIMEOUT=45000, AJAX_WRITE_TIMEOUT=180000;
     // launchRemote e testInstance chiamano il target piu' volte: stesso timeout lungo.
-    var WRITE_METHODS={ createBatch:1, attachSchedule:1, rescheduleBatch:1, cancelSchedule:1, releaseStuckOperation:1, cancelRemaining:1, failRows:1, launchRemote:1, testInstance:1, refreshSnapshot:1 };
+    var WRITE_METHODS={ createBatch:1, attachSchedule:1, rescheduleBatch:1, cancelSchedule:1, releaseStuckOperation:1, cancelRemaining:1, failRows:1, launchRemote:1, testInstance:1, refreshSnapshot:1,
+      getSuites:1, getSuitePlan:1, checkSuitePlan:1, createSuiteBatch:1, launchSuite:1, claimSuite:1, attachSuitePlan:1, findSuiteLaunch:1 };
     // Metodi del registro: lavorano sulla console, non ricevono l'istanza corrente
     // e la loro risposta non viene scartata dopo un cambio di contesto.
     var REGISTRY_METHODS={ getFleetRun:1, listInstances:1, testInstance:1, getFleet:1, refreshSnapshot:1, refreshLive:1, getMatrixColumn:1 };
@@ -1031,6 +1050,7 @@ html,body{background:#f5f5f7;margin:0}
     function refreshCurrentView(){
       if(Monitor.monitorActive()){ refreshMonitor(); return; }
       if(activeView()==='instances'){ Instances.load(); return; }
+      if(activeView()==='suites'){ Suites.load(); return; }
       if(activeView()==='fleet'){ Fleet.refreshAll(); return; }
       if(activeView()==='matrix'){ Matrix.reload(); return; }
       if(activeView()==='fleetrun'){ FleetRun.refresh(); return; }
@@ -1053,6 +1073,7 @@ html,body{background:#f5f5f7;margin:0}
       };
       $('tab-wizard').onclick=Wizard.startWizard;
       $('tab-monitor').onclick=function(){ Monitor.openMonitor(S.currentBatch||''); };
+      Suites.init();
       Guide.init();
       Instances.init();
       Fleet.init();
@@ -2799,7 +2820,7 @@ html,body{background:#f5f5f7;margin:0}
     // aggiorna solo "Last refreshed".
     function renderMonitorIfChanged(d){
       var key='';
-      try{ key=JSON.stringify([d.status, d.counts, d.rows, d.truncated, d.rowsShown, d.rowsMatched, d.offset, d.depsTruncated, d.schedule||null, !!S.scheduleBusy, S.monRefreshError||'']); }catch(eK){ key=''; }
+      try{ key=JSON.stringify([d.status, d.counts, d.rows, d.truncated, d.rowsShown, d.rowsMatched, d.offset, d.depsTruncated, d.schedule||null, !!S.scheduleBusy, S.monRefreshError||'', d.suite||null, !!S.launching]); }catch(eK){ key=''; }
       if(key && key===S.monKey){ S.monData.checkedAt=d.checkedAt; paintMonRefresh(); return; }
       S.monKey=key;
       renderMonitor(d);
@@ -2944,6 +2965,7 @@ html,body{background:#f5f5f7;margin:0}
         + notice
         + checkError
         + Schedule.bannerHtml(d)
+        + Suites.bannerHtml(d)
         + (c.scheduled?'<div class="kpi-grid npu-kpi3">':'<div class="kpi-grid">')
         + Home.kpi('Total', c.total||0, S.monFilter?'in this batch &#8226; clear filter':'in this batch','','__all__')
         + (c.scheduled ? Home.kpi('Scheduled', c.scheduled, 'waiting for the start time','', 'scheduled') : '')
@@ -3021,6 +3043,7 @@ html,body{background:#f5f5f7;margin:0}
         }
         if(closest(e,'#mon-resched')){ Schedule.reschedule(); return; }
         if(closest(e,'#mon-unsched')){ Schedule.cancel(); return; }
+        if(closest(e,'#mon-suite-launch')){ Suites.launchFromMonitor(); return; }
         if((b=closest(e,'#mon-onlyfailed'))){ applyMonFilter('failed'); return; }
         if((b=closest(e,'[data-win]'))){ moveMonWindow(b.getAttribute('data-win')); return; }
         if((b=closest(e,'#mon-showall-rows'))){ setMonFilter('__all__'); return; }
@@ -3555,6 +3578,355 @@ html,body{background:#f5f5f7;margin:0}
 
 
 
+  // ---- Suites: aggiornamento di un membro di una suite (SU1-SU4, decisioni T e U). ----
+  // Una sola POST di installazione per piano, mai ripetuta (decisioni C, M). In locale
+  // la POST la fa il browser con il corpo del server (decisione A), in remoto il server.
+  Suites = (function(){
+    var $=Render.$, plural=Render.plural; var ajax=Api.ajax; var h=Render.h, raw=Render.raw;
+
+    var FETCH_TIMEOUT_MS=60000, FIND_TRIES=3, FIND_WAIT_MS=5000;
+    var BATCH_URL='/api/sn_cicd/app/batch/install';
+    // Stati HTTP con cui la piattaforma ha sicuramente rifiutato la richiesta
+    // (stessa lista del server, NPUInstallLog.REJECTED_HTTP).
+    var REJECTED={ '400':1, '404':1, '405':1, '409':1, '429':1 };
+    var HTML_RE=/\x3c(!doctype|html|head|body)/i;
+    var STATES=[['update','Update available','queued'], ['current','Current','complete'], ['notInstalled','Not installed','cancelled'],
+                ['blocked','Blocked','failed'], ['unavailable','Unavailable','partial']];
+    var list=null, error='', open='', filter='update', notice=null, busy='', reviewing='', seq=0;
+
+    function reset(){
+      seq++; list=null; error=''; open=''; filter='update'; notice=null; busy=''; reviewing='';
+      var box=$('su-body'); if(box){ box.innerHTML=''; }
+    }
+
+    function load(){
+      var mine=++seq; list=null; error=''; render();
+      ajax('getSuites', {}, function(e,d){
+        if(mine!==seq){ return; }
+        if(e || !d){ error='The suites could not be read: '+(e||'no answer from the server'); list=[]; }
+        else { list=d.suites||[]; }
+        render();
+      });
+    }
+
+    function show(){
+      Router.showView('suites');
+      if(busy){ render(); } else { load(); }
+    }
+
+    // ---- elenco e dettaglio ----
+    function suiteById(id){ for(var i=0;i<(list||[]).length;i++){ if(list[i].configId===id){ return list[i]; } } return null; }
+    function countsText(c){
+      var out=[];
+      for(var i=0;i<STATES.length;i++){ if(c[STATES[i][0]]){ out.push(c[STATES[i][0]]+' '+STATES[i][1].toLowerCase()); } }
+      return out.join(' · ') || 'No applications';
+    }
+    function statePill(st){
+      for(var i=0;i<STATES.length;i++){ if(STATES[i][0]===st){ return h('<span class="pill pill-{}">{}</span>', raw(STATES[i][2]), STATES[i][1]); } }
+      return h('<span class="pill pill-pending">{}</span>', st);
+    }
+    function noticeHtml(){
+      var out='';
+      if(busy){ out+=h('<div class="alert npu-alert-info" role="status"><div class="spinner"></div><div>{}</div></div>', busy); }
+      if(notice){
+        out+=h('<div class="alert {}" role="status"><div>{}{}</div></div>',
+          raw(notice.cls==='danger'?'alert-danger':('npu-alert-'+notice.cls)), notice.text,
+          raw(notice.monitor?h(' <button class="link-btn" data-su="monitor">Open in Monitor</button>'):''));
+      }
+      return out;
+    }
+
+    function listHtml(){
+      var rows='';
+      for(var i=0;i<list.length;i++){
+        var s=list[i];
+        rows+=h('<tr><td class="col-name">{}</td><td class="col-ver">{}</td><td class="col-ver">{}</td><td class="npu-su-counts">{}</td><td>{}</td></tr>',
+          s.name, s.installedVersion||'—', s.version||'—', countsText(s.counts),
+          raw(s.configId?h('<button class="btn btn-secondary btn-sm" data-su="open" data-id="{}">View</button>', s.configId):''));
+      }
+      if(!rows){ return '<div class="empty">No suite is installed or compatible with this instance.</div>'; }
+      return h('<div class="card"><div class="tbl-wrap"><table><thead><tr><th>Suite</th><th>Installed version</th><th>Latest compatible</th><th>Applications</th><th></th></tr></thead>'
+        + '<tbody>{}</tbody></table></div></div>', raw(rows));
+    }
+
+    function detailHtml(s){
+      var chips='', i;
+      for(i=0;i<STATES.length;i++){
+        var k=STATES[i][0];
+        chips+=h('<button class="npu-su-chip{}" data-su="filter" data-state="{}" aria-pressed="{}">{} ({})</button>',
+          filter===k?' current':'', raw(k), raw(filter===k?'true':'false'), STATES[i][1], raw(s.counts[k]||0));
+      }
+      var members=(s.members||[]).filter(function(m){ return m.status===filter; });
+      var pg=Render.paginate(members, 'su'), rows='';
+      var off=(!!busy || !!reviewing || !!S.launching);
+      for(i=0;i<pg.rows.length;i++){
+        var m=pg.rows[i];
+        rows+=h('<tr><td class="col-name">{}</td><td class="col-scope">{}</td><td class="col-ver">{}</td><td>{}</td><td>{}</td></tr>',
+          m.name, m.scope,
+          raw(m.status==='update'?Render.verCell(m.current, m.target):h('{}', m.current||m.target)),
+          raw(statePill(m.status)),
+          raw(m.status==='update'?h('<button class="btn btn-primary btn-sm" data-su="review" data-scope="{}"{}>{}</button>',
+            m.scope, raw(off?' disabled':''), reviewing===m.scope?'Loading plan…':'Review update'):''));
+      }
+      if(!rows){ rows='<tr><td colspan="5" class="empty">No applications in this state.</td></tr>'; }
+      return h('<button class="link-btn" data-su="back">&#8592; All suites</button>'
+        + '<div class="npu-su-title">{} {}</div>'
+        + '<div class="npu-su-chips">{}</div>'
+        + '<div class="card"><div class="tbl-wrap"><table><thead><tr><th>Application</th><th>Scope</th><th>Version</th><th>State</th><th></th></tr></thead>'
+        + '<tbody>{}</tbody></table></div>{}</div>', s.name, s.version, raw(chips), raw(rows), raw(Render.pagerHtml('su', pg)));
+    }
+
+    function render(){
+      var box=$('su-body'); if(!box){ return; }
+      var body;
+      if(list===null){ body='<div class="loading"><div class="spinner"></div> Loading suites&#8230;</div>'; }
+      else if(error){ body=h('<div class="alert alert-danger" role="alert"><div>{}</div></div>', error); }
+      else {
+        var s=open?suiteById(open):null;
+        if(!s){ open=''; }
+        body=(s?'':'<div class="info-box">A suite update installs one application of a suite with its dependencies. The installed version of a suite does not mean that every application in it is current.</div>')
+          + (s?detailHtml(s):listHtml());
+      }
+      box.innerHTML=h('{}{}', raw(noticeHtml()), raw(body));
+      if(open && list){ Render.wirePager('su-body', 'su', render); }
+    }
+
+    function onClick(e){
+      var b=e.target.closest?e.target.closest('[data-su]'):null;
+      if(!b || b.disabled){ return; }
+      var a=b.getAttribute('data-su');
+      if(a==='open'){ open=b.getAttribute('data-id'); filter='update'; Render.resetPage('su'); render(); }
+      else if(a==='back'){ open=''; render(); }
+      else if(a==='filter'){ filter=b.getAttribute('data-state'); Render.resetPage('su'); render(); }
+      else if(a==='review'){ review(open, b.getAttribute('data-scope')); }
+      else if(a==='monitor'){ Monitor.openMonitor((notice&&notice.batch)||''); }
+    }
+
+    // ---- piano ----
+    // Una POST JSON con la sessione dell'admin, senza ripetizioni. Esito:
+    // { kind:'ok'|'rejected'|'session'|'unknown', status, body, message }.
+    function post(url, body){
+      var ac=(typeof AbortController!=='undefined')?new AbortController():null;
+      var opts={ method:'POST', credentials:'same-origin', redirect:'manual', body:JSON.stringify(body),
+        headers:{ 'X-UserToken':(window.g_ck||''), 'Accept':'application/json', 'Content-Type':'application/json' } };
+      if(ac){ opts.signal=ac.signal; }
+      var tmo=setTimeout(function(){ if(ac){ try{ ac.abort(); }catch(eT){} } }, FETCH_TIMEOUT_MS);
+      function out(kind, status, b, message){ clearTimeout(tmo); return { kind:kind, status:status, body:b, message:message||'' }; }
+      return fetch(url, opts).then(function(resp){
+        var ct=''+((resp.headers && resp.headers.get && resp.headers.get('content-type'))||'');
+        if(resp.type==='opaqueredirect' || resp.status===401 || resp.status===403 || (resp.status>=300 && 400>resp.status)){ return out('session', resp.status); }
+        if(ct.toLowerCase().indexOf('json')===-1){
+          return resp.text().then(function(t){ return out(HTML_RE.test(''+t)?'session':'unknown', resp.status); },
+                                  function(){ return out('unknown', resp.status); });
+        }
+        return resp.json().then(function(b){
+          var msg=(b&&b.result&&b.result.error) || (b&&b.error&&(b.error.message||b.error.detail)) || '';
+          if(resp.status===200 || resp.status===201){ return out('ok', resp.status, b); }
+          return out(REJECTED[''+resp.status]?'rejected':'unknown', resp.status, b, msg);
+        }, function(){ return out('unknown', resp.status); });
+      }).catch(function(err){ return out('unknown', 0, null, (err&&err.message)||(''+err)); });
+    }
+
+    // Piano validato del membro: cb(errore, piano, rawPost). In locale la
+    // dependencies la chiede il browser e il server la controlla.
+    function fetchPlan(configId, scope, cb){
+      var q={ config_id:configId, app_scope:scope };
+      ajax('getSuitePlan', q, function(e,d){
+        if(e || !d){ cb(e||'no answer from the server'); return; }
+        if(!d.local){ cb(null, d, null); return; }
+        post(d.endpoint, d.request).then(function(r){
+          var result=r.body&&r.body.result;
+          if(r.kind==='session'){ cb('your session expired: reload the page and sign in again'); return; }
+          if(r.kind!=='ok' || !result){ cb('the platform did not return a plan'+(r.status?(' (HTTP '+r.status+')'):'')+(r.message?(': '+r.message):'')); return; }
+          var rawPlan=JSON.stringify(result);
+          ajax('checkSuitePlan', { config_id:configId, app_scope:scope, plan:rawPlan }, function(e2,d2){
+            if(e2 || !d2){ cb(e2||'no answer from the server'); return; }
+            cb(null, d2, rawPlan);
+          });
+        });
+      });
+    }
+
+    function review(configId, scope){
+      if(busy || reviewing || S.launching){ return; }
+      var gen=S.ctxGen;
+      reviewing=scope; notice=null; render();
+      fetchPlan(configId, scope, function(err, plan, rawPlan){
+        if(gen!==S.ctxGen){ return; }
+        reviewing='';
+        if(err){ notice={ cls:'danger', text:'The update plan could not be read: '+err+'.' }; render(); return; }
+        render();
+        // L'utente ha lasciato la scheda o ha gia' un dialog aperto: niente secondo dialog.
+        if(Router.activeView()!=='suites' || $('modal-back')){ return; }
+        confirmPlan(configId, scope, plan, rawPlan);
+      });
+    }
+
+    function planHtml(plan){
+      var rows='', i, out='';
+      for(i=0;i<(plan.packages||[]).length;i++){
+        var p=plan.packages[i];
+        rows+=h('<div class="impact-row"><span class="impact-name">{}. {}</span><span class="impact-ver">{} &#8594; {}</span></div>', raw(i+1), p.name, p.current, p.target);
+      }
+      if(rows){ out+=h('<h4>Installed by this update, in this order</h4><div class="npu-cf-rows">{}</div>', raw(rows)); }
+      rows='';
+      for(i=0;i<(plan.outside||[]).length;i++){
+        var o=plan.outside[i];
+        rows+=h('<div class="impact-row"><span class="impact-name">{} <span class="npu-inst-url">{}</span></span><span class="impact-ver">{} &#8594; {} or later</span></div>',
+          o.name, o.status==='will_be_installed'?'new install':'update', o.current||'not installed', o.min);
+      }
+      if(rows){ out+=h('<h4>Also required, outside the plan</h4><p>The platform marks these as changing too. The Monitor checks them by installed version.</p><div class="npu-cf-rows">{}</div>', raw(rows)); }
+      return h('<div class="npu-su-plan">{}</div>', raw(out));
+    }
+
+    function confirmPlan(configId, scope, plan, rawPlan){
+      var root=null, i;
+      for(i=0;i<(plan.packages||[]).length;i++){ if(plan.packages[i].scope===plan.rootScope){ root=plan.packages[i]; } }
+      var name=root?root.name:scope, n=(plan.packages||[]).length;
+      var target=S.ctx.id ? S.ctx.name : (S.info.instanceName||'this instance');
+      var reasons='';
+      for(i=0;i<(plan.reasons||[]).length;i++){ reasons+=h('<li>{}</li>', plan.reasons[i]); }
+      var body=plan.launchable
+        ? h('<strong>{}</strong> of <strong>{} {}</strong> on <strong>{}</strong>: {} {}, sent as one install request. It cannot be undone.{}',
+            name, plan.suiteName, plan.suiteVersion, target, raw(n), n===1?'application':'applications',
+            raw(S.ctx.id?' The install uses the <strong>service user</strong> of the credential alias, not your session.':''))
+        : h('This plan cannot be launched.');
+      Render.confirmModal({
+        title: plan.launchable?('Update '+name+'?'):(name+' cannot be updated'),
+        bodyHtml: body,
+        extraHtml: (reasons?h('<ul>{}</ul>', raw(reasons)):'')+planHtml(plan),
+        confirmLabel:'Update', cancelLabel:plan.launchable?'Cancel':'Close', wide:true,
+        noConfirm:!plan.launchable,
+        onConfirm:function(){ create(configId, scope, plan, rawPlan); }
+      });
+    }
+
+    // ---- creazione e lancio ----
+    function setBusy(text){
+      busy=text;
+      Launch.setLaunching(!!text);
+      render();
+    }
+
+    function create(configId, scope, plan, rawPlan){
+      if(S.launching){ return; }
+      var params={ config_id:configId, app_scope:scope, confirm:plan.key };
+      if(rawPlan){ params.plan=rawPlan; }
+      notice=null;
+      setBusy('Creating the suite batch…');
+      ajax('createSuiteBatch', params, function(e,d,env){
+        if(!env){
+          notice={ cls:'warn', text:'No answer while creating the batch: nothing was sent to install. If the batch shows in the Monitor, launch or cancel it there.', monitor:true };
+          setBusy(''); return;
+        }
+        if(e || !d || !d.batch){
+          var why=(d&&d.skipped||[]).map(function(x){ return (x.name||'(unknown application)')+': '+(x.reason||'refused'); }).join('; ');
+          notice={ cls:'danger', text:e+(why?(' '+why):'') };
+          setBusy('');
+          // Il piano e' cambiato: si mostra quello nuovo, da confermare di nuovo.
+          if(d && d.reason==='plan changed'){ review(configId, scope); }
+          return;
+        }
+        var batch=d.batch;
+        setBusy('Sending the install request…');
+        launchBatch(batch, function(res){
+          setBusy('');
+          if(res.ok){ notice=null; render(); Monitor.openMonitor(batch); return; }
+          notice={ cls:res.cls, text:res.text, monitor:true, batch:batch };
+          Render.announce(res.text);
+          render();
+        });
+      });
+    }
+
+    // Lancio di un batch di suite: cb({ ok, cls, text }). Mai due POST.
+    function launchBatch(batch, cb){
+      function done(ok, cls, text){ cb({ ok:!!ok, cls:cls||'info', text:text||'' }); }
+      var UNSURE='The install request could not be confirmed. It is not sent again: the Monitor checks it.';
+      if(S.ctx.id){
+        ajax('launchSuite', { batch:batch }, function(e,d,env){
+          if(!env){ done(false, 'warn', 'No answer from the server. '+UNSURE); return; }
+          if(env.ok && d && d.launched){ done(true); return; }
+          if(d && d.unverified){ done(false, 'warn', e); return; }
+          done(false, env.code==='conflict'?'warn':'danger', 'Not launched: '+e);
+        });
+        return;
+      }
+      ajax('claimSuite', { batch:batch }, function(e,c,env){
+        if(!env){ done(false, 'warn', 'No answer from the server: the install request was not sent. Check the batch in the Monitor.'); return; }
+        if(e || !c || !c.body){ done(false, env.code==='conflict'?'warn':'danger', 'Not launched: '+(e||'the server returned no request')); return; }
+        post(BATCH_URL, c.body).then(function(r){
+          if(r.kind==='session'){ failAll(batch, 'session_expired', function(){ done(false, 'danger', 'Not launched: your session expired. Reload the page, sign in and review the update again.'); }); return; }
+          if(r.kind==='rejected'){ failAll(batch, 'http_rejected', function(){ done(false, 'danger', 'The platform refused the install request (HTTP '+r.status+')'+(r.message?(': '+r.message):'.')); }); return; }
+          var links=r.body&&r.body.result&&r.body.result.links;
+          var planId=(r.kind==='ok' && links && links.results && links.results.id) || '';
+          if(!planId){ find(batch, FIND_TRIES, done, UNSURE); return; }
+          ajax('attachSuitePlan', { batch:batch, plan_id:planId }, function(e2,a){
+            if(!e2 && a && a.attached===a.rows){ done(true); return; }
+            find(batch, FIND_TRIES, done, 'The install was accepted but could not be linked to every row of the batch. The Monitor checks it.');
+          });
+        });
+      });
+    }
+
+    // Rifiuto certo: le righe della suite si segnano fallite in una chiamata.
+    function failAll(batch, reason, then){
+      ajax('getBatchStatus', { batch:batch }, function(e,d){
+        var ids=((d&&d.rows)||[]).map(function(r){ return r.logSysId; });
+        if(e || !ids.length){ then(); return; }
+        ajax('failRows', { log_sys_ids:ids.join(','), reason:reason }, function(){ then(); });
+      });
+    }
+
+    // Risposta persa: il server cerca il piano col marcatore del batch.
+    function find(batch, left, done, message){
+      ajax('findSuiteLaunch', { batch:batch }, function(e,d){
+        if(!e && d && d.found){ done(true); return; }
+        if(left>1){ setTimeout(function(){ find(batch, left-1, done, message); }, FIND_WAIT_MS); return; }
+        done(false, 'warn', message);
+      });
+    }
+
+    // ---- Monitor ----
+    function bannerHtml(d){
+      var s=d.suite;
+      if(!s){ return ''; }
+      var pending=s.notLaunched && !S.launching;
+      return h('<div class="alert npu-alert-info npu-sch-banner" role="status"><div>Suite update: <strong>{}</strong>.{}</div>{}</div>',
+        s.name, pending?' This batch was created but not launched: launch it, or use Cancel queued.':'',
+        raw(pending?'<div class="npu-sch-actions"><button class="btn btn-primary btn-sm" id="mon-suite-launch">Launch suite update</button></div>':''));
+    }
+
+    function launchFromMonitor(){
+      var d=S.monData; if(!d || !d.suite || !d.suite.notLaunched || S.launching){ return; }
+      var batch=S.currentBatch, n=(d.counts&&d.counts.total)||0;
+      Render.confirmModal({
+        title:'Launch the suite update?',
+        body:n+' '+(n===1?'application':'applications')+' of '+d.suite.name+' will be sent as one install request. It cannot be undone.',
+        confirmLabel:'Launch', cancelLabel:'Not now', opener:$('mon-suite-launch'),
+        onConfirm:function(){
+          if(S.launching){ return; }
+          Launch.setLaunching(true);
+          S.monNotice={ cls:'info', text:'Sending the install request…' }; S.monKey=''; Monitor.startMonitorPolling();
+          launchBatch(batch, function(res){
+            Launch.setLaunching(false);
+            if(batch!==S.currentBatch){ return; }
+            S.monNotice=res.ok?null:{ cls:res.cls, text:res.text };
+            Render.announce(res.ok?'Suite update launched.':res.text);
+            S.monKey=''; Monitor.startMonitorPolling();
+          });
+        }
+      });
+    }
+
+    function init(){
+      $('tab-suites').onclick=show;
+      $('su-body').onclick=onClick;
+    }
+
+    return { init:init, load:load, reset:reset, bannerHtml:bannerHtml, launchFromMonitor:launchFromMonitor };
+  })();
+
   // ---- Context: l'unico punto che cambia l'istanza su cui lavora la pagina (R10). ----
   Context = (function(){
     var $=Render.$; var h=Render.h, raw=Render.raw;
@@ -3580,6 +3952,7 @@ html,body{background:#f5f5f7;margin:0}
       S.queue=null; S.queueHome=null; S.queueHomeError=''; S.queueResult=null; S.syncView=null; S.syncGaveUp=false;
       ['wizard1-body','sel-table','launch-body'].forEach(function(x){ var el=$(x); if(el){ el.innerHTML=''; } });
       Monitor.reset();
+      Suites.reset();
       paint();
       Router.showView('home');
       Router.refresh();
