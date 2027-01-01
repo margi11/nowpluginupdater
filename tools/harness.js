@@ -5727,6 +5727,12 @@ test('5 RO UI: the Api reads canWrite from every answer and hides the write cont
     x.sent[0].reply(JSON.stringify({ ok: true, code: 'ok', error: '', data: { a: 1 }, apiVersion: '2.0.0', canWrite: false }));
     eq(x.S.canWrite, false); eq(r.a, 1);
 });
+test('5 RO UI: every Add instance entry point is a hidden write control (Home, Fleet, Instances)', function() {
+    var code = uiSrc.slice(uiSrc.indexOf('<script>'));
+    var wc = code.slice(code.indexOf('var WRITE_CONTROLS='), code.indexOf('];', code.indexOf('var WRITE_CONTROLS=')));
+    ['#home-add', '#fleet-add', '#inst-add'].forEach(function(id) { ok(wc.indexOf("'" + id + "'") >= 0, id); });
+    ok(/id="inst-add" href="\{\}-1"/.test(code), 'the Instances link has the id');
+});
 test('5 RF UI: Launch and Schedule send relaunch_of; a new Wizard entry drops it', function() {
     var code = uiSrc.slice(uiSrc.indexOf('<script>'));
     ok(/else if\(relaunchKeyFor\(apps\)\)\{ params\.relaunch_of=relaunchKeyFor\(apps\); \}/.test(code), 'launch');
