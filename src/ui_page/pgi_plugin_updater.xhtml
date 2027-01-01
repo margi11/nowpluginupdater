@@ -12,8 +12,10 @@
    UNICA ECCEZIONE (v1.6.5): html/body vanno tinti fuori da #app. Il contenitore
    della UI Page non copre la viewport quando il contenuto e' corto, e sotto #app
    restava una banda bianca. Il valore e' ripetuto letteralmente perche' --bg e'
-   dichiarato su #app e non e' visibile da body: se cambi --bg, cambia anche qui. */
+   dichiarato su #app e non e' visibile da body: se cambi --bg, cambia anche qui.
+   2.0 (UX-R2): segue il tema; il valore scuro ripete il --bg scuro piu' sotto. */
 html,body{background:#f5f5f7;margin:0}
+@media (prefers-color-scheme:dark){html,body{background:#161618;color-scheme:dark}}
 #app{
   --bg:#f5f5f7; --surface:#ffffff; --surface-2:#fbfbfd; --border:#e8e8ed; --border-2:#d2d2d7;
   --text:#1d1d1f; --text-2:#6e6e73; --text-3:#a1a1a6;
@@ -22,6 +24,20 @@ html,body{background:#f5f5f7;margin:0}
   --r-sm:8px; --r-md:12px; --r-lg:18px; --r-pill:980px;
   --sh-sm:0 1px 2px rgba(0,0,0,.04),0 4px 14px rgba(0,0,0,.05);
   --sh-md:0 6px 20px rgba(0,0,0,.07),0 14px 36px rgba(0,0,0,.06);
+  /* 2.0 (UX-R2): token semantici. Nessun colore letterale nelle regole sotto:
+     il tema scuro ridefinisce solo questi valori (blocco in fondo). */
+  --on-accent:#fff; --on-accent-dim:rgba(255,255,255,.45); --accent-fill:#0071e3; --accent-fill-h:#0077ed;
+  --accent-tint:rgba(0,113,227,.12); --accent-glow:rgba(0,113,227,.32);
+  --nav-bg:rgba(251,251,253,.8); --seg-bg:rgba(0,0,0,.045); --seg-on:#ffffff; --seg-sh:0 1px 3px rgba(0,0,0,.12);
+  --track:rgba(0,0,0,.07); --backdrop:rgba(0,0,0,.32);
+  --banner-a:#1d1d1f; --banner-b:#3a3a3c; --banner-text:#fff;
+  --neutral-soft:rgba(110,110,115,.11);
+  --success-fg:#1a8c37; --success-ink:#1a6e2e; --success-soft:rgba(52,199,89,.15); --success-wash:rgba(52,199,89,.10);
+  --warning-fg:#bf7e00; --warning-ink:#8a5a00; --warning-soft:rgba(255,159,10,.15); --warning-wash:rgba(255,159,10,.12);
+  --danger-fg:#d0021b; --danger-ink:#a51200; --danger-soft:rgba(255,59,48,.13); --danger-wash:rgba(255,59,48,.08);
+  --danger-h:#e0281e; --danger-ring:rgba(255,59,48,.35);
+  --indigo-fg:#4b49b8; --indigo-soft:rgba(88,86,214,.13);
+  color-scheme:light;
   --font:-apple-system,BlinkMacSystemFont,'SF Pro Display','SF Pro Text','Segoe UI',Helvetica,Arial,sans-serif;
   background:var(--bg);color:var(--text);font-family:var(--font);font-size:14px;line-height:1.47;
   -webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;
@@ -31,18 +47,18 @@ html,body{background:#f5f5f7;margin:0}
 #app .view{display:none}
 #app .view.active{display:block;animation:npu-fade .25s ease}
 @keyframes npu-fade{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
-#app .nav{background:rgba(251,251,253,.8);backdrop-filter:saturate(180%) blur(20px);-webkit-backdrop-filter:saturate(180%) blur(20px);border-bottom:1px solid var(--border);padding:0 28px;display:flex;align-items:center;justify-content:space-between;height:56px;position:sticky;top:0;z-index:100}
+#app .nav{background:var(--nav-bg);backdrop-filter:saturate(180%) blur(20px);-webkit-backdrop-filter:saturate(180%) blur(20px);border-bottom:1px solid var(--border);padding:0 28px;display:flex;align-items:center;justify-content:space-between;height:56px;position:sticky;top:0;z-index:100}
 #app .nav-brand{display:flex;align-items:center;gap:10px;font-weight:600;font-size:15px;letter-spacing:-.01em;color:var(--text)}
-#app .nav-tabs{display:flex;gap:2px;background:rgba(0,0,0,.045);padding:3px;border-radius:var(--r-pill)}
+#app .nav-tabs{display:flex;gap:2px;background:var(--seg-bg);padding:3px;border-radius:var(--r-pill)}
 #app .nav-tab{padding:6px 16px;border-radius:var(--r-pill);border:none;background:transparent;font:inherit;font-size:13px;font-weight:500;color:var(--text-2);cursor:pointer;transition:color .2s,background .2s,box-shadow .2s}
 #app .nav-tab:hover{color:var(--text)}
 #app .nav-tab:disabled{opacity:.45;cursor:not-allowed}
-#app .nav-tab.active{background:var(--surface);color:var(--text);box-shadow:0 1px 3px rgba(0,0,0,.12)}
+#app .nav-tab.active{background:var(--seg-on);color:var(--text);box-shadow:var(--seg-sh)}
 #app .nav-actions{display:flex;gap:8px}
 #app .content{flex:1;padding:36px 28px;max-width:1120px;margin:0 auto;width:100%}
 #app .btn{display:inline-flex;align-items:center;gap:8px;padding:9px 18px;border-radius:var(--r-pill);border:none;font:inherit;font-size:13px;font-weight:500;cursor:pointer;transition:all .2s;white-space:nowrap}
-#app .btn-primary{background:var(--accent);color:#fff}
-#app .btn-primary:hover{background:var(--accent-h);transform:translateY(-1px);box-shadow:0 4px 14px rgba(0,113,227,.32)}
+#app .btn-primary{background:var(--accent-fill);color:var(--on-accent)}
+#app .btn-primary:hover{background:var(--accent-fill-h);transform:translateY(-1px);box-shadow:0 4px 14px var(--accent-glow)}
 #app .btn-secondary{background:var(--surface);color:var(--text);box-shadow:inset 0 0 0 1px var(--border-2)}
 #app .btn-secondary:hover{box-shadow:inset 0 0 0 1px var(--text-3)}
 #app .btn-ghost{background:transparent;color:var(--accent)}
@@ -62,7 +78,7 @@ html,body{background:#f5f5f7;margin:0}
 #app .kpi.accent .kpi-value{color:var(--accent)}
 #app .kpi.success .kpi-value{color:var(--success)}
 #app .kpi.warning .kpi-value{color:var(--warning)}
-#app .version-banner{background:linear-gradient(135deg,#1d1d1f 0%,#3a3a3c 100%);border-radius:var(--r-lg);padding:24px 28px;color:#fff;margin-bottom:24px;box-shadow:var(--sh-sm)}
+#app .version-banner{background:linear-gradient(135deg,var(--banner-a) 0%,var(--banner-b) 100%);border-radius:var(--r-lg);padding:24px 28px;color:var(--banner-text);margin-bottom:24px;box-shadow:var(--sh-sm)}
 #app .version-label{font-size:26px;font-weight:700;letter-spacing:-.02em}
 #app .meta-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px 28px;margin-top:18px}
 #app .meta-k{font-size:10px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;opacity:.55;margin-bottom:3px}
@@ -88,13 +104,13 @@ html,body{background:#f5f5f7;margin:0}
 #app .col-ver .latest{color:var(--accent);font-weight:600}
 #app .pill{display:inline-flex;align-items:center;gap:6px;padding:4px 11px;border-radius:var(--r-pill);font-size:11px;font-weight:600;text-transform:capitalize}
 #app .pill::before{content:'';width:6px;height:6px;border-radius:50%;background:currentColor}
-#app .pill-pending{background:rgba(110,110,115,.1);color:var(--text-2)}
-#app .pill-running{background:rgba(255,159,10,.14);color:#bf7e00}
-#app .pill-complete{background:rgba(52,199,89,.15);color:#1a8c37}
-#app .pill-failed{background:rgba(255,59,48,.13);color:#d0021b}
-#app .pill-queued{background:rgba(0,113,227,.12);color:var(--accent)}
-#app .pill-installing{background:rgba(255,159,10,.16);color:#bf7e00}
-#app .pill-scheduled{background:rgba(88,86,214,.13);color:#4b49b8}
+#app .pill-pending{background:var(--neutral-soft);color:var(--text-2)}
+#app .pill-running{background:var(--warning-soft);color:var(--warning-fg)}
+#app .pill-complete{background:var(--success-soft);color:var(--success-fg)}
+#app .pill-failed{background:var(--danger-soft);color:var(--danger-fg)}
+#app .pill-queued{background:var(--accent-tint);color:var(--accent)}
+#app .pill-installing{background:var(--warning-soft);color:var(--warning-fg)}
+#app .pill-scheduled{background:var(--indigo-soft);color:var(--indigo-fg)}
 /* 2.0 (4.4): installazioni programmate */
 #app .npu-sch-mode{display:flex;gap:18px;margin:12px 0 4px;font-size:13px;color:var(--text)}
 #app .npu-sch-mode label{display:flex;align-items:center;gap:6px;cursor:pointer}
@@ -104,7 +120,7 @@ html,body{background:#f5f5f7;margin:0}
 #app .npu-sch-zone{font-weight:400;color:var(--text-3)}
 #app .npu-sch-hint{width:100%;font-size:12px;color:var(--text-3)}
 #app .npu-sch-hint:empty,#app .npu-sch-warn:empty{display:none}
-#app .npu-sch-warn{width:100%;font-size:12px;color:#8a5a00}
+#app .npu-sch-warn{width:100%;font-size:12px;color:var(--warning-ink)}
 #app .npu-sch-banner{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
 #app .npu-sch-actions{display:flex;gap:8px}
 #app .npu-sch-list{margin-bottom:16px}
@@ -112,7 +128,7 @@ html,body{background:#f5f5f7;margin:0}
 #app .npu-sch-title{padding:14px 16px 6px;font-size:14px;font-weight:600}
 #app .npu-sch-skipped{padding:16px 20px;font-size:13px}
 #app .npu-sch-skipped ul{padding-left:20px}
-#app .prog-wrap{height:6px;background:rgba(0,0,0,.07);border-radius:3px;overflow:hidden;margin-top:6px}
+#app .prog-wrap{height:6px;background:var(--track);border-radius:3px;overflow:hidden;margin-top:6px}
 #app .prog-bar{height:100%;background:var(--accent);border-radius:3px;transition:width .5s ease}
 #app .prog-bar.success{background:var(--success)}
 #app .prog-bar.failed{background:var(--danger)}
@@ -122,8 +138,8 @@ html,body{background:#f5f5f7;margin:0}
 #app .wstep.active{color:var(--accent)}
 #app .wstep.done{color:var(--success)}
 #app .wstep-num{width:26px;height:26px;border-radius:50%;border:2px solid currentColor;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;flex-shrink:0}
-#app .wstep.active .wstep-num{background:var(--accent);border-color:var(--accent);color:#fff}
-#app .wstep.done .wstep-num{background:var(--success);border-color:var(--success);color:#fff}
+#app .wstep.active .wstep-num{background:var(--accent-fill);border-color:var(--accent-fill);color:var(--on-accent)}
+#app .wstep.done .wstep-num{background:var(--success);border-color:var(--success);color:var(--on-accent)}
 #app .wstep-divider{flex:1;height:2px;background:var(--border);margin:0 14px;border-radius:1px}
 #app .section-title{font-size:24px;font-weight:700;letter-spacing:-.02em;color:var(--text);margin-bottom:20px}
 #app .empty{text-align:center;padding:48px;color:var(--text-3);font-size:14px}
@@ -131,7 +147,7 @@ html,body{background:#f5f5f7;margin:0}
 #app .search{padding:9px 14px;border:1px solid var(--border-2);border-radius:var(--r-sm);font:inherit;font-size:13px;background:var(--surface);color:var(--text);min-width:220px;outline:none;transition:border .15s,box-shadow .15s}
 #app .search:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
 #app select.search{min-width:200px}
-#app .count-badge{background:var(--accent);color:#fff;border-radius:var(--r-pill);padding:4px 12px;font-size:12px;font-weight:600}
+#app .count-badge{background:var(--accent-fill);color:var(--on-accent);border-radius:var(--r-pill);padding:4px 12px;font-size:12px;font-weight:600}
 #app .actions-bar{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-bottom:16px}
 #app .info-box{background:var(--accent-soft);border-radius:var(--r-md);padding:14px 18px;font-size:13px;color:var(--text-2);margin-bottom:20px;line-height:1.5}
 #app .loading{display:flex;align-items:center;gap:12px;color:var(--text-2);font-size:13px;padding:48px;justify-content:center}
@@ -143,9 +159,9 @@ html,body{background:#f5f5f7;margin:0}
 #app .guide-section li{margin-bottom:8px}
 #app .guide-section code{font-family:ui-monospace,'SF Mono',monospace;font-size:12px;background:var(--bg);border-radius:5px;padding:2px 6px;color:var(--text)}
 #app .alert{display:flex;align-items:flex-start;gap:12px;padding:14px 16px;border-radius:var(--r-md);font-size:13px;margin-bottom:16px}
-#app .alert-danger{background:rgba(255,59,48,.08);color:#a51200}
+#app .alert-danger{background:var(--danger-wash);color:var(--danger-ink)}
 /* 2.0 (AR5) — server aggiornato mentre la pagina era aperta */
-#app .npu-reload{display:flex;align-items:center;gap:12px;padding:12px 16px;margin:12px 24px 0;border-radius:var(--r-md);font-size:13px;background:rgba(255,149,0,.10);color:#8a4b00}
+#app .npu-reload{display:flex;align-items:center;gap:12px;padding:12px 16px;margin:12px 24px 0;border-radius:var(--r-md);font-size:13px;background:var(--warning-wash);color:var(--warning-ink)}
 #app .npu-reload button{margin-left:auto}
 #app .mt16{margin-top:16px}
 #app .row-gap{display:flex;gap:12px;flex-wrap:wrap}
@@ -173,7 +189,7 @@ html,body{background:#f5f5f7;margin:0}
 #app .npu-pg{min-width:30px;height:30px;padding:0 8px;border:1px solid var(--border-2);border-radius:var(--r-sm);background:var(--surface);font:inherit;font-size:12px;font-weight:500;color:var(--text);cursor:pointer;transition:background .15s,border-color .15s,color .15s}
 #app .npu-pg:hover:not(:disabled){background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
 #app .npu-pg:disabled{opacity:.4;cursor:default}
-#app .npu-pg.current{background:var(--accent);border-color:var(--accent);color:#fff;cursor:default}
+#app .npu-pg.current{background:var(--accent-fill);border-color:var(--accent-fill);color:var(--on-accent);cursor:default}
 #app .npu-pg-gap{min-width:18px;text-align:center;font-size:12px;color:var(--text-3);user-select:none}
 /* KPI attivo come filtro (v1.6.5): lo stato va letto a colpo d'occhio, perche'
    una tabella filtrata senza indicazione visiva sembra una tabella incompleta. */
@@ -184,13 +200,13 @@ html,body{background:#f5f5f7;margin:0}
 #app .link-btn:hover{color:var(--accent-h)}
 
 /* --- Status pill: icona oltre al colore (leggibilità senza distinguere i colori) --- */
-#app .pill-cancelled{background:rgba(110,110,115,.12);color:var(--text-2)}
-#app .pill-partial{background:rgba(255,159,10,.16);color:#bf7e00}
+#app .pill-cancelled{background:var(--neutral-soft);color:var(--text-2)}
+#app .pill-partial{background:var(--warning-soft);color:var(--warning-fg)}
 #app .pill .pico{font-size:10px;font-weight:700;line-height:1}
 #app .pill.has-ico::before{display:none}
 
 /* --- Modal di conferma --- */
-#app .modal-back{position:fixed;inset:0;background:rgba(0,0,0,.32);z-index:200;display:flex;overflow-y:auto;padding:24px;animation:npu-fade .18s ease}
+#app .modal-back{position:fixed;inset:0;background:var(--backdrop);z-index:200;display:flex;overflow-y:auto;padding:24px;animation:npu-fade .18s ease}
 /* v1.7.1 - centrato con margin:auto, non con align-items: un dialog piu' alto della finestra
    (le due liste aperte) parte dall'alto e lo sfondo scorre, invece di tagliare titolo e pulsanti. */
 #app .modal-back .npu-modal{margin:auto}
@@ -198,8 +214,8 @@ html,body{background:#f5f5f7;margin:0}
 #app .npu-modal h3{font-size:18px;font-weight:600;letter-spacing:-.01em;margin-bottom:10px}
 #app .npu-modal p{font-size:14px;color:var(--text-2);line-height:1.55;margin-bottom:8px}
 #app .npu-modal .modal-btns{display:flex;gap:10px;justify-content:flex-end;margin-top:22px}
-#app .btn-danger{background:var(--danger);color:#fff}
-#app .btn-danger:hover{background:#e0281e}
+#app .btn-danger{background:var(--danger);color:var(--on-accent)}
+#app .btn-danger:hover{background:var(--danger-h)}
 
 /* --- Riga espandibile con il motivo del fallimento ------------------------
    Il messaggio della piattaforma può essere lungo: comprimerlo in una colonna
@@ -208,10 +224,10 @@ html,body{background:#f5f5f7;margin:0}
 #app .why-btn{
   display:inline-flex;align-items:center;justify-content:center;gap:5px;
   width:auto;padding:3px 9px;border:none;border-radius:var(--r-pill);
-  background:rgba(255,59,48,.10);color:#c0281b;
+  background:var(--danger-wash);color:var(--danger-fg);
   font:inherit;font-size:11px;font-weight:600;cursor:pointer;transition:background .15s;
 }
-#app .why-btn:hover{background:rgba(255,59,48,.18)}
+#app .why-btn:hover{background:var(--danger-soft)}
 #app .why-btn .chev{font-size:9px;transition:transform .2s}
 #app .why-btn[aria-expanded="true"] .chev{transform:rotate(180deg)}
 #app tr.why-row td{background:var(--surface-2);padding:0;border-bottom:1px solid var(--border)}
@@ -231,9 +247,9 @@ html,body{background:#f5f5f7;margin:0}
 
 /* --- Riepilogo di fine batch --- */
 #app .summary{display:flex;align-items:flex-start;gap:14px;padding:18px 22px;border-radius:var(--r-lg);margin-bottom:20px;box-shadow:var(--sh-sm)}
-#app .summary-ok{background:rgba(52,199,89,.10)}
-#app .summary-warn{background:rgba(255,159,10,.12)}
-#app .summary-bad{background:rgba(255,59,48,.09)}
+#app .summary-ok{background:var(--success-wash)}
+#app .summary-warn{background:var(--warning-wash)}
+#app .summary-bad{background:var(--danger-wash)}
 #app .summary-ico{font-size:22px;line-height:1;flex-shrink:0}
 #app .summary-title{font-size:15px;font-weight:600;color:var(--text);margin-bottom:4px}
 #app .summary-text{font-size:13px;color:var(--text-2);line-height:1.5}
@@ -254,14 +270,14 @@ html,body{background:#f5f5f7;margin:0}
    certainty (see PluginUpdaterAjax.getUpdateImpact). */
 #app .impact-list{margin-top:12px;display:none}
 #app .impact-list.open{display:block}
-#app .impact-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 0;border-top:1px solid rgba(0,113,227,.12);font-size:12px}
+#app .impact-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 0;border-top:1px solid var(--accent-tint);font-size:12px}
 #app .impact-row:first-child{border-top:none}
 #app .impact-name{font-weight:500;color:var(--text)}
 #app .impact-ver{font-family:ui-monospace,'SF Mono',monospace;color:var(--text-2);white-space:nowrap}
 #app .npu-demo-head{display:inline-flex;align-items:center;gap:6px;font-weight:inherit;white-space:nowrap}
 #app .npu-demo-badge{background:var(--accent-soft);color:var(--accent);font-size:9px;font-weight:600;padding:2px 7px;border-radius:var(--r-pill);margin-left:6px;white-space:nowrap}
 #app .npu-demo-none{color:var(--text-3);font-size:12px}
-#app .badge-hidden{background:rgba(110,110,115,.12);color:var(--text-2);font-size:9px;font-weight:600;padding:2px 7px;border-radius:var(--r-pill);margin-left:6px;white-space:nowrap}
+#app .badge-hidden{background:var(--neutral-soft);color:var(--text-2);font-size:9px;font-weight:600;padding:2px 7px;border-radius:var(--r-pill);margin-left:6px;white-space:nowrap}
 #app .tree-btn{display:inline-flex;align-items:center;gap:4px;background:none;border:none;font:inherit;font-size:11px;font-weight:500;color:var(--accent);cursor:pointer;padding:0}
 #app .tree-btn .chev{font-size:8px;transition:transform .2s}
 #app .tree-btn[aria-expanded="true"] .chev{transform:rotate(180deg)}
@@ -273,8 +289,8 @@ html,body{background:#f5f5f7;margin:0}
 /* v1.7.1 - scorrono solo le righe; il pager resta sotto, sempre visibile. Il margine a destra
    tiene la scrollbar (overlay su macOS) fuori dalle versioni e dai pulsanti. */
 #app .npu-cf-rows{max-height:220px;overflow-y:auto;padding-right:12px;scrollbar-gutter:stable}
-#app .npu-pager-compact{padding:10px 0 2px;background:transparent;border-top:1px solid rgba(0,113,227,.12);margin-top:4px}
-#app .npu-btn-spin{width:12px;height:12px;border-width:2px;border-color:rgba(255,255,255,.45);border-top-color:#fff}
+#app .npu-pager-compact{padding:10px 0 2px;background:transparent;border-top:1px solid var(--accent-tint);margin-top:4px}
+#app .npu-btn-spin{width:12px;height:12px;border-width:2px;border-color:var(--on-accent-dim);border-top-color:var(--on-accent)}
 
 /* --- Monitor: dependency rows (v1.6, §10.3) ---------------------------------
    Apps the platform actually installed alongside a batch row, read from
@@ -282,13 +298,13 @@ html,body{background:#f5f5f7;margin:0}
    "part of the row above", never mistaken for a row the admin picked. */
 #app tr.dep-row td{background:var(--surface-2)}
 #app tr.dep-row .col-name{padding-left:32px;font-weight:400;color:var(--text-2);font-size:12.5px}
-#app .badge-dep{background:rgba(0,113,227,.10);color:var(--accent);font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;padding:2px 7px;border-radius:var(--r-pill);margin-right:8px;white-space:nowrap}
+#app .badge-dep{background:var(--accent-tint);color:var(--accent);font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;padding:2px 7px;border-radius:var(--r-pill);margin-right:8px;white-space:nowrap}
 
 /* --- Coda di installazione della piattaforma (v1.7.0) -----------------------
    Scheda in cima al Monitor: stato della coda condivisa da tutte le install
    (Application Manager, CICD, questa app). Lo stato lo decide il server. */
 #app .npu-qh{margin-bottom:20px}
-#app .npu-qh.npu-qh-blocked{box-shadow:0 0 0 1px rgba(255,59,48,.35),var(--sh-sm)}
+#app .npu-qh.npu-qh-blocked{box-shadow:0 0 0 1px var(--danger-ring),var(--sh-sm)}
 #app .npu-qh-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 #app .npu-qh-title{display:flex;align-items:center;gap:10px;font-size:15px;font-weight:600;color:var(--text);letter-spacing:-.01em}
 #app .npu-qh-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
@@ -296,14 +312,14 @@ html,body{background:#f5f5f7;margin:0}
 #app .npu-qh-text strong{color:var(--text)}
 #app .npu-qh-meta{font-size:12px;color:var(--text-3);margin-top:6px;line-height:1.5}
 #app .npu-qh-result{margin:14px 0 0}
-#app .pill-healthy{background:rgba(52,199,89,.15);color:#1a8c37}
-#app .pill-busy{background:rgba(255,159,10,.14);color:#bf7e00}
-#app .pill-blocked{background:rgba(255,59,48,.13);color:#d0021b}
-#app .pill-unavailable{background:rgba(110,110,115,.1);color:var(--text-2)}
-#app .npu-alert-ok{background:rgba(52,199,89,.10);color:#1a6e2e}
-#app .npu-alert-warn{background:rgba(255,159,10,.12);color:#8a5a00}
+#app .pill-healthy{background:var(--success-soft);color:var(--success-fg)}
+#app .pill-busy{background:var(--warning-soft);color:var(--warning-fg)}
+#app .pill-blocked{background:var(--danger-soft);color:var(--danger-fg)}
+#app .pill-unavailable{background:var(--neutral-soft);color:var(--text-2)}
+#app .npu-alert-ok{background:var(--success-wash);color:var(--success-ink)}
+#app .npu-alert-warn{background:var(--warning-wash);color:var(--warning-ink)}
 #app .npu-alert-info{background:var(--accent-soft);color:var(--text-2)}
-#app .npu-refresh-warn{color:#8a5a00}
+#app .npu-refresh-warn{color:var(--warning-ink)}
 /* Dialog: elenco delle modifiche e checkbox obbligatoria. Stanno fuori dal
    paragrafo del corpo: dentro un paragrafo il browser lo chiuderebbe prima della
    lista. ATTENZIONE: in questo blocco style niente parentesi angolari, nemmeno nei
@@ -336,16 +352,16 @@ html,body{background:#f5f5f7;margin:0}
 #app .npu-fc-name{background:none;border:none;padding:0;font:inherit;font-size:16px;font-weight:600;letter-spacing:-.01em;color:var(--text);text-align:left;cursor:pointer}
 #app .npu-fc-name:hover{color:var(--accent)}
 #app .npu-fc-sub{font-size:12px;color:var(--text-2)}
-#app .npu-fc-err{font-size:12px;color:#d0021b;background:rgba(255,59,48,.08);border-radius:8px;padding:8px 10px;overflow-wrap:anywhere}
+#app .npu-fc-err{font-size:12px;color:var(--danger-fg);background:var(--danger-wash);border-radius:8px;padding:8px 10px;overflow-wrap:anywhere}
 #app .npu-fc-big{font-size:34px;font-weight:700;letter-spacing:-.03em;line-height:1;margin-right:8px}
 #app .npu-fc-big.warning{color:var(--warning)}
 #app .npu-fc-list{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:13px;margin:0}
 #app .npu-fc-list dt{color:var(--text-3)}
 #app .npu-fc-list dd{margin:0;text-align:right}
 #app .npu-dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;background:var(--text-3)}
-#app .npu-dot-ok{background:#34c759}
-#app .npu-dot-busy{background:#ff9f0a}
-#app .npu-dot-bad{background:#ff3b30}
+#app .npu-dot-ok{background:var(--success)}
+#app .npu-dot-busy{background:var(--warning)}
+#app .npu-dot-bad{background:var(--danger)}
 #app .npu-fc-foot{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:auto;padding-top:10px;border-top:1px solid var(--border);font-size:12px;color:var(--text-3)}
 #app .npu-fleet-run{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 18px;border-bottom:1px solid var(--border);font-size:13px}
 #app .npu-fleet-run:last-child{border-bottom:none}
@@ -354,7 +370,7 @@ html,body{background:#f5f5f7;margin:0}
 #app .npu-mx-pick{display:inline-flex;align-items:center;gap:6px;font-size:13px}
 #app .npu-mx td{padding:10px 16px}
 #app .npu-mx-scope{font-size:11px;color:var(--text-3)}
-#app .npu-mx-upd{background:rgba(255,159,10,.12);font-weight:600}
+#app .npu-mx-upd{background:var(--warning-wash);font-weight:600}
 #app .npu-mx-none{color:var(--text-3)}
 #app .npu-mx-check{width:36px;padding-right:0}
 #app .npu-cf-inst{margin-bottom:14px}
@@ -371,11 +387,125 @@ html,body{background:#f5f5f7;margin:0}
 /* --- Suites (2.0, 4.8) --- */
 #app .npu-su-chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
 #app .npu-su-chip{padding:6px 13px;border:1px solid var(--border-2);border-radius:var(--r-pill);background:var(--surface);font:inherit;font-size:12px;font-weight:500;color:var(--text);cursor:pointer}
-#app .npu-su-chip.current{background:var(--accent);border-color:var(--accent);color:#fff}
+#app .npu-su-chip.current{background:var(--accent-fill);border-color:var(--accent-fill);color:var(--on-accent)}
 #app .npu-su-title{font-size:16px;font-weight:600;letter-spacing:-.01em;margin:12px 0}
 #app .npu-su-counts{font-size:12px;color:var(--text-2)}
 #app .npu-su-plan{margin:10px 0 0}
 #app .npu-su-plan h4{font-size:13px;font-weight:600;color:var(--text);margin:12px 0 2px}
+
+/* =====================================================
+   2.0 (UX-R2) — Tema scuro: segue prefers-color-scheme.
+   Ridefinisce solo i token; stesso spirito del tema chiaro
+   (grigi caldi, non nero puro). --accent serve per testo e link,
+   --accent-fill per i fondi pieni con testo bianco (contrasto AA).
+   Il tema scuro di Polaris non viene rilevato: punto aperto.
+   ===================================================== */
+@media (prefers-color-scheme:dark){
+  #app{
+    --bg:#161618; --surface:#1f1f22; --surface-2:#27272b; --border:#323237; --border-2:#48484e;
+    --text:#f5f5f7; --text-2:#aeaeb2; --text-3:#8a8a90;
+    --accent:#2997ff; --accent-h:#52adff; --accent-soft:rgba(41,151,255,.16);
+    --success:#30d158; --warning:#ff9f0a; --danger:#ff453a;
+    --sh-sm:0 0 0 1px rgba(255,255,255,.05),0 1px 2px rgba(0,0,0,.35),0 4px 14px rgba(0,0,0,.25);
+    --sh-md:0 0 0 1px rgba(255,255,255,.07),0 6px 20px rgba(0,0,0,.45),0 14px 36px rgba(0,0,0,.35);
+    --accent-tint:rgba(41,151,255,.2); --accent-glow:rgba(0,113,227,.5);
+    --nav-bg:rgba(31,31,34,.78); --seg-bg:rgba(255,255,255,.07); --seg-on:#3a3a3f; --seg-sh:0 1px 3px rgba(0,0,0,.45);
+    --track:rgba(255,255,255,.12); --backdrop:rgba(0,0,0,.6);
+    --banner-a:#2a2a2e; --banner-b:#3a3a3f;
+    --neutral-soft:rgba(142,142,147,.2);
+    --success-fg:#30d158; --success-ink:#7ee2a0; --success-soft:rgba(48,209,88,.18); --success-wash:rgba(48,209,88,.12);
+    --warning-fg:#ffb340; --warning-ink:#ffc46b; --warning-soft:rgba(255,159,10,.2); --warning-wash:rgba(255,159,10,.14);
+    --danger-fg:#ff6961; --danger-ink:#ff8e86; --danger-soft:rgba(255,69,58,.2); --danger-wash:rgba(255,69,58,.14);
+    --danger-h:#ff5b51; --danger-ring:rgba(255,69,58,.5);
+    --indigo-fg:#a9a7ff; --indigo-soft:rgba(94,92,230,.26);
+    color-scheme:dark;
+  }
+}
+
+/* =====================================================
+   2.0 (UX-R1) — Responsive: 1024, 768, 480 px.
+   La pagina vive in un iframe: le media query leggono la
+   larghezza dell'iframe (anche nel pannello laterale di Polaris).
+   Colonne secondarie nascoste: Scope a 768 (Discover, Select,
+   Launch, Monitor); Version a 480 (Monitor, Fleet run) e la
+   seconda colonna delle Suites a 480. Le tabelle restano
+   scorrevoli in orizzontale (tbl-wrap).
+   ===================================================== */
+@media (max-width:1024px){
+  #app .nav{padding:0 20px}
+  #app .nav-tab{padding:6px 12px}
+  #app .npu-ctx{padding:9px 20px}
+  #app .content{padding:30px 20px}
+  #app .kpi-grid{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+  #app .npu-fleet-grid{grid-template-columns:repeat(auto-fill,minmax(260px,1fr))}
+  #app th{padding:12px}
+  #app td{padding:12px}
+}
+@media (max-width:768px){
+  #app .nav{height:auto;flex-wrap:wrap;row-gap:8px;padding:10px 16px}
+  #app .nav-tabs{order:3;width:100%;overflow-x:auto;scrollbar-width:none}
+  #app .nav-tabs::-webkit-scrollbar{display:none}
+  #app .nav-tab{flex:1 0 auto;padding:6px 10px}
+  #app .npu-ctx{padding:8px 16px}
+  #app .content{padding:24px 16px}
+  #app .section-title{font-size:21px;margin-bottom:16px}
+  #app .kpi-grid{grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px}
+  #app .kpi{padding:16px 18px}
+  #app .kpi-value{font-size:30px}
+  #app .version-banner{padding:20px 22px}
+  #app .meta-grid{grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px 20px}
+  #app .npu-fleet-grid{grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:14px}
+  #app .wizard-steps{margin-bottom:24px}
+  #app .wstep-divider{margin:0 8px}
+  #app th{padding:10px}
+  #app td{padding:12px 10px}
+  #app .npu-mx td{padding:8px 10px}
+  #app .search{min-width:0;flex:1 1 180px}
+  #app select.search{min-width:0}
+  #app .npu-inst-msg{max-width:none}
+  #app .npu-modal{padding:22px 20px}
+  #app #wizard1-body thead th:nth-child(2),#app #wizard1-body td.col-scope,
+  #app #sel-table thead th:nth-child(3),#app #sel-table td.col-scope,
+  #app #launch-body thead th:nth-child(2),#app #launch-body td.col-scope,
+  #app #mon-body thead th:nth-child(2),#app #mon-body td.col-scope{display:none}
+}
+@media (max-width:480px){
+  #app .nav{padding:8px 12px}
+  #app .nav-brand{font-size:14px}
+  #app .nav-tab{padding:6px 9px;font-size:12px}
+  #app .npu-ctx{padding:8px 12px;font-size:12px}
+  #app .npu-ctx .btn{margin-left:0}
+  #app .content{padding:18px 12px}
+  #app .section-title{font-size:19px}
+  #app .kpi-grid,#app .kpi-grid.npu-kpi3{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  #app .kpi{padding:14px 16px}
+  #app .kpi-value{font-size:26px}
+  #app .version-banner{padding:18px}
+  #app .version-label{font-size:21px}
+  #app .npu-fleet-grid{grid-template-columns:minmax(0,1fr)}
+  #app .npu-fc{padding:16px 18px}
+  #app .npu-fc-big{font-size:28px}
+  #app .card-body{padding:18px}
+  #app .btn{padding:8px 14px}
+  #app .btn-sm{padding:5px 11px}
+  #app .filter-bar .search{flex:1 1 100%}
+  #app .wstep{font-size:12px;gap:6px}
+  #app .wstep-num{width:22px;height:22px;font-size:11px}
+  #app .wstep-divider{margin:0 6px}
+  #app table{font-size:12px}
+  #app th{padding:9px 8px}
+  #app td{padding:10px 8px}
+  #app .col-ver{white-space:normal}
+  #app .npu-pager{padding:10px 12px;gap:10px}
+  #app .modal-back{padding:12px}
+  #app .npu-modal{padding:20px 16px}
+  #app .npu-modal .modal-btns{flex-wrap:wrap}
+  #app .npu-reload{margin:10px 12px 0}
+  #app .summary{padding:14px 16px}
+  #app #mon-body thead th:nth-child(3),#app #mon-body td.col-ver,
+  #app #fr-body thead th:nth-child(2),#app #fr-body td.col-ver,
+  #app #su-body thead th:nth-child(2),#app #su-body tbody td:nth-child(2){display:none}
+}
 </style>
 <div id="app">
   <div id="mon-live" class="sr-only" role="status" aria-live="polite"></div>
