@@ -751,6 +751,7 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
         var verifyCache = this.loadVersions(this._log().appIdsOf(rows));
         var res = { cancelled: 0, alreadyQueued: 0, alreadyStarted: 0, installed: 0, failed: 0, launching: 0, changed: 0, stalePending: 0 };
         var nowMs = new GlideDateTime().getNumericValue(), who = '' + gs.getUserName();
+        var suite = rows.length ? this._log().suiteBatchSet([batch]).hasOwnProperty(batch) : false, found = {};
         for (var i = 0; i < rows.length; i++) {
             var r = rows[i];
             // Con un piano (schedulazione partita) l'installazione e' gia' sulla piattaforma.
@@ -761,6 +762,19 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
                 if (this._log().casRow(r, { u_status: 'complete', u_error_message: '', u_percent_complete: 100, u_completed_at: new GlideDateTime() })) { res.installed++; }
                 else { res.changed++; }
                 continue;
+            }
+            // Suite e demo data: la POST batch/install del browser non crea un worker
+            // per riga. Con il claim scaduto e senza piano (risposta persa) il piano
+            // si cerca dal marcatore prima di annullare; se la ricerca non riesce
+            // la riga non si tocca.
+            if (!r.pid && (suite || r.demo) && this._log().isClaim(r.msg)) {
+                var log = this._log(), marker = suite ? log.suiteMarker(batch) : log.LAUNCH_MARKER + r.id;
+                if (!found.hasOwnProperty(marker)) {
+                    try { found[marker] = this._sysId(this.adapter.findInstallPlan(marker)); }
+                    catch (e) { found[marker] = null; gs.warn('[PluginUpdater] cancelRemaining: the install plan of batch ' + batch + ' could not be searched: ' + e); }
+                }
+                if (found[marker] === null) { res.launching++; continue; }
+                if (found[marker]) { log._attachPlan(r, found[marker], '', true); res.alreadyQueued++; continue; }
             }
             var op = r.pid ? this.opState(r.pid, ops) : null;
             // Un'operazione Pending ferma da piu' di PENDING_STALE_HOURS

@@ -515,6 +515,15 @@ html,body{background:#f5f5f7;margin:0}
       <div class="section-title">How to Use Now Plugin Updater</div>
       <div class="card" style="padding:24px 28px">
         <div class="guide-section">
+          <h3>6 &#183; Suites</h3>
+          <ul>
+            <li>The&#160;<strong>Suites</strong>&#160;tab lists the application suites of the instance in view, with the latest compatible version and how many applications have an update, are current or are not installed.</li>
+            <li><strong>Review update</strong>&#160;shows what one application update would change before anything runs: the applications of the plan in install order, and any other application the platform marks as changing too. One application is updated at a time, and the update cannot be undone.</li>
+            <li>The Monitor shows the suite name and one row for each application of the plan and each outside dependency. An application is complete when its installed version reaches the target. On this instance a suite row can read&#160;<em>Queued</em>&#160;until then.</li>
+            <li>A suite batch that was created but never launched can be launched from the Monitor or removed with&#160;<strong>Cancel queued</strong>. Suite updates have no demo data and cannot be scheduled.</li>
+          </ul>
+        </div>
+        <div class="guide-section">
           <h3>Overview</h3>
           <p>Now Plugin Updater lets a ServiceNow administrator discover, select, and install the available updates for Store applications on this instance from a single screen, replacing the per-app flow in the native Application Manager. It also shows the same dependency impact the native Application Manager surfaces &#8212; which other applications will update alongside the ones you pick &#8212; before you launch. You need the&#160;<code>admin</code>&#160;role to use it.</p>
         </div>
@@ -555,20 +564,20 @@ html,body{background:#f5f5f7;margin:0}
           </ul>
         </div>
         <div class="guide-section mt16">
-          <h3>6 &#183; Platform install queue</h3>
+          <h3>7 &#183; Platform install queue</h3>
           <p>Every install on the instance goes through the platform's own install queue, one operation at a time &#8212; the Application Manager, CICD and this app alike. The top of the&#160;<strong>Monitor</strong>&#160;shows its state:&#160;<strong>Healthy</strong>,&#160;<strong>Busy</strong>&#160;(an install is running),&#160;<strong>Blocked</strong>, or&#160;<strong>Unavailable</strong>&#160;(this release does not expose what the check needs). It is refreshed when you open the Monitor, with&#160;<strong>Refresh now</strong>&#160;and with&#160;<strong>Check again</strong>.</p>
           <p>If an install dies half-way, it can leave its resource locks behind, and every install queued after it waits for hours. The queue is shown as&#160;<strong>Blocked</strong>&#160;when the operation holding the locks has made no progress for longer than a threshold &#8212; 6 hours by default, adjustable with the system property&#160;<code>x_npu.stuck_op_hours</code>&#160;&#8212; and Home shows a warning.</p>
           <p><strong>Release blocked operation&#8230;</strong>&#160;appears only when the server confirms that the operation can be released. Before you confirm, open&#160;<strong>Active Transactions</strong>&#160;and check that no transaction of that install is still running: the page cannot check this for you. The server repeats every check, saves a backup of the records it changes as an attachment on the operation's tracker, marks the stuck operation's trackers as&#160;<em>Failed</em>&#160;and deletes only that operation's own locks. Queued operations, other locks and running transactions are never touched, and nothing happens without your confirmation. Queued installs should start within a minute or two; the stuck install itself did not complete and has to be run again.</p>
         </div>
         <div class="guide-section mt16">
-          <h3>7 &#183; Remote instances</h3>
+          <h3>8 &#183; Remote instances</h3>
           <p>The&#160;<strong>Instances</strong>&#160;tab lists the ServiceNow instances registered on this one. Use&#160;<strong>Add instance</strong>&#160;or&#160;<strong>Edit</strong>&#160;to open the standard ServiceNow form in a new tab, then&#160;<strong>Reload list</strong>. Each instance needs a Connection &#38; Credential Alias for its service user; the page never shows or receives credentials.&#160;<strong>Test connection</strong>&#160;checks the connection, the service user and its roles.</p>
           <p><strong>Work on this instance</strong>&#160;switches Home, Wizard and Monitor to that instance: the bar under the menu always says which instance you are working on. You cannot switch while a launch, a Store sync or a queue release is running. After a page reload you are back on this instance.</p>
           <ul>
             <li>Installs on a remote instance are sent by the server of this instance using the&#160;<strong>service user</strong>&#160;of the alias, not your session. Your name is written in the notes of the install on the target.</li>
             <li>Each install request is sent only once. A request that cannot be confirmed is not repeated: the Monitor checks it.</li>
             <li>Home shows&#160;<strong>Installed</strong>&#160;(store applications) instead of&#160;<em>Up to Date</em>, which cannot be computed remotely.</li>
-            <li>The Monitor of a remote instance shows no dependency rows, and its install queue is read only.&#160;<strong>Cancel queued</strong>&#160;cancels only the applications not sent yet.</li>
+            <li>The Monitor of a remote instance shows dependency rows only for suite updates, and its install queue is read only.&#160;<strong>Cancel queued</strong>&#160;cancels only the applications not sent yet.</li>
           </ul>
         </div>
         <div class="guide-section mt16">

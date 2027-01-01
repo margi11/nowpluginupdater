@@ -4825,6 +4825,16 @@ test('4.5 local demo row: the reason of a failed plan comes from its item', func
     new NPUReconciler().run('');
     eq(logRow(id).u_status, 'failed'); ok(logRow(id).u_error_message.indexOf('Package not found') >= 0, logRow(id).u_error_message);
 });
+test('4.9a local demo row: Cancel queued searches the plan of an expired claim before cancelling', function() {
+    n45_apps();
+    var d = n45_batch([{ sysId: APP, loadDemoData: true }]).data, id = d.rows[0].logSysId, batch = logRow(id).u_session_id;
+    n45_claim(id);
+    logRow(id).u_error_message = logRow(id).u_error_message.replace(/\d{4}-\d\d-\d\d/, '2000-01-01');
+    var rec = new NPUReconciler(), seen = [];
+    rec.adapter.findInstallPlan = function(m) { seen.push(m); return 'bbbb0000000000000000000000000d01'; };
+    var r = rec.cancelRemaining(batch); ok(r.ok, r.error); eq(r.data.cancelled, 0); eq(r.data.alreadyQueued, 1);
+    ok(seen[0].indexOf(id) >= 0, seen[0]); eq(logRow(id).u_status, 'queued'); eq(logRow(id).u_remote_plan, 'bbbb0000000000000000000000000d01');
+});
 test('4.5 lost response: findLaunch finds the plan by its marker; without a claim it does not search', function() {
     n45_apps();
     var id = n45_batch([{ sysId: APP, loadDemoData: true }]).data.rows[0].logSysId;
@@ -5247,6 +5257,7 @@ test('4.7d façade: no method reads a parameter that xmlhttp.do reserves (syspar
 console.log('\n4.8a — suite batches: not-launched flag, Cancel queued, rejection');
 function notLaunched(batch, a) { return new ctx.NPUInstallLog(a).batchStatus(batch, false, false, {}).data.suite.notLaunched; }
 function reconciler(a) { return new ctx.NPUReconciler(a); }
+function expireClaims() { suiteRows().forEach(function(x) { x.u_error_message = x.u_error_message.replace(/\d{4}-\d\d-\d\d/, "2000-01-01"); }); }
 test('4.8a notLaunched: true only while no row has a claim, a plan or a final state', function() {
     suiteFixture(); var b = localSuiteBatch();
     eq(notLaunched(b), true, 'created');
@@ -5275,6 +5286,46 @@ test('4.8a failRows on claimed suite rows (POST refused): every row failed with 
     var r = new ctx.NPUInstallLog().failRows(ids, 'http_rejected', ''); ok(r.ok, r.error); eq(r.data.failed, 2);
     suiteRows().forEach(function(x) { eq(x.u_status, 'failed'); eq(x.u_error_message, 'The platform rejected the install request.'); });
     eq(notLaunched(b), false);
+});
+
+test('4.9a cancelRemaining, expired suite claim with a platform plan: the plan is attached, nothing is cancelled', function() {
+    suiteFixture(); var b = localSuiteBatch();
+    new ctx.NPUInstallLog().claimSuite(b); expireClaims();
+    var seen = [], rec = reconciler(); rec.adapter.findInstallPlan = function(m) { seen.push(m); return S_PLAN; };
+    var r = rec.cancelRemaining(b); ok(r.ok, r.error); eq(r.data.cancelled, 0); eq(r.data.alreadyQueued, 2);
+    eq(seen.length, 1, 'one search per batch'); ok(seen[0].indexOf(b) >= 0, seen[0]);
+    suiteRows().forEach(function(x) { eq(x.u_status, 'queued'); eq(x.u_remote_plan, S_PLAN); });
+});
+test('4.9a cancelRemaining, expired suite claim: no plan cancels, a failed search leaves the rows', function() {
+    suiteFixture(); var b = localSuiteBatch();
+    new ctx.NPUInstallLog().claimSuite(b); expireClaims();
+    var rec = reconciler(); rec.adapter.findInstallPlan = function() { throw new Error('read failed'); };
+    var r = rec.cancelRemaining(b); eq(r.data.launching, 2); eq(r.data.cancelled, 0);
+    rec.adapter.findInstallPlan = function() { return ''; };
+    eq(rec.cancelRemaining(b).data.cancelled, 2);
+});
+test('4.9a Monitor: a row that turns final gets one full poll that refreshes its dependency rows', function() {
+    var start = uiSrc.indexOf('    function pollMonitor(){'), end = uiSrc.indexOf('    function paintMonRefresh(){');
+    ok(start > 0 && end > start, 'functions found');
+    var sent = [], timers = [], drawn = [];
+    var dep = function(st) { return [{ scope: 'x_dep', status: st }]; };
+    var row = function(st, extra) { var r = { logSysId: 'l1', status: st }; for (var k in extra) { r[k] = extra[k]; } return r; };
+    var answers = [
+        { batch: 'b_1', status: 'running', rows: [row('installing', { deps: dep('queued') })] },
+        { batch: 'b_1', status: 'complete', rows: [row('complete', { deps: [], depsOmitted: true })] },
+        { batch: 'b_1', status: 'complete', rows: [row('complete', { deps: dep('complete') })] }
+    ];
+    var c = { S: { currentBatch: 'b_1' }, monitorActive: function() { return true; }, renderMonitorEmpty: function() {}, paintMonRefresh: function() {},
+        loadBatchList: function() {}, monIsActive: function(d) { return d.status === 'running'; }, monDelay: function() { return 10000; }, $: fakeEl,
+        renderMonitorIfChanged: function(d) { c.S.monData = d; drawn.push(d.rows[0].deps[0].status); },
+        ajax: function(m, p, cb) { sent.push(p); cb(null, answers[sent.length - 1], { ok: true }); },
+        setTimeout: function(fn, ms) { timers.push({ fn: fn, ms: ms }); return timers.length; }, clearTimeout: function() {} };
+    vm.runInNewContext(uiSrc.slice(start, end) + '\nthis.__p = pollMonitor;', c);
+    c.__p(); timers.shift().fn();
+    eq(sent[1].deps, 'active', 'automatic poll'); eq(drawn[1], 'queued', 'cached dependencies at first');
+    eq(timers[0].ms, 1000, 'follow-up scheduled even if the batch is no longer active');
+    timers.shift().fn();
+    eq(sent[2].deps, undefined, 'full poll'); eq(drawn[2], 'complete'); eq(timers.length, 0, 'polling stops');
 });
 
 console.log('\n4.8a — UI: Suites tab with a fake server');
