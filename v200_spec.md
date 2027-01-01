@@ -964,6 +964,31 @@ Steps: 4.0 read-only probes, 4.1 gate PG4, 4.2 data model, 4.3 scheduling (serve
 - **4.9 — plan approved (2027-01-01).** Phase 4 exit, no real install. 4.9a code and offline tests; 4.9b deploy into a new update set "Now Plugin Updater 2.0.0 - Phase 4.9", golden against `after48`, read-only smoke; 4.9c read-only exit checks (SHA of all deployed records, update sets 4.2–4.9, no NPU record outside them, no open row, schedule, event or plan on the three instances, `syslog`, requirement matrix SC/SU/DD/SY). Left as they are: a local suite row reads "Queued 0%" while installing; local `failRows` does not skip rows with a plan (not called in that case).
 - **4.9a ✔ — code and offline tests (2027-01-01, nothing on an instance).** `NPUReconciler.cancelRemaining` (local): a suite or demo data row with an expired claim and no plan is searched by its marker before being cancelled (plan found: attached, counted as already queued; search failed: left, counted as launching). The demo data rows had the same edge as the suite rows. Guide: new section "6 · Suites" (the next two renumbered) and the remote Monitor sentence corrected (dependency rows are shown for suite updates). New test of the Monitor: a row turning final with its dependencies omitted gets one full follow-up poll that refreshes them, also when the batch is no longer active. Harness 439/439, `tools/check.js` green. **Next:** 4.9b deploys `NPUReconciler` and the UI Page (own approval).
 - **4.9b ✔ — deployed on the console (2027-01-01, approved).** `NPUReconciler` and the UI Page (previous version `553347c`, new `137a184`), Scripts - Background in the `admin` session (`.playwright-mcp/run_deploy_49.js`), dryrun clean. Update set "Now Plugin Updater 2.0.0 - Phase 4.9" (`9a53930183a9131076f69320ceaad371`, in progress, **2 entries: Script Include 1, UI Page 1**), SHA-256 equal to the repository, previous current update set restored. Golden master 44 scenarios against `golden/after48` (`golden_cmp_49.py`): only the intended differences (Guide section "6 · Suites", renumbering, remote Monitor sentence), plus the schedule-time clock and the Home KPIs in `home_error`; page errors from the Polaris shell. Read-only smoke (`smoke48.js`): 0 writes reached, no page error; console 17 / 100 / 305, Australia 119 / 59 / 254 (lower than in 4.8b because of the 4.8c installs). No NPU entry in `syslog` from 16:54:57. The `Cancel queued` fix was not exercised on the instance (it needs a lost answer); it is covered offline. **Next:** 4.9c.
+- **4.9c ✔ — Phase 4 exit checks, read-only (2027-01-01, approved).** Runner `.playwright-mcp/t49_exit.py` (Table API reads and `get_all_schedules` with the admin credential of each instance). Nothing written.
+  - Code: SHA-256 of the 17 deployed records on the console (14 Script Includes, 2 Business Rules, UI Page) equal to the repository.
+  - Update sets 4.2 (9), 4.3 (10), 4.4 (4), 4.5 (7), 4.7 (12), 4.8 (2), 4.9 (2), all `in progress`, Global, only the expected records, no delete. No 4.6 set (no code). NPU records changed since 2026-12-30 outside the `Now Plugin Updater 2.0.0` sets: only the 4 known alias and connection entries in Default.
+  - Console, Australia and Brazil: no schedule, no ready schedule event, no open install plan, running worker or padlock; no NPU warning or error in `syslog` since 2026-12-30 (the same prefix returns thousands of info entries on each). No open log row on the console; the temporary app `x_npu_pg6` is gone.
+
+| Requirement | Outcome | Evidence and limits |
+|---|---|---|
+| SC1 | ✔ | Install now or later, next free slot and conflict warning (4.4, console). Remote: slot shown for information, no conflict check (deviation, 4.4). |
+| SC2 | ✔ | Native schedule through the App Manager wrapper, `scheduled` rows judged by plan and installed version; local calls from the browser (decision A) (4.3, 4.4). |
+| SC3 | ✔ partial | List, reschedule, cancel with the orphan event, deletion outside NPU detected (4.3, 4.4). Read-only display of a foreign schedule covered offline only: none existed on the instances. |
+| SC4 | ✔ partial | Scheduled from the console and run on Australia (4.3, 4.4); Brazil only by the PG4 probe. The time zone correction of decision H covered offline only. |
+| SC5 | ✔ changed | Failure strategy selectable, `retry_next_day` followed (local). No demo data on a schedule (decision I). Remote `retry_next_day` not tested. |
+| SU1 | ✔ | Suites tab (4.8). States blocked and unavailable shown with count 0: never observed with data. |
+| SU2 | ✔ changed | One member per launch with its plan (decision T), `app/batch/install` (PG5). Plans with conflicts or `block_install` never observed. |
+| SU3 | ✔ | Installed version per row and per outside dependency (4.7e, 4.8c). |
+| SU4 | ✔ | Local and remote from the UI (4.8c tests 1–3). |
+| DD1 | ✔ | Box only on versions with demo data (4.5e test 1). Not provable on Australia (no such version). |
+| DD2 | ✔ | Local (4.5e test 1) and remote on Brazil (4.5e test 3). |
+| DD3 | ✔ | Sequential per row; demo rows share the busy retry (409, 429, 503) of the other rows. A busy answer on `batch/install` was never observed (the platform queues, PG3). |
+| DD4 | ✔ | `u_load_demo_data` (4.2, 4.5). |
+| SY1 | ✔ | A/B on the console and picker case (4.6b); remote durations from 2.9 and 2.12. |
+| SY2 | ✔ | Job locally, `sync_apps` for remote (4.6 closed). |
+| SY3 | ✔ | Property records read, local and remote (2.9, 4.6b). |
+
+- **Phase 4 closed (2027-01-01).** Exit criterion of §7 met: requirements as in the table, gates PG4–PG7 passed, A/B sync result documented (4.6). Still open: a local suite row reads "Queued 0%" while installing; local `failRows` does not skip rows with a plan; the `Cancel queued` fix of 4.9a not exercised on an instance; whether `forceUpdate:true` refreshes more than `sync_apps` (4.6). Update sets stay `in progress` until the Phase 7 merge. **Next:** Phase 5 (pre-flight, relaunch, roles).
 
 ---
 
@@ -1012,7 +1037,7 @@ Steps: 4.0 read-only probes, 4.1 gate PG4, 4.2 data model, 4.3 scheduling (serve
 | PG4 ✔ | **Passed 2026-12-30 (§7.3, 4.1).** Schedule: the orphan event is harmless or deletable by the service user; dependency order; failing item and both failure strategies; busy mutex; Australia; service user; `start_time` check. | SC2–SC4 | 4 |
 | PG5 ✔ | **Passed 2026-12-31 (§7.3, 4.7b).** Suite: `product/install` (round 1, console, 1 package) and `app/batch/install` in one call (round 2 console, 3 packages; round 3 Australia as `svc_npu_console`, 3 packages), plans from `batch/dependencies` with `suiteInfo`, every package verified by its installed version; decision C: `app/batch/install` adopted. Conflicts and blocked cases **not observed** (152 plans on the console and Australia, none with a conflict or `block_install`; decided not to provoke them): NPU does not launch a plan with a conflict or a blocked app, and a package the platform rejects ends `Invalid` as measured in PG3. | SU2–SU4 | 4 |
 | PG6 ✔ | **Passed 2026-12-31 (§7.3, 4.6b).** Sync: the scoped-app-in-picker test (user's browser session); remote property read; why the job is slower than REST. | SY1–SY3 | 4 |
-| PG7 | Demo data: a real install with `load_demo_data=true`, local and remote; the flag on Australia. | DD1–DD2 | 4 |
+| PG7 ✔ | **Passed 2026-12-31 (§7.3, 4.5b and 4.5e).** Demo data: a real install with `load_demo_data=true`, local and remote; the flag on Australia. | DD1–DD2 | 4 |
 
 ---
 
