@@ -43,9 +43,13 @@ Pre-sales Solution Consultant ServiceNow, mercato italiano. Applicazione custom 
 - Niente loghi, font proprietari o testi protetti di clienti reali.
 - Dati anagrafici: solo fittizi.
 
-## Before instance changes
-- **Sempre mostrare un piano prima di eseguire task multi-step**, elencando i record e i file che verranno creati o modificati.
-- **Chiedere conferma esplicita prima di pushare modifiche sull'istanza ServiceNow** via MCP.
+## Before instance changes (modello a perimetro, dal 2027-01-01)
+- **Ogni fase inizia con un piano** che contiene un **perimetro di scrittura**: istanze, update set, record/campi/ruoli/ACL, installazioni (app candidate), utenti di test, modifiche temporanee con il loro ripristino, cleanup previsti.
+- **L'approvazione esplicita del piano autorizza tutte le scritture dentro il perimetro**, senza altre conferme passo per passo.
+- **Fermarsi e chiedere solo se:** si esce dal perimetro (altra istanza, altra app, record non elencato); succede un imprevisto (esito inatteso, errore, dato diverso dal probe); serve un'operazione distruttiva non elencata nel perimetro (delete di record non creati dalla fase, drop, disattivazione plugin, property di piattaforma); la fase è finita (revisione dei risultati).
+- **Letture libere, senza approvazione:** GET Table/Aggregate API, background script di sola lettura, POST di solo calcolo (`appmanager/batch/dependencies`, `appmanager/apps`).
+- **Test:** logica nell'harness, UI nella pagina simulata; dal vivo solo ciò che l'offline non può provare (comportamento della piattaforma, ACL, esito reale); al massimo 1 installazione reale locale + 1 remota per fase; un deploy per fase.
+- **Documentazione:** un commit per passo con codice + spec insieme; una riga di esito per passo nella spec, dettaglio solo per i fatti di piattaforma nuovi.
 
 ## File system
 - **Mai creare file fuori da questa cartella di progetto.**
