@@ -56,6 +56,14 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
             return this._err('error', 'The install log has no demo data field: demo data is not available.', { skipped: [] });
         }
         var suite = (opts && opts.suite) ? opts.suite : null;
+        // RF2: il nuovo batch punta a quello di origine, sulla stessa istanza.
+        var relaunchOf = '';
+        if (opts && opts.relaunchOf) {
+            var rel = this._relaunchSource('' + opts.relaunchOf);
+            if (rel.error) { return this._err('bad_request', rel.error, { skipped: [] }); }
+            relaunchOf = rel.sysId;
+        }
+        var preflight = (opts && opts.preflight) ? opts.preflight : null;
         if (suite) {
             if (fleetRun || schedule) { return this._err('bad_request', 'A suite update cannot be part of a fleet run or a schedule.', { skipped: [] }); }
             if (wantsDemo) { return this._err('bad_request', 'Demo data cannot be loaded by a suite update.', { skipped: [] }); }
@@ -232,7 +240,7 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         }
         // Record del batch. Se l'insert fallisce le righe restano valide: il
         // batch si legge raggruppando il log, come i batch legacy.
-        if (!this._insertBatch(batchKey, rows.length, now, inst, fleetRun, schedule, suite)) {
+        if (!this._insertBatch(batchKey, rows.length, now, inst, fleetRun, schedule, suite, { preflight: preflight, relaunchOf: relaunchOf })) {
             // Senza il record una riga di suite si potrebbe lanciare da sola: si annulla tutto.
             if (suite) {
                 for (var x = 0; x < rows.length; x++) {
@@ -247,7 +255,26 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         if (demoDropped.length) {
             gs.info('[PluginUpdater] createBatch batch=' + batchKey + ': demo data not available for ' + demoDropped.length + ' application(s), installed without');
         }
-        return this._ok({ batch: batchKey, total: rows.length, rows: rows, skipped: skipped, demoDropped: demoDropped });
+        var out = { batch: batchKey, total: rows.length, rows: rows, skipped: skipped, demoDropped: demoDropped };
+        if (preflight) { out.preflight = preflight; }
+        if (relaunchOf) { out.relaunchOf = '' + opts.relaunchOf; }
+        return this._ok(out);
+    },
+
+    // Batch di origine di un relaunch (RF2): chiave u_batch_id di un batch della stessa istanza.
+    // { sysId } oppure { error }.
+    _relaunchSource: function(key) {
+        if (!/^b_[a-z0-9_]{6,40}$/.test(key)) { return { error: 'Invalid batch to relaunch.' }; }
+        if (!this._batchTableOk() || !new GlideRecord(this.BATCH_TABLE).isValidField('u_relaunch_of')) {
+            return { error: 'The batch table has no relaunch field: Relaunch failed is not available.' };
+        }
+        var b = new GlideRecord(this.BATCH_TABLE);
+        b.addQuery('u_batch_id', key);
+        this._whereInstance(b, this._instanceId());
+        b.setLimit(1);
+        b.query();
+        if (!b.next()) { return { error: 'The batch to relaunch was not found on this instance.' }; }
+        return { sysId: '' + b.getUniqueValue() };
     },
 
     // Serializza un oggetto piatto {chiave: valore} aggiungendo
@@ -619,7 +646,72 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         };
         if (reconcileError) { out.reconcileError = reconcileError; }
         if (schedule) { out.schedule = schedule; }
+        // Fase 5: esito del pre-flight salvato (PF) e batch di origine di un relaunch (RF2).
+        var meta = this._batchMeta(batch);
+        if (meta.preflight) { out.preflight = meta.preflight; }
+        if (meta.relaunchOf) { out.relaunchOf = meta.relaunchOf; }
         return this._ok(out);
+    },
+
+    // { preflight (oggetto compatto o null), relaunchOf (chiave del batch di origine o '') } dal record del batch.
+    _batchMeta: function(batch) {
+        var out = { preflight: null, relaunchOf: '' };
+        if (!this._batchTableOk()) { return out; }
+        var b = new GlideRecord(this.BATCH_TABLE);
+        b.addQuery('u_batch_id', '' + batch);
+        b.setLimit(1);
+        b.query();
+        if (!b.next()) { return out; }
+        if (b.isValidField('u_preflight')) {
+            var txt = '' + (b.getValue('u_preflight') || '');
+            if (txt) { try { out.preflight = JSON.parse(txt); } catch (e) { out.preflight = null; } }
+        }
+        if (b.isValidField('u_relaunch_of') && b.getValue('u_relaunch_of')) {
+            out.relaunchOf = '' + (b.u_relaunch_of.u_batch_id || '');
+        }
+        return out;
+    },
+
+    // relaunchCandidates (RF1) — le app delle righe failed del batch (un timeout e' una riga
+    // failed con il motivo), una per app, con il motivo. Il client le preseleziona nel Wizard
+    // dell'istanza del batch, con la versione latest di adesso. Suite: il membro scelto
+    // (riga con '#root' nello snapshot), perche' una suite si rilancia dalla sua review.
+    relaunchCandidates: function(batch) {
+        batch = ('' + (batch || '')).trim();
+        if (!batch) { return this._err('bad_request', 'batch required'); }
+        if (this.otherInstanceBatch(batch)) { return this._err('bad_request', 'This batch belongs to another instance.'); }
+        var gr = new GlideRecord(this.LOG_TABLE);
+        gr.addQuery('u_session_id', batch);
+        this._whereInstance(gr, this._instanceId());
+        gr.addQuery('u_status', 'failed');
+        gr.orderBy('u_app_name');
+        gr.setLimit(1000);
+        gr.query();
+        var apps = [], seen = {};
+        while (gr.next()) {
+            var sid = '' + (gr.getValue('u_store_app_id') || '');
+            if (!sid || seen.hasOwnProperty(sid)) { continue; }
+            seen[sid] = true;
+            apps.push({ sysId: sid, name: '' + (gr.getValue('u_app_name') || ''), scope: '' + (gr.getValue('u_app_scope') || ''),
+                        target: '' + (gr.getValue('u_target_version') || ''), reason: ('' + (gr.getValue('u_error_message') || '')).substring(0, 300) });
+        }
+        var suite = this._suiteOf(batch);
+        var out = { batch: batch, apps: apps };
+        if (suite) {
+            out.suite = { configId: suite.config, name: suite.name, rootScope: this._suiteRootScope(batch) };
+        }
+        return this._ok(out);
+    },
+
+    // Scope del membro scelto di un batch di suite: la riga con '#root' nello snapshot
+    // (batch creati dalla Fase 5; i precedenti danno '' e il client apre la suite).
+    _suiteRootScope: function(batch) {
+        var gr = new GlideRecord(this.LOG_TABLE);
+        gr.addQuery('u_session_id', '' + batch);
+        gr.addQuery('u_dependency_snapshot', 'CONTAINS', '"#root"');
+        gr.setLimit(1);
+        gr.query();
+        return gr.next() ? '' + (gr.getValue('u_app_scope') || '') : '';
     },
 
     // _dependencyTreeForBatch — risolve in UNA PASSATA l'albero dei
@@ -1619,7 +1711,8 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
 
     _isFleetRun: function(id) { return /^f_[a-z0-9]{6,30}$/.test('' + id); },
 
-    _insertBatch: function(batchKey, total, startedOn, instanceId, fleetRun, schedule, suite) {
+    // extra: { preflight (oggetto di NPUPreflight.run), relaunchOf (sys_id) } — campi della Fase 5, scritti solo se esistono.
+    _insertBatch: function(batchKey, total, startedOn, instanceId, fleetRun, schedule, suite, extra) {
         if (!this._batchTableOk()) { return false; }
         var b = new GlideRecord(this.BATCH_TABLE);
         b.initialize();
@@ -1637,6 +1730,11 @@ NPUInstallLog.prototype = Object.extendsObject(NPUBase, {
         if (suite) {
             b.setValue('u_suite_config', suite.configId);
             b.setValue('u_suite_name', ('' + (suite.name || '')).substring(0, 100));
+        }
+        if (extra && extra.relaunchOf && b.isValidField('u_relaunch_of')) { b.setValue('u_relaunch_of', extra.relaunchOf); }
+        if (extra && extra.preflight && b.isValidField('u_preflight')) {
+            try { b.setValue('u_preflight', this._preflight().compact(extra.preflight)); }
+            catch (eP) { gs.warn('[PluginUpdater] createBatch: pre-flight result not stored: ' + eP); }
         }
         return !!this._sysId(b.insert());
     },

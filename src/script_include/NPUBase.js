@@ -65,6 +65,7 @@ NPUBase.prototype = {
     _fleet:       function() { return this._mod('fleet',      function(a, s) { return new NPUFleet(a, s); }); },
     _schedule:    function() { return this._mod('schedule',   function(a, s) { return new NPUSchedule(a, s); }); },
     _suite:       function() { return this._mod('suite',      function(a, s) { return new NPUSuite(a, s); }); },
+    _preflight:   function() { return this._mod('preflight',  function(a, s) { return new NPUPreflight(a, s); }); },
 
     // ---- risultato dei metodi pubblici di modulo ----
     // code: ok | bad_request | not_found | conflict | error. conflict = la richiesta

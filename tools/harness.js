@@ -264,7 +264,7 @@ ctx.sn_cc = { ConnectionInfoProvider: function() {
     };
 } };
 ctx.Date = Date;
-['NPUBase', 'NPULocalAdapter', 'NPUCatalog', 'NPUStoreSync', 'NPUInstallLog', 'NPUReconciler', 'NPUQueueHealth', 'NPUInstances', 'NPURemote', 'NPURemoteAdapter', 'NPUFleet', 'NPUSchedule', 'NPUSuite'].forEach(function(n) {
+['NPUBase', 'NPULocalAdapter', 'NPUCatalog', 'NPUStoreSync', 'NPUInstallLog', 'NPUReconciler', 'NPUQueueHealth', 'NPUInstances', 'NPURemote', 'NPURemoteAdapter', 'NPUFleet', 'NPUSchedule', 'NPUSuite', 'NPUPreflight'].forEach(function(n) {
     vm.runInContext(fs.readFileSync(path.join(SI, n + '.js'), 'utf8') + '\nthis.' + n + ' = ' + n + ';', ctx, { filename: n + '.js' });
 });
 var NPUReconciler = ctx.NPUReconciler, NPUInstallLog = ctx.NPUInstallLog;
@@ -5448,6 +5448,144 @@ test('4.8a Monitor banner: launch offered only for a never launched batch; one P
     x.S.monData = { suite: { name: 'n', notLaunched: true }, counts: { total: 2 } }; x.S.currentBatch = 'b_9';
     x.s.launchFromMonitor(); x.modals[0].onConfirm();
     eq(x.of('claimSuite')[0].params.batch, 'b_9'); eq(x.installs(), 1); eq(x.S.launching, false); eq(x.S.monNotice, null);
+});
+
+
+// ============================================================================
+console.log('\n5 — pre-flight (PF), relaunch failed (RF), viewer role (RO)');
+// ============================================================================
+var PF_A = 'aaaa0000000000000000000000000001', PF_B = 'aaaa0000000000000000000000000002';
+// Adapter e moduli finti: ogni controllo si prova da solo, passando e fallendo.
+function pfRun(o, apps, mode) {
+    o = o || {};
+    var props = o.props || {};
+    var adapter = { kind: o.remote ? 'remote' : 'local', instanceId: o.remote ? 'iiii0000000000000000000000000001' : '',
+        properties: function(names) { if (o.throwRemote) { var e = new Error('HTTP 401'); e.npuRemoteCode = 'unauthorized'; throw e; }
+            var r = {}; names.forEach(function(n) { if (props.hasOwnProperty(n)) { r[n] = { value: props[n], updated: NOW }; } }); return r; },
+        property: function(n, d) { return props.hasOwnProperty(n) ? props[n] : d; },
+        storeAppsById: function(ids) { var r = {}; ids.forEach(function(i) { r[i] = { name: 'App ' + i.slice(-1), latestVersion: '2.0' }; }); return r; },
+        currentAppName: function() { return 'Some App'; } };
+    var shared = { mods: { queue: { health: function() { return o.queue || { status: 'healthy', waiting: 0 }; } },
+        catalog: { inFlightApps: function() { return o.inFlight || []; }, demoDataSet: function() { return o.demo || {}; } } }, states: null };
+    var saved = gs.getCurrentApplicationId;
+    if (o.picker) { gs.getCurrentApplicationId = function() { return o.picker; }; }
+    try { return new ctx.NPUPreflight(adapter, shared).run(apps || [], mode); }
+    finally { gs.getCurrentApplicationId = saved; }
+}
+function pfCheck(r, id) { return r.checks.filter(function(c) { return c.id === id; })[0]; }
+var PF_FRESH = { 'sn_appclient.apps_last_sync_time': fromMs(toMs(NOW) - 3600000) };
+function pfProps(extra) { var p = JSON.parse(JSON.stringify(PF_FRESH)); for (var k in extra) { p[k] = extra[k]; } return p; }
+
+test('5 PF all clear: every instance check ok, not blocked', function() {
+    var r = pfRun({ props: pfProps({}) }, [{ sysId: PF_A, name: 'A' }]);
+    eq(r.blocked, false); ['picker', 'store_download', 'queue', 'in_flight', 'sync_age'].forEach(function(id) { eq(pfCheck(r, id).level, 'ok', id); });
+    ok(!pfCheck(r, 'remote'), 'no remote check locally'); ok(!pfCheck(r, 'demo_data'), 'no demo check without demo');
+});
+test('5 PF picker not on Global: block for install now and suite, warn for a schedule', function() {
+    eq(pfCheck(pfRun({ props: pfProps({}), picker: 'bbbb0000000000000000000000000009' }, []), 'picker').level, 'block');
+    eq(pfRun({ props: pfProps({}), picker: 'bbbb0000000000000000000000000009' }, [], 'suite').blocked, true);
+    var s = pfRun({ props: pfProps({}), picker: 'bbbb0000000000000000000000000009' }, [], 'schedule');
+    eq(pfCheck(s, 'picker').level, 'warn'); eq(s.blocked, false); ok(pfCheck(s, 'picker').message.indexOf('Some App') >= 0);
+});
+test('5 PF Store download disabled on either property: block, names the property', function() {
+    var r = pfRun({ props: pfProps({ 'sn_appauthor.upload_base_url': 'https://disabled.service-now.com/' }) }, []);
+    eq(pfCheck(r, 'store_download').level, 'block'); eq(r.blocked, true); ok(pfCheck(r, 'store_download').message.indexOf('sn_appauthor.upload_base_url') >= 0);
+    eq(pfCheck(pfRun({ props: pfProps({ 'sn_appclient.upload_base_url': '' }) }, []), 'store_download').level, 'ok', 'empty value');
+});
+test('5 PF queue busy or blocked: block now, warn on a schedule; unavailable: warn', function() {
+    eq(pfCheck(pfRun({ props: pfProps({}), queue: { status: 'busy', waiting: 2 } }, []), 'queue').level, 'block');
+    eq(pfCheck(pfRun({ props: pfProps({}), queue: { status: 'blocked', waiting: 0 } }, []), 'queue').action, 'queue');
+    eq(pfCheck(pfRun({ props: pfProps({}), queue: { status: 'busy', waiting: 0 } }, [], 'schedule'), 'queue').level, 'warn');
+    var u = pfRun({ props: pfProps({}), queue: { status: 'unavailable', waiting: 0 } }, []); eq(pfCheck(u, 'queue').level, 'warn'); eq(u.blocked, false);
+});
+test('5 PF app installed outside NPU: excluded with the reason; all excluded or suite -> blocked', function() {
+    var fl = [{ appId: PF_A, source: 'platform' }, { appId: PF_B, source: 'npu' }];
+    var r = pfRun({ props: pfProps({}), inFlight: fl }, [{ sysId: PF_A, name: 'A' }, { sysId: PF_B, name: 'B' }]);
+    eq(r.excluded.length, 1); eq(r.excluded[0].sysId, PF_A); eq(r.blocked, false); eq(pfCheck(r, 'in_flight').level, 'warn');
+    eq(pfRun({ props: pfProps({}), inFlight: fl }, [{ sysId: PF_A, name: 'A' }]).blocked, true, 'only app excluded');
+});
+test('5 PF Store sync older than the limit: warn with Sync now; never synced: warn; limit 0 always warns', function() {
+    var old = pfRun({ props: { 'sn_appclient.apps_last_sync_time': fromMs(toMs(NOW) - 30 * 3600000) } }, []);
+    eq(pfCheck(old, 'sync_age').level, 'warn'); eq(pfCheck(old, 'sync_age').action, 'sync'); eq(old.blocked, false);
+    eq(pfCheck(pfRun({ props: {} }, []), 'sync_age').level, 'warn');
+    eq(pfCheck(pfRun({ props: pfProps({ 'npu.preflight.max_sync_age_hours': '0' }) }, []), 'sync_age').level, 'warn');
+    eq(pfCheck(pfRun({ props: pfProps({ 'npu.preflight.max_sync_age_hours': '48' }) }, []), 'sync_age').level, 'ok');
+});
+test('5 PF demo data on a version without it: warn naming the app; with it: ok', function() {
+    var r = pfRun({ props: pfProps({}) }, [{ sysId: PF_A, name: 'A', loadDemoData: true }]);
+    eq(pfCheck(r, 'demo_data').level, 'warn'); ok(pfCheck(r, 'demo_data').message.indexOf('App 1') >= 0);
+    var d = {}; d[PF_A + '@2.0'] = true;
+    eq(pfCheck(pfRun({ props: pfProps({}), demo: d }, [{ sysId: PF_A, name: 'A', loadDemoData: true }]), 'demo_data').level, 'ok');
+});
+test('5 PF remote: last connection test decides; a failed remote read blocks once', function() {
+    reset();
+    put('u_plugin_updater_instance', { sys_id: 'iiii0000000000000000000000000001', u_name: 'Aus', u_last_test_status: 'failed', u_last_test_message: 'HTTP 401.' });
+    var f = pfRun({ remote: true, props: pfProps({}) }, []); eq(pfCheck(f, 'remote').level, 'block'); eq(f.blocked, true); ok(!pfCheck(f, 'picker'), 'no picker remotely');
+    table('u_plugin_updater_instance')[0].u_last_test_status = 'ok';
+    var o = pfRun({ remote: true, props: pfProps({}) }, []); eq(pfCheck(o, 'remote').level, 'ok'); eq(o.blocked, false);
+    var t = pfRun({ remote: true, throwRemote: true, props: pfProps({}) }, []);
+    eq(t.checks.filter(function(c) { return c.id === 'remote' && c.level === 'block'; }).length, 1); eq(t.blocked, true);
+    table('u_plugin_updater_instance')[0].u_last_test_status = '';
+    eq(pfCheck(pfRun({ remote: true, props: pfProps({}) }, []), 'remote').level, 'warn', 'never tested');
+});
+test('5 PF compact result fits u_preflight (4000)', function() {
+    var r = { checkedAt: NOW, mode: 'now', excluded: [], checks: [] };
+    for (var i = 0; i < 40; i++) { r.checks.push({ id: 'c' + i, level: 'warn', message: new Array(400).join('x') }); }
+    var c = new ctx.NPUPreflight(null, null).compact(r); ok(c.length <= 4000, 'length ' + c.length); eq(JSON.parse(c).truncated, true);
+});
+test('5 PF server re-check: createBatch refused with conflict and the pre-flight when Store downloads are disabled', function() {
+    reset(); catalogFixture();
+    put('sys_properties', { name: 'sn_appclient.upload_base_url', value: 'https://disabled.service-now.com' });
+    var app0 = table('sys_store_app').filter(function(a) { return a.scope === 'x_a'; })[0];
+    var r = ajax('createBatch', { apps: JSON.stringify([{ sysId: app0.sys_id, name: 'x_a' }]) });
+    eq(r.code, 'conflict'); eq(r.data.preflight.blocked, true); ok(r.error.indexOf('pre-flight') >= 0);
+    eq(table(LOG).length, 0, 'nothing queued');
+});
+test('5 PF getPreflight on a refused remote instance: ok answer with one blocking remote check', function() {
+    reset();
+    var r = ajax('getPreflight', { instance: 'ffff0000000000000000000000000009', mode: 'now' });
+    eq(r.ok, true); eq(r.data.blocked, true); eq(r.data.checks[0].id, 'remote'); eq(r.data.checks[0].level, 'block');
+});
+test('5 RF createBatch with relaunch_of links the source batch and stores the pre-flight', function() {
+    reset(); catalogFixture();
+    put('u_plugin_updater_batch', { u_batch_id: 'b_src000001_aaaaaaaa_0001', u_state: 'failed' });
+    var app0 = table('sys_store_app').filter(function(a) { return a.scope === 'x_a'; })[0];
+    var r = ajax('createBatch', { apps: JSON.stringify([{ sysId: app0.sys_id, name: 'x_a' }]), relaunch_of: 'b_src000001_aaaaaaaa_0001' });
+    eq(r.ok, true, r.error); eq(r.data.relaunchOf, 'b_src000001_aaaaaaaa_0001');
+    var b = table('u_plugin_updater_batch').filter(function(x) { return x.u_batch_id === r.data.batch; })[0];
+    eq(b.u_relaunch_of, table('u_plugin_updater_batch')[0].sys_id); ok(JSON.parse(b.u_preflight).checks.length >= 4, 'preflight stored');
+    eq(ajax('createBatch', { apps: JSON.stringify([{ sysId: app0.sys_id, name: 'x_a' }]), relaunch_of: 'b_nothere_00000000_0000' }).code, 'bad_request');
+    eq(ajax('createBatch', { apps: JSON.stringify([{ sysId: app0.sys_id, name: 'x_a' }]), relaunch_of: 'x; drop' }).code, 'bad_request');
+});
+test('5 RF relaunchCandidates: failed rows only, one per app, with the reason', function() {
+    reset();
+    var k = 'b_src000002_aaaaaaaa_0002';
+    put(LOG, { u_session_id: k, u_status: 'failed', u_store_app_id: PF_A, u_app_name: 'A', u_app_scope: 'x_a', u_target_version: '2.0', u_error_message: 'Timed out' });
+    put(LOG, { u_session_id: k, u_status: 'failed', u_store_app_id: PF_A, u_app_name: 'A', u_app_scope: 'x_a', u_target_version: '2.0', u_error_message: 'again' });
+    put(LOG, { u_session_id: k, u_status: 'complete', u_store_app_id: PF_B, u_app_name: 'B', u_app_scope: 'x_b' });
+    var r = ajax('relaunchCandidates', { batch: k });
+    eq(r.ok, true, r.error); eq(r.data.apps.length, 1); eq(r.data.apps[0].sysId, PF_A); eq(r.data.apps[0].reason, 'Timed out'); ok(!r.data.suite);
+});
+test('5 RO viewer: every read method allowed, every other method forbidden; canWrite false; alias hidden', function() {
+    reset();
+    var f = Object.create(ctx.PluginUpdaterAjax.prototype);
+    var methods = Object.keys(ctx.PluginUpdaterAjax.prototype).filter(function(m) {
+        return typeof ctx.PluginUpdaterAjax.prototype[m] === 'function' && m.charAt(0) !== '_' && m !== 'initialize';
+    });
+    ok(methods.length >= 40, 'methods ' + methods.length);
+    HAS_ROLE = ['npu_viewer'];
+    try {
+        methods.forEach(function(m) {
+            var r = ajax(m, {});
+            if (f.READ_METHODS.hasOwnProperty(m)) { ok(r.code !== 'forbidden', m + ' should be readable'); }
+            else { eq(r.code, 'forbidden', m); }
+            eq(r.canWrite, false, m + ' canWrite');
+        });
+        put('u_plugin_updater_instance', { u_name: 'Aus', u_url: 'https://x.service-now.com', u_active: 'true', u_alias: 'aaaa0000000000000000000000000077' });
+        var li = ajax('listInstances', {}); eq(li.ok, true); ok(li.data.instances.length === 1 && !('alias' in li.data.instances[0]), 'alias stripped');
+    } finally { HAS_ROLE = ['admin']; }
+    eq(ajax('getHomeData', {}).canWrite, true, 'admin canWrite');
+    HAS_ROLE = []; try { eq(ajax('getBatchStatus', { batch: 'b_1' }).code, 'forbidden', 'no role'); } finally { HAS_ROLE = ['admin']; }
 });
 
 console.log('\n' + (count - failures) + '/' + count + ' passed');

@@ -43,11 +43,12 @@ NPUSchedule.prototype = Object.extendsObject(NPUBase, {
     // ---- creazione ---------------------------------------------------------
     // Locale: data { batch, total, rows, skipped, payload }: il browser invia il
     // payload e poi chiama attach. Remoto: la schedulazione viene creata qui.
-    create: function(apps, start, strategy) {
+    // opts (opzionale): { preflight, relaunchOf } passati a NPUInstallLog.createBatch.
+    create: function(apps, start, strategy, opts) {
         strategy = '' + (strategy || 'stop');
         var why = this._problem(start, strategy);
         if (why) { return this._err('bad_request', why, { skipped: [] }); }
-        var res = this._log().createBatch(apps, '', { start: '' + start });
+        var res = this._log().createBatch(apps, '', { start: '' + start }, opts);
         if (!res.ok) { return res; }
         var batch = res.data.batch;
         var payload = this._payload(batch, start, strategy);

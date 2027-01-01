@@ -302,7 +302,8 @@ NPUSuite.prototype = Object.extendsObject(NPUBase, {
 
     // ---- batch ------------------------------------------------------------------
     // confirmKey: la chiave (id@versione, nell'ordine) del piano che l'utente ha visto.
-    createSuiteBatch: function(configIdIn, scopeIn, raw, confirmKey) {
+    // extra (opzionale): { preflight } dal façade, salvato sul batch.
+    createSuiteBatch: function(configIdIn, scopeIn, raw, confirmKey, extra) {
         var root = this._root(configIdIn, scopeIn);
         if (root.err) { return root.err; }
         if (this._instanceId()) { raw = this.adapter.batchDependencies(this._requestBody(root)); }
@@ -320,12 +321,14 @@ NPUSuite.prototype = Object.extendsObject(NPUBase, {
             if (i === 0) { snap['#plan'] = plan.planName; }
             // Le dipendenze fuori dal piano stanno sulla riga dell'app scelta.
             if (p.scope === plan.rootScope) {
+                // RF1: il membro scelto, per riaprirne la review con Relaunch failed.
+                snap['#root'] = '1';
                 for (var o = 0; o < plan.outside.length; o++) { snap[plan.outside[o].scope] = plan.outside[o].current + '|' + plan.outside[o].min; }
             }
             apps.push({ sysId: p.id, name: p.name, target: p.target, depVersions: snap });
         }
         var name = (plan.suiteName + ' ' + plan.suiteVersion).trim();
-        var res = this._log().createBatch(apps, '', null, { suite: { configId: plan.configId, name: name } });
+        var res = this._log().createBatch(apps, '', null, { suite: { configId: plan.configId, name: name }, preflight: (extra && extra.preflight) ? extra.preflight : null });
         if (res.ok && res.data) { res.data.suite = { configId: plan.configId, name: name, packages: plan.packages.length, outside: plan.outside.length }; }
         return res;
     },

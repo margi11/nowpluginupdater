@@ -46,9 +46,25 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
     _fleet:       function() { return this._m()._fleet(); },
     _schedule:    function() { return this._m()._schedule(); },
     _suite:       function() { return this._m()._suite(); },
+    _preflight:   function() { return this._m()._preflight(); },
 
-    // ---- guard ----
-    _guard: function() { return gs.hasRole('admin'); },
+    // ---- guard (RO1-RO2) ----
+    // admin: ogni metodo. VIEWER_ROLE: solo i metodi di READ_METHODS (Home/Fleet,
+    // matrice, Monitor, storico, coda, suite in sola lettura). Il server e' l'unico
+    // guardiano: la UI nasconde le azioni, ma un metodo fuori elenco e' rifiutato qui.
+    // refreshSnapshot/refreshLive riscrivono solo la cache della console (decisione 5 del piano di fase 5).
+    VIEWER_ROLE: 'npu_viewer',
+    READ_METHODS: { getUpdatableApps: true, getUpdateImpact: true, getHomeData: true,
+                    listInstances: true, getFleet: true, refreshSnapshot: true, refreshLive: true,
+                    getMatrixColumn: true, getFleetRun: true, getSyncProgress: true,
+                    getSuites: true, listSchedules: true,
+                    getMyLatestBatch: true, getActiveBatch: true, listBatches: true, getBatchStatus: true,
+                    getQueueHealth: true },
+    _isAdmin: function() { return gs.hasRole('admin'); },
+    _guard: function(method) {
+        if (this._isAdmin()) { return true; }
+        return this.READ_METHODS.hasOwnProperty(method) && gs.hasRole(this.VIEWER_ROLE);
+    },
 
     // ---- istanza di destinazione (AR1) ----
     // Ogni metodo accetta `instance` (vuoto = istanza locale). Solo quelli di
@@ -62,7 +78,8 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
                         listBatches: true, getMyLatestBatch: true, getActiveBatch: true, getBatchStatus: true,
                         cancelRemaining: true, failRows: true,
                         rescheduleBatch: true, cancelSchedule: true, listSchedules: true, nextSlot: true,
-                        getSuites: true, getSuitePlan: true, createSuiteBatch: true, launchSuite: true },
+                        getSuites: true, getSuitePlan: true, createSuiteBatch: true, launchSuite: true,
+                        getPreflight: true, relaunchCandidates: true },
 
     // Controlla l'istanza PRIMA di leggere (registro, allow-list, alias) e prepara
     // l'adapter remoto. Restituisce null o il risultato di rifiuto.
@@ -94,7 +111,9 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
             code:       '' + (res.code || (res.ok ? 'ok' : 'error')),
             error:      '' + (res.error || ''),
             data:       (res.data === undefined) ? null : res.data,
-            apiVersion: this.API_VERSION
+            apiVersion: this.API_VERSION,
+            // RO2: la UI nasconde le azioni di scrittura quando canWrite e' false.
+            canWrite:   this._isAdmin()
         });
     },
     _okRes:  function(data) { return { ok: true, code: 'ok', error: '', data: data }; },
@@ -103,11 +122,15 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
     // Esegue fn (che restituisce un risultato { ok, code, error, data }) dopo il
     // guard admin. Un'eccezione diventa code 'error' e finisce nel log di sistema.
     _run: function(method, fn) {
-        if (!this._guard()) { return this._send(this._errRes('forbidden', 'forbidden: admin role required')); }
+        if (!this._guard(method)) { return this._send(this._errRes('forbidden', 'forbidden: admin role required')); }
         try {
             var instance = this.REGISTRY_METHODS.hasOwnProperty(method) ? '' : this._p('instance').trim();
             if (instance) {
                 var refused = this._useInstance(method, instance);
+                if (refused && method === 'getPreflight') {
+                    return this._send(this._okRes({ checkedAt: '' + new GlideDateTime().getValue(), mode: this._p('mode') || 'now', blocked: true, excluded: [],
+                        checks: [{ id: 'remote', level: 'block', message: refused.error, action: 'test' }] }));
+                }
                 if (refused) { return this._send(refused); }
             }
             return this._send(fn.call(this));
@@ -168,7 +191,14 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
 
     // listInstances — { instances:[{ id, name, url, active, alias, family, patch, build, lastTest }] }
     listInstances: function() {
-        return this._run('listInstances', function() { return this._instances().listInstances(); });
+        return this._run('listInstances', function() {
+            var res = this._instances().listInstances();
+            // R1/RO1: il viewer vede le istanze senza il riferimento all'alias.
+            if (res && res.ok && !this._isAdmin() && res.data && res.data.instances) {
+                for (var i = 0; i < res.data.instances.length; i++) { delete res.data.instances[i].alias; }
+            }
+            return res;
+        });
     },
 
     // testInstance — param: instance (sys_id). Sola lettura sul target; salva l'esito sul record.
@@ -231,11 +261,13 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
             if (apps === null || typeof apps !== 'object' || typeof apps.length !== 'number') { return this._errRes('bad_request', 'apps must be an array', { skipped: [] }); }
             // Con schedule_start (UTC) il batch e' schedulato; non vale per un fleet run (decisione D).
             var start = this._p('schedule_start').trim();
-            if (start) {
-                if (this._p('fleet_run').trim()) { return this._errRes('bad_request', 'A fleet run cannot be scheduled.', { skipped: [] }); }
-                return this._schedule().create(apps, start, this._p('failure_strategy').trim());
-            }
-            return this._log().createBatch(apps, this._p('fleet_run').trim());
+            if (start && this._p('fleet_run').trim()) { return this._errRes('bad_request', 'A fleet run cannot be scheduled.', { skipped: [] }); }
+            // PF: il server ripete il pre-flight (il dialog puo' essere vecchio) e salva l'esito sul batch.
+            var pf = this._preflight().run(apps, start ? 'schedule' : 'now');
+            if (pf.blocked) { return this._preflightRefusal(pf); }
+            var opts = { preflight: pf, relaunchOf: this._p('relaunch_of').trim() };
+            if (start) { return this._schedule().create(apps, start, this._p('failure_strategy').trim(), opts); }
+            return this._log().createBatch(apps, this._p('fleet_run').trim(), null, opts);
         });
     },
 
@@ -275,8 +307,33 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
         return this._run('createSuiteBatch', function() {
             var plan = { value: null };
             if (!this._remoteAdapter) { plan = this._planParam(); if (plan.err) { return plan.err; } }
-            return this._suite().createSuiteBatch(this._p('config_id'), this._p('app_scope'), plan.value, this._p('confirm'));
+            var pf = this._preflight().run([], 'suite');
+            if (pf.blocked) { return this._preflightRefusal(pf); }
+            return this._suite().createSuiteBatch(this._p('config_id'), this._p('app_scope'), plan.value, this._p('confirm'), { preflight: pf });
         });
+    },
+
+    // relaunchCandidates (RF1) — param: batch, instance. data: { batch, apps:[{ sysId, name, scope, target, reason }], suite? }.
+    relaunchCandidates: function() {
+        return this._run('relaunchCandidates', function() { return this._log().relaunchCandidates(this._p('batch')); });
+    },
+
+    // getPreflight (PF, sola lettura) — params: instance, apps (JSON [{ sysId, name, loadDemoData }], opzionale),
+    // mode ('now' | 'schedule' | 'suite'). data: { checkedAt, mode, blocked, checks:[{ id, level, message, action? }], excluded:[] }.
+    getPreflight: function() {
+        return this._run('getPreflight', function() {
+            var apps = [];
+            var txt = this._p('apps');
+            if (txt) {
+                try { apps = JSON.parse(txt); } catch (e) { return this._errRes('bad_request', 'apps is not valid JSON'); }
+                if (apps === null || typeof apps !== 'object' || typeof apps.length !== 'number') { return this._errRes('bad_request', 'apps must be an array'); }
+            }
+            return this._okRes(this._preflight().run(apps, this._p('mode').trim()));
+        });
+    },
+
+    _preflightRefusal: function(pf) {
+        return this._errRes('conflict', 'Nothing was queued: the pre-flight check failed. ' + this._preflight().blockText(pf), { skipped: [], preflight: pf });
     },
 
     _planParam: function() {
