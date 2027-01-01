@@ -1,7 +1,7 @@
 # Now Plugin Updater 2.0 — Requirements, decisions and implementation plan
 
 **Application:** Now Plugin Updater · **Author:** Gianmario Marongiu
-**Status (2027-01-01):** Phases 0–4 closed (Phase 4 exit in `docs/v200_history.md` §7.3). Next: Phase 5 (pre-flight, relaunch, roles) merged with Phase 6 (UX); Phase 7 prepared offline in parallel. Working model from 2027-01-01: one approval per phase with a written write perimeter (CLAUDE.md). The step records of Phase 0 (§5.7–§5.18) and of Phases 2–4 (§7.1–§7.3) live in `docs/v200_history.md`, same numbering.
+**Status (2027-01-01):** Phases 0–4 closed (Phase 4 exit in `docs/v200_history.md` §7.3). Phase 5 (pre-flight, relaunch, roles, merged with Phase 6 UX) built, deployed and tested live, awaiting the exit review (§7.4); Phase 7 prepared offline in parallel (`docs/phase7_prep.md`). Working model from 2027-01-01: one approval per phase with a written write perimeter (CLAUDE.md). The step records of Phase 0 (§5.7–§5.18) and of Phases 2–4 (§7.1–§7.3) live in `docs/v200_history.md`, same numbering.
 **Baseline:** v1.7.2 (`NowPluginUpdater172.xml`, §18.8 of `plugin_updater_spec.md`).
 **Companion documents:** `plugin_updater_spec.md` (the v1.x specification; its §2 constraints and §15 lessons still apply unless this document overrides them explicitly), `v172_backlog.md` (finding ids S*, P*, U*, A*, C*, F*).
 
@@ -302,6 +302,26 @@ From 2027-01-01: each phase starts with a plan that lists its write perimeter; i
 ### 7.1–7.3 Progress of Phases 2–4
 
 Moved to `docs/v200_history.md` (same numbering): Phase 2 closed 2026-12-30, Phase 3 closed 2026-12-30, Phase 4 closed 2027-01-01 (exit matrix in §7.3 there).
+
+### 7.4 Progress of Phase 5 (PF, RF, RO + UX), 2027-01-01 — awaiting the exit review
+
+Steps (one line each):
+- **5.1 probe** ✔ read-only: `u_relaunch_of` present, `u_preflight` missing, `npu_viewer` free, 25 NPU ACLs all admin, `upload_base_url` empty on the 3 instances.
+- **5.2 code** ✔ `NPUPreflight` (new), façade guard `READ_METHODS` + `canWrite`, relaunch (`relaunch_of`, `relaunchCandidates`), UI modules Preflight/Relaunch, read-only view, responsive + dark mode (UX-R1–R3). Code review by a subagent: 4 bugs fixed before the deploy (no remote read after the first remote block; relaunch of a log-only batch; stale `relaunch_of` in Suites/Wizard; duplicate remote row). Decided in the same step: `getBatchStatus` ignores `reconcile` for non-admins (the viewer writes nothing).
+- **5.3 deploy** ✔ on empgmarongiu1 with the new exec kit (`tools/snexec.py`, `tools/deploy/`, manifest `phase5.json`): 7 files + 11 data operations, SHA-checked, into update set "Now Plugin Updater 2.0.0 - Phase 5" (`1fafa3c9876d1310188eeace8bbb3514`, 20 entries); two follow-up redeploys from the live test (`phase5b.json`: Script Includes; `phase5c.json`: UI Page).
+- **5.4 live** ✔ server tests `tools/live/p5_server.js` + browser (headless Chromium, own process):
+  - pre-flight passes locally (picker, Store download, queue, in-flight, sync age) and on Australia (remote, same checks); property 0 → sync-age warning, restored to 24;
+  - seeded failed batches (no install) → "Relaunch failed" → Wizard with the failed app only → pre-flight in the dialog → **real installs: Appointment Booking 30.1.2→30.1.3 (console), Activity Timer 2.0.3→2.0.4 (Australia), installed versions verified (arbiter)**; new batches carry `u_relaunch_of` and `u_preflight`; a malformed and a cross-instance `relaunch_of` are refused before any insert;
+  - viewer `npu.viewer.test` (only `npu_viewer`): every read method ok, 10 write methods `forbidden`, `canWrite=false`, no alias in `listInstances`, field ACL hides `u_alias` on the record, batch readable not writable, audit table closed; page in read-only mode. Bugs found and fixed: the viewer's Monitor listed only its own batches (`listBatches`/`myLatestBatch` now all users for non-admins) and the Instances "Add instance" link stayed visible (`#inst-add`);
+  - admin smoke after the redeploys: no page error, dark mode and a 700 px layout render.
+  - Not run live: "PF bad host" (the Validate BR needs a real alias whose connection matches the URL: it would have meant a new credential sent to an unknown host; covered offline); the failing side of picker, queue, in-flight, remote and demo-data checks (offline only); the Polaris side panel.
+
+New platform facts:
+- `now-sdk exec` with `SN_SDK_*` environment variables runs a ~540 KB server script from stdin in one call (about 5 s), with output; `sys_security_acl` and `sys_security_acl_role` inserts from it work **without** `security_admin` elevation on empgmarongiu1.
+- `failRows` codes: `launch_failed` locally; on a remote instance only `batch_timeout` or `session_expired`.
+- With an NPU install running (local and remote), the queue check still reports "free": the platform queues a second CI/CD batch (PG3), and §4.8 blocks only a held or stuck queue. A second NPU launch is therefore not blocked by the pre-flight. **Open for the exit review.**
+
+Exit criteria (§7): pre-flight passing ✔ live; failing ◐ (offline for most checks, as decided for Store download); viewer cannot call any write method ✔; 768 px ✔ (700 px live), Polaris side panel ✗ not tested; dark mode ✔ (`prefers-color-scheme`; Polaris dark theme not detected, open UX point).
 
 ## 8. Acceptance criteria (2.0 additions)
 
