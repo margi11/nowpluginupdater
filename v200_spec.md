@@ -1,7 +1,7 @@
 # Now Plugin Updater 2.0 — Requirements, decisions and implementation plan
 
 **Application:** Now Plugin Updater · **Author:** Gianmario Marongiu
-**Status (2027-01-01):** Phases 0–4 closed (Phase 4 exit in `docs/v200_history.md` §7.3). Phase 5 (pre-flight, relaunch, roles, merged with Phase 6 UX) closed 2027-01-01 (§7.4). Phase 7 (packaging) closed 2027-01-02 (§7.5). Phase 8 (GA test campaign) closed 2027-01-02, exit approved (§7.6). GA (merge to `main`) needs its own approval. Working model from 2027-01-01: one approval per phase with a written write perimeter (CLAUDE.md). The step records of Phase 0 (§5.7–§5.18) and of Phases 2–4 (§7.1–§7.3) live in `docs/v200_history.md`, same numbering.
+**Status (2027-01-01):** Phases 0–4 closed (Phase 4 exit in `docs/v200_history.md` §7.3). Phase 5 (pre-flight, relaunch, roles, merged with Phase 6 UX) closed 2027-01-01 (§7.4). Phase 7 (packaging) closed 2027-01-02 (§7.5). Phase 8 (GA test campaign) closed 2027-01-02, exit approved (§7.6). 2.0.0 GA 2027-01-02 (§7.7). Working model from 2027-01-01: one approval per phase with a written write perimeter (CLAUDE.md). The step records of Phase 0 (§5.7–§5.18) and of Phases 2–4 (§7.1–§7.3) live in `docs/v200_history.md`, same numbering.
 **Baseline:** v1.7.2 (`NowPluginUpdater172.xml`, §18.8 of `plugin_updater_spec.md`).
 **Companion documents:** `plugin_updater_spec.md` (the v1.x specification; its §2 constraints and §15 lessons still apply unless this document overrides them explicitly), `v172_backlog.md` (finding ids S*, P*, U*, A*, C*, F*).
 
@@ -367,6 +367,13 @@ Exit criteria (§7.6): pre-flight failing side ✔ (Store download offline); dar
 - **8.8 exit** ✔ (user, 2027-01-02): exit reviewed and approved, Phase 8 closed. Next: GA, with a separate approval.
 - **8.9** ✔ (2027-01-02, before GA) landing page rebuilt for 2.0: screenshots of the real UI Page with a simulated server and fictitious data (`assets/screens/`), new user guide `guide.html`; embedded XML unchanged (download verified). 
 - **8.10** ✔ (user approval 2027-01-02, light verification: no reset) in-app Guide updated (remote instances, pre-flight, relaunch, viewer role); deployed on the console (update set "Now Plugin Updater 2.0.0 - Guide", UI Page only) and merged natively with the release set. Release XML `NowPluginUpdater200.xml` replaced: 1,641,561 bytes, 275 entries, SHA-256 `4793cf58dde603d1…`, only the UI Page entry differs from `896f735b…`, lineage against 1.7.2 and the previous build green. Australia upgrade: 0 preview problems (6 inserted / 269 updated), page = `src/`, 1,596 log rows kept; ATF 6/6 on the console. Not repeated on this build: from-scratch install and live 1.7.2 → 2.0 upgrade. The *Merge* rewrote `…install_log_null` to `…_NULL` again: restored before the export.
+
+### 7.7 GA 2.0.0 — 2027-01-02
+
+- Approved by the user; `release/2.0` merged into `main` with `--no-ff` (`662e8ce`), tree equal to the branch, harness 470/470 and `check.js` green, `main` pushed (Netlify publishes).
+- Published landing page checked by the user: OK (the automated page and download check was not run: the site address is not in the repository).
+- Tag `v200` and GitHub release "Now Plugin Updater 2.0.0" with `NowPluginUpdater200.xml` (SHA-256 `4793cf58dde603d1…`).
+- Rollback: republish the previous Netlify deploy, or `git revert -m 1 662e8ce`.
 
 ## 8. Acceptance criteria (2.0 additions)
 
