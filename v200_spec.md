@@ -354,6 +354,9 @@ New platform fact: a long `now-sdk exec` (the reset) outlives the client timeout
 
 **Exit.** Every pre-flight check seen failing live (except Store download); dark theme and side panel verified; Australia as console: upgrade, ATF, one real update; final XML 0 preview problems from scratch and as upgrade, ATF green.
 
+Outcomes:
+- **8.1** ✔ Australia Patch 10w53 as console: 1.7.2 → 2.0.0 with the release XML, 275 entries, 0 preview problems, 20/20 code files equal to `src/`, 1,594 log rows kept; ATF set committed, 6/6 green; remote Brazil through a new alias and service user: connection test, snapshot, 511 updatable apps, queue health; 450 local; no page error.
+
 ## 8. Acceptance criteria (2.0 additions)
 
 - A remote instance can be added only with an allowed `https` host and a valid Credential Alias; no API ever returns a credential to the client.
