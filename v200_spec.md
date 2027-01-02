@@ -332,6 +332,7 @@ Steps (one line each):
 - **7.3** ✔ 4 property entries moved to Default, no platform noise, 30 sets completed and merged natively into "Now Plugin Updater 2.0.0" (`f71e96598365931076f69320ceaad39b`, 275 entries).
 - **7.4** ✔ `NowPluginUpdater200.xml` (1,635,109 bytes, SHA-256 `1e4713752c4ff9ed…`); lineage against 1.7.2 green, 59/59 guids in history.
 - **7.5** ✔ Phase 5 test user deleted; reset #1 `RESULT: CLEAN`; from-scratch install: 275 inserted, 0 updated, 0 collisions, 0 preview problems; code = `src/`, 6 tables, 2 active jobs, 26 ACLs with `admin`/`npu_viewer` roles only, UI smoke without page errors.
+- **7.6** ✔ ATF suite "NPU 2.0 smoke" (6 server-side tests, sources in `tools/atf/`) 6/6 green on the from-scratch install, run with the CI/CD test suite API; exported apart as `NowPluginUpdater200_ATF.xml` (19 entries), not part of the release.
 
 New platform fact: a long `now-sdk exec` (the reset) outlives the client timeout and completes on the instance; check with read-only queries, do not relaunch.
 
