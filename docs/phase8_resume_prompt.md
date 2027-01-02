@@ -1,0 +1,1 @@
+Progetto Now Plugin Updater 2.0 (branch release/2.0). La Fase 8 (test per il GA) è stata eseguita il 2027-01-02, passi 8.0–8.7, cleanup compreso: esiti e criteri di uscita in v200_spec.md §7.6. Non c'è nulla da riprendere: resta la revisione di uscita dell'utente, poi il GA (merge su main, che pubblica la landing) con approvazione separata.

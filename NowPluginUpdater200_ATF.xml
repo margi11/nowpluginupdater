@@ -1,0 +1,683 @@
+<?xml version="1.0" encoding="UTF-8"?><unload unload_date="2027-01-02 07:54:12">
+<sys_remote_update_set action="INSERT_OR_UPDATE">
+<application display_value="Global">global</application>
+<application_name>Global</application_name>
+<application_scope>global</application_scope>
+<application_version/>
+<collisions/>
+<commit_date/>
+<deleted/>
+<description>ATF smoke suite of Now Plugin Updater 2.0.</description>
+<inserted/>
+<name>NPU 2.0 ATF</name>
+<origin_sys_id/>
+<parent display_value=""/>
+<release_date/>
+<remote_base_update_set display_value=""/>
+<remote_parent_id/>
+<remote_sys_id>2bc062d987659310188eeace8bbb35a5</remote_sys_id>
+<state>loaded</state>
+<summary/>
+<sys_class_name>sys_remote_update_set</sys_class_name>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2027-01-02 07:53:45</sys_created_on>
+<sys_id>2411ee1d87659310188eeace8bbb3542</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2027-01-02 07:53:45</sys_updated_on>
+<update_set display_value=""/>
+<update_source display_value=""/>
+<updated/>
+</sys_remote_update_set>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="Global">global</application>
+<category>customer</category>
+<comments/>
+<name>sys_atf_step_d4d0a2d987659310188eeace8bbb3590</name>
+<payload><![CDATA[<?xml version="1.0" encoding="UTF-8"?><record_update table="sys_atf_step"><sys_atf_step action="INSERT_OR_UPDATE"><active>true</active><callable_outputs/><copied_from/><description>Run Server Side Validation Script</description><display_name>Run Server Side Script</display_name><inputs/><mugshots_cache_json/><notes/><order>1</order><step_config display_value="Run Server Side Script">41de4a935332120028bc29cac2dc349a</step_config><sys_class_name>sys_atf_step</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2027-01-02 07:52:39</sys_created_on><sys_id>d4d0a2d987659310188eeace8bbb3590</sys_id><sys_mod_count>1</sys_mod_count><sys_name>Run Server Side Script</sys_name><sys_package display_value="Global" source="global">global</sys_package><sys_policy/><sys_scope display_value="Global">global</sys_scope><sys_update_name>sys_atf_step_d4d0a2d987659310188eeace8bbb3590</sys_update_name><sys_updated_by>admin</sys_updated_by><sys_updated_on>2027-01-02 07:52:39</sys_updated_on><table/><test display_value="NPU 2.0 - A4 Fixed sys_id claim">d0d0a2d987659310188eeace8bbb3589</test><timeout/><warning_message/></sys_atf_step><sys_variable_value action="delete_multiple" query="document_key=d4d0a2d987659310188eeace8bbb3590"/><sys_variable_value action="INSERT_OR_UPDATE"><document>sys_atf_step</document><document_key>d4d0a2d987659310188eeace8bbb3590</document_key><order>100</order><sys_class_name>sys_variable_value</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2027-01-02 07:52:39</sys_created_on><sys_id>18d0a2d987659310188eeace8bbb3592</sys_id><sys_mod_count>0</sys_mod_count><sys_updated_by>admin</sys_updated_by><sys_updated_on>2027-01-02 07:52:39</sys_updated_on><value>3.1</value><variable display_value="Jasmine version">42f2564b73031300440211d8faf6a777</variable></sys_variable_value><sys_variable_value action="INSERT_OR_UPDATE"><document>sys_atf_step</document><document_key>d4d0a2d987659310188eeace8bbb3590</document_key><order>200</order><sys_class_name>sys_variable_value</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2027-01-02 07:52:39</sys_created_on><sys_id>d0d0a2d987659310188eeace8bbb3593</sys_id><sys_mod_count>1</sys_mod_count><sys_updated_by>admin</sys_updated_by><sys_updated_on>2027-01-02 07:52:39</sys_updated_on><value>(function(outputs, steps, stepResult, assertEqual) {
+    var fails = [];
+    function eq(what, got, want) { if (got !== want) { fails.push(what + ': expected ' + want + ', got ' + got); } }
+    var id = gs.generateGUID();
+    function claim() {
+        var g = new GlideRecord('u_plugin_updater_state');
+        g.initialize();
+        g.setNewGuidValue(id);
+        g.setValue('u_key', 'npu_atf_claim');
+        return g.insert();
+    }
+    eq('first claim wins', '' + claim(), '' + id);
+    eq('second claim loses', !!claim(), false);
+    var n = new GlideRecord('u_plugin_updater_state');
+    n.addQuery('sys_id', id);
+    n.query();
+    eq('one row', n.getRowCount(), 1);
+    stepResult.setOutputMessage(fails.length ? fails.join('; ') : 'ok');
+    return fails.length === 0;
+})(outputs, steps, stepResult, assertEqual);
+</value><variable display_value="Test script">989d9e235324220002c6435723dc3484</variable></sys_variable_value></record_update>]]></payload>
+<payload_hash>-1808859078</payload_hash>
+<remote_update_set display_value="NPU 2.0 ATF">2411ee1d87659310188eeace8bbb3542</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2027-01-02 07:53:46</sys_created_on>
+<sys_id>2811ee1d87659310188eeace8bbb3546</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1a2d562ead10000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2027-01-02 07:53:46</sys_updated_on>
+<table/>
+<target_name>Run Server Side Script</target_name>
+<type>Test Step</type>
+<update_domain>global</update_domain>
+<update_guid>5cd0a2d932659310051b63271cf5e29e</update_guid>
+<update_guid_history>5cd0a2d932659310051b63271cf5e29e:-1808859078,10d0a2d9ed65931051763511f700b697:-667853198</update_guid_history>
+<update_set display_value=""/>
+<view/>
+</sys_update_xml>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="Global">global</application>
+<category>customer</category>
+<comments/>
+<name>sys_atf_test_3bc062d987659310188eeace8bbb35d5</name>
+<payload><![CDATA[<?xml version="1.0" encoding="UTF-8"?><record_update table="sys_atf_test"><sys_atf_test action="INSERT_OR_UPDATE"><active>true</active><copied_from/><description>NPU 2.0 - A1 Install integrity</description><enable_parameterized_testing>false</enable_parameterized_testing><fail_on_server_error>false</fail_on_server_error><name>NPU 2.0 - A1 Install integrity</name><parameters/><remember/><sn_atf_tg_generated>false</sn_atf_tg_generated><sys_class_name>sys_atf_test</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2027-01-02 07:52:36</sys_created_on><sys_id>3bc062d987659310188eeace8bbb35d5</sys_id><sys_mod_count>0</sys_mod_count><sys_name>NPU 2.0 - A1 Install integrity</sys_name><sys_package display_value="Global" source="global">global</sys_package><sys_policy/><sys_scope display_value="Global">global</sys_scope><sys_update_name>sys_atf_test_3bc062d987659310188eeace8bbb35d5</sys_update_name><sys_updated_by>admin</sys_updated_by><sys_updated_on>2027-01-02 07:52:36</sys_updated_on><test_origin>manual</test_origin></sys_atf_test><sys_variable_value action="delete_multiple" query="document_key=3bc062d987659310188eeace8bbb35d5"/></record_update>]]></payload>
+<payload_hash>1791890156</payload_hash>
+<remote_update_set display_value="NPU 2.0 ATF">2411ee1d87659310188eeace8bbb3542</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2027-01-02 07:53:46</sys_created_on>
+<sys_id>3411ee1d87659310188eeace8bbb3549</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1a2d562e0d90000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2027-01-02 07:53:46</sys_updated_on>
+<table/>
+<target_name>NPU 2.0 - A1 Install integrity</target_name>
+<type>Test</type>
+<update_domain>global</update_domain>
+<update_guid>fbc062d98e6593105ee3a353356d7cdc</update_guid>
+<update_guid_history>fbc062d98e6593105ee3a353356d7cdc:1791890156</update_guid_history>
+<update_set display_value=""/>
+<view/>
+</sys_update_xml>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="Global">global</application>
+<category>customer</category>
+<comments/>
+<name>sys_atf_test_suite_test_68d0e2d987659310188eeace8bbb3540</name>
+<payload><![CDATA[<?xml version="1.0" encoding="UTF-8"?><record_update table="sys_atf_test_suite_test"><sys_atf_test_suite_test action="INSERT_OR_UPDATE"><abort_on_failure>false</abort_on_failure><order>600</order><sys_class_name>sys_atf_test_suite_test</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2027-01-02 07:52:40</sys_created_on><sys_id>68d0e2d987659310188eeace8bbb3540</sys_id><sys_mod_count>0</sys_mod_count><sys_name>e8d0a2d987659310188eeace8bbb35f6</sys_name><sys_package display_value="Global" source="global">global</sys_package><sys_policy/><sys_scope display_value="Global">global</sys_scope><sys_update_name>sys_atf_test_suite_test_68d0e2d987659310188eeace8bbb3540</sys_update_name><sys_updated_by>admin</sys_updated_by><sys_updated_on>2027-01-02 07:52:40</sys_updated_on><test display_value="NPU 2.0 - A6 Server-side write guard">e8d0a2d987659310188eeace8bbb35f6</test><test_suite display_value="NPU 2.0 smoke">6bc062d987659310188eeace8bbb35ca</test_suite></sys_atf_test_suite_test></record_update>]]></payload>
+<payload_hash>1893635857</payload_hash>
+<remote_update_set display_value="NPU 2.0 ATF">2411ee1d87659310188eeace8bbb3542</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2027-01-02 07:53:46</sys_created_on>
+<sys_id>3811ee1d87659310188eeace8bbb355a</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1a2d562eea90000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2027-01-02 07:53:46</sys_updated_on>
+<table/>
+<target_name>e8d0a2d987659310188eeace8bbb35f6</target_name>
+<type>Test Suite Test</type>
+<update_domain>global</update_domain>
+<update_guid>2cd0e2d919659310b399884c912fef43</update_guid>
+<update_guid_history>2cd0e2d919659310b399884c912fef43:1893635857</update_guid_history>
+<update_set display_value=""/>
+<view/>
+</sys_update_xml>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="Global">global</application>
+<category>customer</category>
+<comments/>
+<name>sys_atf_test_e8d0a2d987659310188eeace8bbb35f6</name>
+<payload><![CDATA[<?xml version="1.0" encoding="UTF-8"?><record_update table="sys_atf_test"><sys_atf_test action="INSERT_OR_UPDATE"><active>true</active><copied_from/><description>NPU 2.0 - A6 Server-side write guard</description><enable_parameterized_testing>false</enable_parameterized_testing><fail_on_server_error>false</fail_on_server_error><name>NPU 2.0 - A6 Server-side write guard</name><parameters/><remember/><sn_atf_tg_generated>false</sn_atf_tg_generated><sys_class_name>sys_atf_test</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2027-01-02 07:52:39</sys_created_on><sys_id>e8d0a2d987659310188eeace8bbb35f6</sys_id><sys_mod_count>0</sys_mod_count><sys_name>NPU 2.0 - A6 Server-side write guard</sys_name><sys_package display_value="Global" source="global">global</sys_package><sys_policy/><sys_scope display_value="Global">global</sys_scope><sys_update_name>sys_atf_test_e8d0a2d987659310188eeace8bbb35f6</sys_update_name><sys_updated_by>admin</sys_updated_by><sys_updated_on>2027-01-02 07:52:39</sys_updated_on><test_origin>manual</test_origin></sys_atf_test><sys_variable_value action="delete_multiple" query="document_key=e8d0a2d987659310188eeace8bbb35f6"/></record_update>]]></payload>
+<payload_hash>1769699858</payload_hash>
+<remote_update_set display_value="NPU 2.0 ATF">2411ee1d87659310188eeace8bbb3542</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2027-01-02 07:53:46</sys_created_on>
+<sys_id>3c11ee1d87659310188eeace8bbb3557</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1a2d562ed0e0000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2027-01-02 07:53:46</sys_updated_on>
+<table/>
+<target_name>NPU 2.0 - A6 Server-side write guard</target_name>
+<type>Test</type>
+<update_domain>global</update_domain>
+<update_guid>e8d0e2d952659310865e593eadb58f14</update_guid>
+<update_guid_history>e8d0e2d952659310865e593eadb58f14:1769699858</update_guid_history>
+<update_set display_value=""/>
+<view/>
+</sys_update_xml>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="Global">global</application>
+<category>customer</category>
+<comments/>
+<name>sys_atf_step_04d0a2d987659310188eeace8bbb3548</name>
+<payload><![CDATA[<?xml version="1.0" encoding="UTF-8"?><record_update table="sys_atf_step"><sys_atf_step action="INSERT_OR_UPDATE"><active>true</active><callable_outputs/><copied_from/><description>Run Server Side Validation Script</description><display_name>Run Server Side Script</display_name><inputs/><mugshots_cache_json/><notes/><order>1</order><step_config display_value="Run Server Side Script">41de4a935332120028bc29cac2dc349a</step_config><sys_class_name>sys_atf_step</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2027-01-02 07:52:38</sys_created_on><sys_id>04d0a2d987659310188eeace8bbb3548</sys_id><sys_mod_count>1</sys_mod_count><sys_name>Run Server Side Script</sys_name><sys_package display_value="Global" source="global">global</sys_package><sys_policy/><sys_scope display_value="Global">global</sys_scope><sys_update_name>sys_atf_step_04d0a2d987659310188eeace8bbb3548</sys_update_name><sys_updated_by>admin</sys_updated_by><sys_updated_on>2027-01-02 07:52:38</sys_updated_on><table/><test display_value="NPU 2.0 - A2 Version comparison">00d0a2d987659310188eeace8bbb3541</test><timeout/><warning_message/></sys_atf_step><sys_variable_value action="delete_multiple" query="document_key=04d0a2d987659310188eeace8bbb3548"/><sys_variable_value action="INSERT_OR_UPDATE"><document>sys_atf_step</document><document_key>04d0a2d987659310188eeace8bbb3548</document_key><order>200</order><sys_class_name>sys_variable_value</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2027-01-02 07:52:38</sys_created_on><sys_id>00d0a2d987659310188eeace8bbb354b</sys_id><sys_mod_count>1</sys_mod_count><sys_updated_by>admin</sys_updated_by><sys_updated_on>2027-01-02 07:52:38</sys_updated_on><value>(function(outputs, steps, stepResult, assertEqual) {
+    var fails = [];
+    function eq(what, got, want) { if (got !== want) { fails.push(what + ': expected ' + want + ', got ' + got); } }
+    var b = new global.NPUBase();
+    [['1.10.0', '1.9.0', 1], ['1.9.0', '1.10.0', -1], ['2.0', '2.0.0', 0], ['30.1.3', '30.1.2', 1],
+     ['1.0.1', '1.0', 1], ['', '', 0], ['3.0.0', '', 1]].forEach(function(c) {
+        eq('_cmpVer(' + c[0] + ', ' + c[1] + ')', b._cmpVer(c[0], c[1]), c[2]);
+    });
+    stepResult.setOutputMessage(fails.length ? fails.join('; ') : 'ok');
+    return fails.length === 0;
+})(outputs, steps, stepResult, assertEqual);
+</value><variable display_value="Test script">989d9e235324220002c6435723dc3484</variable></sys_variable_value><sys_variable_value action="INSERT_OR_UPDATE"><document>sys_atf_step</document><document_key>04d0a2d987659310188eeace8bbb3548</document_key><order>100</order><sys_class_name>sys_variable_value</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2027-01-02 07:52:38</sys_created_on><sys_id>44d0a2d987659310188eeace8bbb354a</sys_id><sys_mod_count>0</sys_mod_count><sys_updated_by>admin</sys_updated_by><sys_updated_on>2027-01-02 07:52:38</sys_updated_on><value>3.1</value><variable display_value="Jasmine version">42f2564b73031300440211d8faf6a777</variable></sys_variable_value></record_update>]]></payload>
+<payload_hash>1411892327</payload_hash>
+<remote_update_set display_value="NPU 2.0 ATF">2411ee1d87659310188eeace8bbb3542</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2027-01-02 07:53:45</sys_created_on>
+<sys_id>6011ee1d87659310188eeace8bbb3543</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1a2d562e7980000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2027-01-02 07:53:45</sys_updated_on>
+<table/>
+<target_name>Run Server Side Script</target_name>
+<type>Test Step</type>
+<update_domain>global</update_domain>
+<update_guid>88d0a2d9c96593100ef08fec5c80ab56</update_guid>
+<update_guid_history>88d0a2d9c96593100ef08fec5c80ab56:1411892327,4cd0a2d9d465931032c9d5a5a2946b4e:-1758218904</update_guid_history>
+<update_set display_value=""/>
+<view/>
+</sys_update_xml>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="Global">global</application>
+<category>customer</category>
+<comments/>
+<name>sys_atf_test_18d0a2d987659310188eeace8bbb35b3</name>
+<payload><![CDATA[<?xml version="1.0" encoding="UTF-8"?><record_update table="sys_atf_test"><sys_atf_test action="INSERT_OR_UPDATE"><active>true</active><copied_from/><description>NPU 2.0 - A5 Installed version is the outcome</description><enable_parameterized_testing>false</enable_parameterized_testing><fail_on_server_error>false</fail_on_server_error><name>NPU 2.0 - A5 Installed version is the outcome</name><parameters/><remember/><sn_atf_tg_generated>false</sn_atf_tg_generated><sys_class_name>sys_atf_test</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2027-01-02 07:52:39</sys_created_on><sys_id>18d0a2d987659310188eeace8bbb35b3</sys_id><sys_mod_count>0</sys_mod_count><sys_name>NPU 2.0 - A5 Installed version is the outcome</sys_name><sys_package display_value="Global" source="global">global</sys_package><sys_policy/><sys_scope display_value="Global">global</sys_scope><sys_update_name>sys_atf_test_18d0a2d987659310188eeace8bbb35b3</sys_update_name><sys_updated_by>admin</sys_updated_by><sys_updated_on>2027-01-02 07:52:39</sys_updated_on><test_origin>manual</test_origin></sys_atf_test><sys_variable_value action="delete_multiple" query="document_key=18d0a2d987659310188eeace8bbb35b3"/></record_update>]]></payload>
+<payload_hash>-728886003</payload_hash>
+<remote_update_set display_value="NPU 2.0 ATF">2411ee1d87659310188eeace8bbb3542</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2027-01-02 07:53:46</sys_created_on>
+<sys_id>6811ee1d87659310188eeace8bbb3548</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1a2d562eb850000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2027-01-02 07:53:46</sys_updated_on>
+<table/>
+<target_name>NPU 2.0 - A5 Installed version is the outcome</target_name>
+<type>Test</type>
+<update_domain>global</update_domain>
+<update_guid>98d0a2d98e659310ab05f571f992ffb8</update_guid>
+<update_guid_history>98d0a2d98e659310ab05f571f992ffb8:-728886003</update_guid_history>
+<update_set display_value=""/>
+<view/>
+</sys_update_xml>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="Global">global</application>
+<category>customer</category>
+<comments/>
+<name>sys_atf_step_d0d0a2d987659310188eeace8bbb35c7</name>
+<payload><![CDATA[<?xml version="1.0" encoding="UTF-8"?><record_update table="sys_atf_step"><sys_atf_step action="INSERT_OR_UPDATE"><active>true</active><callable_outputs/><copied_from/><description>Run Server Side Validation Script</description><display_name>Run Server Side Script</display_name><inputs/><mugshots_cache_json/><notes/><order>1</order><step_config display_value="Run Server Side Script">41de4a935332120028bc29cac2dc349a</step_config><sys_class_name>sys_atf_step</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2027-01-02 07:52:39</sys_created_on><sys_id>d0d0a2d987659310188eeace8bbb35c7</sys_id><sys_mod_count>1</sys_mod_count><sys_name>Run Server Side Script</sys_name><sys_package display_value="Global" source="global">global</sys_package><sys_policy/><sys_scope display_value="Global">global</sys_scope><sys_update_name>sys_atf_step_d0d0a2d987659310188eeace8bbb35c7</sys_update_name><sys_updated_by>admin</sys_updated_by><sys_updated_on>2027-01-02 07:52:39</sys_updated_on><table/><test display_value="NPU 2.0 - A5 Installed version is the outcome">18d0a2d987659310188eeace8bbb35b3</test><timeout/><warning_message/></sys_atf_step><sys_variable_value action="delete_multiple" query="document_key=d0d0a2d987659310188eeace8bbb35c7"/><sys_variable_value action="INSERT_OR_UPDATE"><document>sys_atf_step</document><document_key>d0d0a2d987659310188eeace8bbb35c7</document_key><order>100</order><sys_class_name>sys_variable_value</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2027-01-02 07:52:39</sys_created_on><sys_id>14d0a2d987659310188eeace8bbb35c9</sys_id><sys_mod_count>0</sys_mod_count><sys_updated_by>admin</sys_updated_by><sys_updated_on>2027-01-02 07:52:39</sys_updated_on><value>3.1</value><variable display_value="Jasmine version">42f2564b73031300440211d8faf6a777</variable></sys_variable_value><sys_variable_value action="INSERT_OR_UPDATE"><document>sys_atf_step</document><document_key>d0d0a2d987659310188eeace8bbb35c7</document_key><order>200</order><sys_class_name>sys_variable_value</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2027-01-02 07:52:39</sys_created_on><sys_id>dcd0a2d987659310188eeace8bbb35c9</sys_id><sys_mod_count>1</sys_mod_count><sys_updated_by>admin</sys_updated_by><sys_updated_on>2027-01-02 07:52:39</sys_updated_on><value>(function(outputs, steps, stepResult, assertEqual) {
+    var fails = [];
+    function eq(what, got, want) { if (got !== want) { fails.push(what + ': expected ' + want + ', got ' + got); } }
+    var r = new global.NPUBase()._reconciler();
+    var id = '0123456789abcdef0123456789abcdef', cache = {};
+    cache[id] = '2.1.0';
+    eq('installed equals target', r.verify(id, '2.1.0', cache).matches, true);
+    eq('installed above target', r.verify(id, '2.0.5', cache).matches, true);
+    eq('installed below target', r.verify(id, '2.10.0', cache).matches, false);
+    cache[id] = null;
+    eq('application record missing', r.verify(id, '1.0.0', cache).matches, false);
+    eq('bad id', r.verify('x', '1.0.0', {}).matches, false);
+    var app = new GlideRecord('sys_store_app');
+    app.addNotNullQuery('version');
+    app.setLimit(1);
+    app.query();
+    if (app.next()) {
+        eq('real app at its version', r.verify(app.getUniqueValue(), app.getValue('version')).matches, true);
+        eq('real app below 9999', r.verify(app.getUniqueValue(), '9999.0.0').matches, false);
+    }
+    stepResult.setOutputMessage(fails.length ? fails.join('; ') : 'ok');
+    return fails.length === 0;
+})(outputs, steps, stepResult, assertEqual);
+</value><variable display_value="Test script">989d9e235324220002c6435723dc3484</variable></sys_variable_value></record_update>]]></payload>
+<payload_hash>421337393</payload_hash>
+<remote_update_set display_value="NPU 2.0 ATF">2411ee1d87659310188eeace8bbb3542</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2027-01-02 07:53:46</sys_created_on>
+<sys_id>6c11ee1d87659310188eeace8bbb3545</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1a2d562ec670000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2027-01-02 07:53:46</sys_updated_on>
+<table/>
+<target_name>Run Server Side Script</target_name>
+<type>Test Step</type>
+<update_domain>global</update_domain>
+<update_guid>e4d0a2d908659310863029de4afbf6ee</update_guid>
+<update_guid_history>e4d0a2d908659310863029de4afbf6ee:421337393,1cd0a2d9ff6593107aa704765e8696cd:-1388110046</update_guid_history>
+<update_set display_value=""/>
+<view/>
+</sys_update_xml>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="Global">global</application>
+<category>customer</category>
+<comments/>
+<name>sys_atf_test_d0d0a2d987659310188eeace8bbb3589</name>
+<payload><![CDATA[<?xml version="1.0" encoding="UTF-8"?><record_update table="sys_atf_test"><sys_atf_test action="INSERT_OR_UPDATE"><active>true</active><copied_from/><description>NPU 2.0 - A4 Fixed sys_id claim</description><enable_parameterized_testing>false</enable_parameterized_testing><fail_on_server_error>false</fail_on_server_error><name>NPU 2.0 - A4 Fixed sys_id claim</name><parameters/><remember/><sn_atf_tg_generated>false</sn_atf_tg_generated><sys_class_name>sys_atf_test</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2027-01-02 07:52:38</sys_created_on><sys_id>d0d0a2d987659310188eeace8bbb3589</sys_id><sys_mod_count>0</sys_mod_count><sys_name>NPU 2.0 - A4 Fixed sys_id claim</sys_name><sys_package display_value="Global" source="global">global</sys_package><sys_policy/><sys_scope display_value="Global">global</sys_scope><sys_update_name>sys_atf_test_d0d0a2d987659310188eeace8bbb3589</sys_update_name><sys_updated_by>admin</sys_updated_by><sys_updated_on>2027-01-02 07:52:38</sys_updated_on><test_origin>manual</test_origin></sys_atf_test><sys_variable_value action="delete_multiple" query="document_key=d0d0a2d987659310188eeace8bbb3589"/></record_update>]]></payload>
+<payload_hash>294293640</payload_hash>
+<remote_update_set display_value="NPU 2.0 ATF">2411ee1d87659310188eeace8bbb3542</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2027-01-02 07:53:46</sys_created_on>
+<sys_id>7011ee1d87659310188eeace8bbb3557</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1a2d562e9cf0000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2027-01-02 07:53:46</sys_updated_on>
+<table/>
+<target_name>NPU 2.0 - A4 Fixed sys_id claim</target_name>
+<type>Test</type>
+<update_domain>global</update_domain>
+<update_guid>54d0a2d9616593103c43c0d5d6cb728e</update_guid>
+<update_guid_history>54d0a2d9616593103c43c0d5d6cb728e:294293640</update_guid_history>
+<update_set display_value=""/>
+<view/>
+</sys_update_xml>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="Global">global</application>
+<category>customer</category>
+<comments/>
+<name>sys_atf_test_suite_test_ecd0a2d987659310188eeace8bbb35f0</name>
+<payload><![CDATA[<?xml version="1.0" encoding="UTF-8"?><record_update table="sys_atf_test_suite_test"><sys_atf_test_suite_test action="INSERT_OR_UPDATE"><abort_on_failure>false</abort_on_failure><order>500</order><sys_class_name>sys_atf_test_suite_test</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2027-01-02 07:52:39</sys_created_on><sys_id>ecd0a2d987659310188eeace8bbb35f0</sys_id><sys_mod_count>0</sys_mod_count><sys_name>18d0a2d987659310188eeace8bbb35b3</sys_name><sys_package display_value="Global" source="global">global</sys_package><sys_policy/><sys_scope display_value="Global">global</sys_scope><sys_update_name>sys_atf_test_suite_test_ecd0a2d987659310188eeace8bbb35f0</sys_update_name><sys_updated_by>admin</sys_updated_by><sys_updated_on>2027-01-02 07:52:39</sys_updated_on><test display_value="NPU 2.0 - A5 Installed version is the outcome">18d0a2d987659310188eeace8bbb35b3</test><test_suite display_value="NPU 2.0 smoke">6bc062d987659310188eeace8bbb35ca</test_suite></sys_atf_test_suite_test></record_update>]]></payload>
+<payload_hash>-342768677</payload_hash>
+<remote_update_set display_value="NPU 2.0 ATF">2411ee1d87659310188eeace8bbb3542</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2027-01-02 07:53:46</sys_created_on>
+<sys_id>7811ee1d87659310188eeace8bbb355c</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1a2d562ecb30000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2027-01-02 07:53:46</sys_updated_on>
+<table/>
+<target_name>18d0a2d987659310188eeace8bbb35b3</target_name>
+<type>Test Suite Test</type>
+<update_domain>global</update_domain>
+<update_guid>a0d0a2d944659310b4f8897913b2c3f4</update_guid>
+<update_guid_history>a0d0a2d944659310b4f8897913b2c3f4:-342768677</update_guid_history>
+<update_set display_value=""/>
+<view/>
+</sys_update_xml>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="Global">global</application>
+<category>customer</category>
+<comments/>
+<name>sys_atf_test_suite_test_40d0a2d987659310188eeace8bbb352c</name>
+<payload><![CDATA[<?xml version="1.0" encoding="UTF-8"?><record_update table="sys_atf_test_suite_test"><sys_atf_test_suite_test action="INSERT_OR_UPDATE"><abort_on_failure>false</abort_on_failure><order>100</order><sys_class_name>sys_atf_test_suite_test</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2027-01-02 07:52:38</sys_created_on><sys_id>40d0a2d987659310188eeace8bbb352c</sys_id><sys_mod_count>0</sys_mod_count><sys_name>3bc062d987659310188eeace8bbb35d5</sys_name><sys_package display_value="Global" source="global">global</sys_package><sys_policy/><sys_scope display_value="Global">global</sys_scope><sys_update_name>sys_atf_test_suite_test_40d0a2d987659310188eeace8bbb352c</sys_update_name><sys_updated_by>admin</sys_updated_by><sys_updated_on>2027-01-02 07:52:38</sys_updated_on><test display_value="NPU 2.0 - A1 Install integrity">3bc062d987659310188eeace8bbb35d5</test><test_suite display_value="NPU 2.0 smoke">6bc062d987659310188eeace8bbb35ca</test_suite></sys_atf_test_suite_test></record_update>]]></payload>
+<payload_hash>1051456756</payload_hash>
+<remote_update_set display_value="NPU 2.0 ATF">2411ee1d87659310188eeace8bbb3542</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2027-01-02 07:53:46</sys_created_on>
+<sys_id>7c11ee1d87659310188eeace8bbb3559</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1a2d562e6360000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2027-01-02 07:53:46</sys_updated_on>
+<table/>
+<target_name>3bc062d987659310188eeace8bbb35d5</target_name>
+<type>Test Suite Test</type>
+<update_domain>global</update_domain>
+<update_guid>8cd0a2d9d5659310bfa54081ebad413d</update_guid>
+<update_guid_history>8cd0a2d9d5659310bfa54081ebad413d:1051456756</update_guid_history>
+<update_set display_value=""/>
+<view/>
+</sys_update_xml>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="Global">global</application>
+<category>customer</category>
+<comments/>
+<name>sys_atf_step_6cd0e2d987659310188eeace8bbb3516</name>
+<payload><![CDATA[<?xml version="1.0" encoding="UTF-8"?><record_update table="sys_atf_step"><sys_atf_step action="INSERT_OR_UPDATE"><active>true</active><callable_outputs/><copied_from/><description>Run Server Side Validation Script</description><display_name>Run Server Side Script</display_name><inputs/><mugshots_cache_json/><notes/><order>1</order><step_config display_value="Run Server Side Script">41de4a935332120028bc29cac2dc349a</step_config><sys_class_name>sys_atf_step</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2027-01-02 07:52:39</sys_created_on><sys_id>6cd0e2d987659310188eeace8bbb3516</sys_id><sys_mod_count>1</sys_mod_count><sys_name>Run Server Side Script</sys_name><sys_package display_value="Global" source="global">global</sys_package><sys_policy/><sys_scope display_value="Global">global</sys_scope><sys_update_name>sys_atf_step_6cd0e2d987659310188eeace8bbb3516</sys_update_name><sys_updated_by>admin</sys_updated_by><sys_updated_on>2027-01-02 07:52:40</sys_updated_on><table/><test display_value="NPU 2.0 - A6 Server-side write guard">e8d0a2d987659310188eeace8bbb35f6</test><timeout/><warning_message/></sys_atf_step><sys_variable_value action="delete_multiple" query="document_key=6cd0e2d987659310188eeace8bbb3516"/><sys_variable_value action="INSERT_OR_UPDATE"><document>sys_atf_step</document><document_key>6cd0e2d987659310188eeace8bbb3516</document_key><order>200</order><sys_class_name>sys_variable_value</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2027-01-02 07:52:40</sys_created_on><sys_id>68d0e2d987659310188eeace8bbb3519</sys_id><sys_mod_count>1</sys_mod_count><sys_updated_by>admin</sys_updated_by><sys_updated_on>2027-01-02 07:52:40</sys_updated_on><value>(function(outputs, steps, stepResult, assertEqual) {
+    var fails = [];
+    function eq(what, got, want) { if (got !== want) { fails.push(what + ': expected ' + want + ', got ' + got); } }
+    var me = gs.getUserID();
+    function makeUser(role) {
+        var u = new GlideRecord('sys_user');
+        u.initialize();
+        u.setValue('user_name', 'npu.atf.' + gs.generateGUID().substring(0, 10));
+        u.setValue('active', true);
+        var uid = u.insert();
+        if (role) {
+            var r = new GlideRecord('sys_user_role');
+            if (r.get('name', role)) {
+                var h = new GlideRecord('sys_user_has_role');
+                h.initialize();
+                h.setValue('user', uid);
+                h.setValue('role', r.getUniqueValue());
+                h.insert();
+            } else { fails.push('role ' + role + ' missing'); }
+        }
+        return uid;
+    }
+    var viewer = makeUser('npu_viewer'), nobody = makeUser('');
+    var all = ('getUpdatableApps getUpdateImpact getHomeData listInstances testInstance getFleet refreshSnapshot refreshLive ' +
+        'getMatrixColumn getFleetRun syncStore getSyncProgress createBatch launchRemote getSuites getSuitePlan checkSuitePlan ' +
+        'createSuiteBatch relaunchCandidates getPreflight launchSuite claimSuite attachSuitePlan findSuiteLaunch attachSchedule ' +
+        'rescheduleBatch cancelSchedule listSchedules scheduleTime nextSlot getMyLatestBatch getActiveBatch listBatches ' +
+        'getBatchStatus cancelRemaining claimRow findLaunch attachWorker attachPlan failRow failRows getQueueHealth releaseStuckOperation').split(' ');
+    try {
+        gs.getSession().impersonate(viewer);
+        var api = new global.PluginUpdaterAjax(), writes = 0;
+        all.forEach(function(m) {
+            if (api.READ_METHODS.hasOwnProperty(m)) { eq('viewer may read ' + m, api._guard(m), true); return; }
+            writes++;
+            var res = JSON.parse(api[m]());
+            eq('viewer refused ' + m, res.code, 'forbidden');
+            eq('viewer canWrite ' + m, res.canWrite, false);
+        });
+        eq('write methods checked', writes &gt; 20, true);
+        gs.getSession().impersonate(nobody);
+        var other = new global.PluginUpdaterAjax();
+        all.forEach(function(m) { eq('no role, refused ' + m, JSON.parse(other[m]()).code, 'forbidden'); });
+    } finally {
+        gs.getSession().impersonate(me);
+    }
+    stepResult.setOutputMessage(fails.length ? fails.join('; ') : 'ok');
+    return fails.length === 0;
+})(outputs, steps, stepResult, assertEqual);
+</value><variable display_value="Test script">989d9e235324220002c6435723dc3484</variable></sys_variable_value><sys_variable_value action="INSERT_OR_UPDATE"><document>sys_atf_step</document><document_key>6cd0e2d987659310188eeace8bbb3516</document_key><order>100</order><sys_class_name>sys_variable_value</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2027-01-02 07:52:39</sys_created_on><sys_id>acd0e2d987659310188eeace8bbb3518</sys_id><sys_mod_count>0</sys_mod_count><sys_updated_by>admin</sys_updated_by><sys_updated_on>2027-01-02 07:52:39</sys_updated_on><value>3.1</value><variable display_value="Jasmine version">42f2564b73031300440211d8faf6a777</variable></sys_variable_value></record_update>]]></payload>
+<payload_hash>1273261164</payload_hash>
+<remote_update_set display_value="NPU 2.0 ATF">2411ee1d87659310188eeace8bbb3542</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2027-01-02 07:53:46</sys_created_on>
+<sys_id>a011ee1d87659310188eeace8bbb3545</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1a2d562ee510000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2027-01-02 07:53:46</sys_updated_on>
+<table/>
+<target_name>Run Server Side Script</target_name>
+<type>Test Step</type>
+<update_domain>global</update_domain>
+<update_guid>60d0e2d9e26593103bec3ff3b19f5d3e</update_guid>
+<update_guid_history>60d0e2d9e26593103bec3ff3b19f5d3e:1273261164,24d0e2d957659310bde40be6b9bb8c36:631046190</update_guid_history>
+<update_set display_value=""/>
+<view/>
+</sys_update_xml>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="Global">global</application>
+<category>customer</category>
+<comments/>
+<name>sys_atf_test_00d0a2d987659310188eeace8bbb3541</name>
+<payload><![CDATA[<?xml version="1.0" encoding="UTF-8"?><record_update table="sys_atf_test"><sys_atf_test action="INSERT_OR_UPDATE"><active>true</active><copied_from/><description>NPU 2.0 - A2 Version comparison</description><enable_parameterized_testing>false</enable_parameterized_testing><fail_on_server_error>false</fail_on_server_error><name>NPU 2.0 - A2 Version comparison</name><parameters/><remember/><sn_atf_tg_generated>false</sn_atf_tg_generated><sys_class_name>sys_atf_test</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2027-01-02 07:52:38</sys_created_on><sys_id>00d0a2d987659310188eeace8bbb3541</sys_id><sys_mod_count>0</sys_mod_count><sys_name>NPU 2.0 - A2 Version comparison</sys_name><sys_package display_value="Global" source="global">global</sys_package><sys_policy/><sys_scope display_value="Global">global</sys_scope><sys_update_name>sys_atf_test_00d0a2d987659310188eeace8bbb3541</sys_update_name><sys_updated_by>admin</sys_updated_by><sys_updated_on>2027-01-02 07:52:38</sys_updated_on><test_origin>manual</test_origin></sys_atf_test><sys_variable_value action="delete_multiple" query="document_key=00d0a2d987659310188eeace8bbb3541"/></record_update>]]></payload>
+<payload_hash>1793827206</payload_hash>
+<remote_update_set display_value="NPU 2.0 ATF">2411ee1d87659310188eeace8bbb3542</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2027-01-02 07:53:46</sys_created_on>
+<sys_id>ac11ee1d87659310188eeace8bbb3547</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1a2d562e6bb0000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2027-01-02 07:53:46</sys_updated_on>
+<table/>
+<target_name>NPU 2.0 - A2 Version comparison</target_name>
+<type>Test</type>
+<update_domain>global</update_domain>
+<update_guid>80d0a2d952659310edd5a75741ce1a46</update_guid>
+<update_guid_history>80d0a2d952659310edd5a75741ce1a46:1793827206</update_guid_history>
+<update_set display_value=""/>
+<view/>
+</sys_update_xml>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="Global">global</application>
+<category>customer</category>
+<comments/>
+<name>sys_atf_test_suite_test_1cd0a2d987659310188eeace8bbb35ad</name>
+<payload><![CDATA[<?xml version="1.0" encoding="UTF-8"?><record_update table="sys_atf_test_suite_test"><sys_atf_test_suite_test action="INSERT_OR_UPDATE"><abort_on_failure>false</abort_on_failure><order>400</order><sys_class_name>sys_atf_test_suite_test</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2027-01-02 07:52:39</sys_created_on><sys_id>1cd0a2d987659310188eeace8bbb35ad</sys_id><sys_mod_count>0</sys_mod_count><sys_name>d0d0a2d987659310188eeace8bbb3589</sys_name><sys_package display_value="Global" source="global">global</sys_package><sys_policy/><sys_scope display_value="Global">global</sys_scope><sys_update_name>sys_atf_test_suite_test_1cd0a2d987659310188eeace8bbb35ad</sys_update_name><sys_updated_by>admin</sys_updated_by><sys_updated_on>2027-01-02 07:52:39</sys_updated_on><test display_value="NPU 2.0 - A4 Fixed sys_id claim">d0d0a2d987659310188eeace8bbb3589</test><test_suite display_value="NPU 2.0 smoke">6bc062d987659310188eeace8bbb35ca</test_suite></sys_atf_test_suite_test></record_update>]]></payload>
+<payload_hash>-1231428513</payload_hash>
+<remote_update_set display_value="NPU 2.0 ATF">2411ee1d87659310188eeace8bbb3542</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2027-01-02 07:53:46</sys_created_on>
+<sys_id>b011ee1d87659310188eeace8bbb3559</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1a2d562eb240000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2027-01-02 07:53:46</sys_updated_on>
+<table/>
+<target_name>d0d0a2d987659310188eeace8bbb3589</target_name>
+<type>Test Suite Test</type>
+<update_domain>global</update_domain>
+<update_guid>dcd0a2d9f965931011e6dfca821f6db0</update_guid>
+<update_guid_history>dcd0a2d9f965931011e6dfca821f6db0:-1231428513</update_guid_history>
+<update_set display_value=""/>
+<view/>
+</sys_update_xml>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="Global">global</application>
+<category>customer</category>
+<comments/>
+<name>sys_atf_test_suite_test_d4d0a2d987659310188eeace8bbb3583</name>
+<payload><![CDATA[<?xml version="1.0" encoding="UTF-8"?><record_update table="sys_atf_test_suite_test"><sys_atf_test_suite_test action="INSERT_OR_UPDATE"><abort_on_failure>false</abort_on_failure><order>300</order><sys_class_name>sys_atf_test_suite_test</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2027-01-02 07:52:38</sys_created_on><sys_id>d4d0a2d987659310188eeace8bbb3583</sys_id><sys_mod_count>0</sys_mod_count><sys_name>8cd0a2d987659310188eeace8bbb355e</sys_name><sys_package display_value="Global" source="global">global</sys_package><sys_policy/><sys_scope display_value="Global">global</sys_scope><sys_update_name>sys_atf_test_suite_test_d4d0a2d987659310188eeace8bbb3583</sys_update_name><sys_updated_by>admin</sys_updated_by><sys_updated_on>2027-01-02 07:52:38</sys_updated_on><test display_value="NPU 2.0 - A3 URL and host allow-list">8cd0a2d987659310188eeace8bbb355e</test><test_suite display_value="NPU 2.0 smoke">6bc062d987659310188eeace8bbb35ca</test_suite></sys_atf_test_suite_test></record_update>]]></payload>
+<payload_hash>-234748052</payload_hash>
+<remote_update_set display_value="NPU 2.0 ATF">2411ee1d87659310188eeace8bbb3542</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2027-01-02 07:53:46</sys_created_on>
+<sys_id>bc11ee1d87659310188eeace8bbb355b</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1a2d562e9400000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2027-01-02 07:53:46</sys_updated_on>
+<table/>
+<target_name>8cd0a2d987659310188eeace8bbb355e</target_name>
+<type>Test Suite Test</type>
+<update_domain>global</update_domain>
+<update_guid>98d0a2d9e265931075f40ebe256ad186</update_guid>
+<update_guid_history>98d0a2d9e265931075f40ebe256ad186:-234748052</update_guid_history>
+<update_set display_value=""/>
+<view/>
+</sys_update_xml>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="Global">global</application>
+<category>customer</category>
+<comments/>
+<name>sys_atf_step_ffc062d987659310188eeace8bbb35de</name>
+<payload><![CDATA[<?xml version="1.0" encoding="UTF-8"?><record_update table="sys_atf_step"><sys_atf_step action="INSERT_OR_UPDATE"><active>true</active><callable_outputs/><copied_from/><description>Run Server Side Validation Script</description><display_name>Run Server Side Script</display_name><inputs/><mugshots_cache_json/><notes/><order>1</order><step_config display_value="Run Server Side Script">41de4a935332120028bc29cac2dc349a</step_config><sys_class_name>sys_atf_step</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2027-01-02 07:52:36</sys_created_on><sys_id>ffc062d987659310188eeace8bbb35de</sys_id><sys_mod_count>1</sys_mod_count><sys_name>Run Server Side Script</sys_name><sys_package display_value="Global" source="global">global</sys_package><sys_policy/><sys_scope display_value="Global">global</sys_scope><sys_update_name>sys_atf_step_ffc062d987659310188eeace8bbb35de</sys_update_name><sys_updated_by>admin</sys_updated_by><sys_updated_on>2027-01-02 07:52:37</sys_updated_on><table/><test display_value="NPU 2.0 - A1 Install integrity">3bc062d987659310188eeace8bbb35d5</test><timeout/><warning_message/></sys_atf_step><sys_variable_value action="delete_multiple" query="document_key=ffc062d987659310188eeace8bbb35de"/><sys_variable_value action="INSERT_OR_UPDATE"><document>sys_atf_step</document><document_key>ffc062d987659310188eeace8bbb35de</document_key><order>200</order><sys_class_name>sys_variable_value</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2027-01-02 07:52:37</sys_created_on><sys_id>77c0a2d987659310188eeace8bbb3519</sys_id><sys_mod_count>1</sys_mod_count><sys_updated_by>admin</sys_updated_by><sys_updated_on>2027-01-02 07:52:37</sys_updated_on><value>(function(outputs, steps, stepResult, assertEqual) {
+    var fails = [];
+    function eq(what, got, want) { if (got !== want) { fails.push(what + ': expected ' + want + ', got ' + got); } }
+    ['NPUBase', 'NPUCatalog', 'NPUStoreSync', 'NPUInstallLog', 'NPUReconciler', 'NPUQueueHealth', 'NPUFleet', 'NPUInstances',
+     'NPURemote', 'NPURemoteAdapter', 'NPULocalAdapter', 'NPUSchedule', 'NPUSuite', 'NPUPreflight', 'PluginUpdaterAjax'].forEach(function(name) {
+        var si = new GlideRecord('sys_script_include');
+        eq('script include ' + name, si.get('name', name), true);
+    });
+    var base = new global.NPUBase();
+    ['_catalog', '_storeSync', '_log', '_reconciler', '_queueHealth', '_fleet', '_schedule', '_suite', '_preflight'].forEach(function(m) {
+        var ok = false;
+        try { ok = !!base[m](); } catch (e) { fails.push(m + ' threw ' + e); }
+        eq('module ' + m, ok, true);
+    });
+    ['install_log', 'batch', 'state', 'audit', 'instance', 'fleet_snapshot'].forEach(function(t) {
+        eq('table u_plugin_updater_' + t, new GlideRecord('u_plugin_updater_' + t).isValid(), true);
+    });
+    var page = new GlideRecord('sys_ui_page');
+    eq('UI page', page.get('name', 'pgi_plugin_updater'), true);
+    [['Plugin Updater - Monitor Batches', '_reconciler().runJob()'], ['Plugin Updater - Fleet Snapshot', '_fleet().runSnapshot()']].forEach(function(j) {
+        var job = new GlideRecord('sysauto_script');
+        var found = job.get('name', j[0]);
+        eq('job ' + j[0], found, true);
+        if (found) {
+            eq('job active ' + j[0], '' + job.getValue('active'), '1');
+            eq('job script ' + j[0], ('' + job.getValue('script')).indexOf(j[1]) &gt;= 0, true);
+        }
+    });
+    stepResult.setOutputMessage(fails.length ? fails.join('; ') : 'ok');
+    return fails.length === 0;
+})(outputs, steps, stepResult, assertEqual);
+</value><variable display_value="Test script">989d9e235324220002c6435723dc3484</variable></sys_variable_value><sys_variable_value action="INSERT_OR_UPDATE"><document>sys_atf_step</document><document_key>ffc062d987659310188eeace8bbb35de</document_key><order>100</order><sys_class_name>sys_variable_value</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2027-01-02 07:52:37</sys_created_on><sys_id>bfc0a2d987659310188eeace8bbb3517</sys_id><sys_mod_count>0</sys_mod_count><sys_updated_by>admin</sys_updated_by><sys_updated_on>2027-01-02 07:52:37</sys_updated_on><value>3.1</value><variable display_value="Jasmine version">42f2564b73031300440211d8faf6a777</variable></sys_variable_value></record_update>]]></payload>
+<payload_hash>-181342406</payload_hash>
+<remote_update_set display_value="NPU 2.0 ATF">2411ee1d87659310188eeace8bbb3542</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2027-01-02 07:53:46</sys_created_on>
+<sys_id>e011ee1d87659310188eeace8bbb3547</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1a2d562e5590000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2027-01-02 07:53:46</sys_updated_on>
+<table/>
+<target_name>Run Server Side Script</target_name>
+<type>Test Step</type>
+<update_domain>global</update_domain>
+<update_guid>ccd0a2d96f65931073f283099a37bf28</update_guid>
+<update_guid_history>ccd0a2d96f65931073f283099a37bf28:-181342406,c0d0a2d94965931068d97ea06da7fd1e:-1120894475</update_guid_history>
+<update_set display_value=""/>
+<view/>
+</sys_update_xml>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="Global">global</application>
+<category>customer</category>
+<comments/>
+<name>sys_atf_step_58d0a2d987659310188eeace8bbb3572</name>
+<payload><![CDATA[<?xml version="1.0" encoding="UTF-8"?><record_update table="sys_atf_step"><sys_atf_step action="INSERT_OR_UPDATE"><active>true</active><callable_outputs/><copied_from/><description>Run Server Side Validation Script</description><display_name>Run Server Side Script</display_name><inputs/><mugshots_cache_json/><notes/><order>1</order><step_config display_value="Run Server Side Script">41de4a935332120028bc29cac2dc349a</step_config><sys_class_name>sys_atf_step</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2027-01-02 07:52:38</sys_created_on><sys_id>58d0a2d987659310188eeace8bbb3572</sys_id><sys_mod_count>1</sys_mod_count><sys_name>Run Server Side Script</sys_name><sys_package display_value="Global" source="global">global</sys_package><sys_policy/><sys_scope display_value="Global">global</sys_scope><sys_update_name>sys_atf_step_58d0a2d987659310188eeace8bbb3572</sys_update_name><sys_updated_by>admin</sys_updated_by><sys_updated_on>2027-01-02 07:52:38</sys_updated_on><table/><test display_value="NPU 2.0 - A3 URL and host allow-list">8cd0a2d987659310188eeace8bbb355e</test><timeout/><warning_message/></sys_atf_step><sys_variable_value action="delete_multiple" query="document_key=58d0a2d987659310188eeace8bbb3572"/><sys_variable_value action="INSERT_OR_UPDATE"><document>sys_atf_step</document><document_key>58d0a2d987659310188eeace8bbb3572</document_key><order>200</order><sys_class_name>sys_variable_value</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2027-01-02 07:52:38</sys_created_on><sys_id>54d0a2d987659310188eeace8bbb3575</sys_id><sys_mod_count>1</sys_mod_count><sys_updated_by>admin</sys_updated_by><sys_updated_on>2027-01-02 07:52:38</sys_updated_on><value>(function(outputs, steps, stepResult, assertEqual) {
+    var fails = [];
+    function eq(what, got, want) { if (got !== want) { fails.push(what + ': expected ' + want + ', got ' + got); } }
+    var i = new global.NPUInstances();
+    var ok = i.normalizeUrl(' HTTPS://Demo1.service-now.com/ ');
+    eq('valid url ok', ok.ok, true);
+    eq('valid url normalized', ok.url, 'https://demo1.service-now.com');
+    ['http://demo1.service-now.com', 'https://10.0.0.1', 'https://demo1.service-now.com:8443', 'https://demo1.service-now.com/x',
+     'https://user@demo1.service-now.com', 'https://[::1]', 'https://localhost', ''].forEach(function(u) {
+        eq('refused ' + u, i.normalizeUrl(u).ok, false);
+    });
+    var allow = { patterns: [{ suffix: 'service-now.com' }], invalid: [] };
+    eq('suffix match', i.hostAllowed('demo1.service-now.com', allow), true);
+    eq('bare suffix', i.hostAllowed('service-now.com', allow), false);
+    eq('look-alike', i.hostAllowed('evilservice-now.com', allow), false);
+    eq('empty list is closed', i.hostAllowed('demo1.service-now.com', { patterns: [], invalid: [] }), false);
+    var prop = new GlideRecord('sys_properties');
+    if (!prop.get('name', 'npu.remote.allowed_hosts')) {
+        eq('default allows service-now.com', i.hostAllowed('demo1.service-now.com'), true);
+        eq('default refuses others', i.hostAllowed('demo1.example.com'), false);
+    }
+    stepResult.setOutputMessage(fails.length ? fails.join('; ') : 'ok');
+    return fails.length === 0;
+})(outputs, steps, stepResult, assertEqual);
+</value><variable display_value="Test script">989d9e235324220002c6435723dc3484</variable></sys_variable_value><sys_variable_value action="INSERT_OR_UPDATE"><document>sys_atf_step</document><document_key>58d0a2d987659310188eeace8bbb3572</document_key><order>100</order><sys_class_name>sys_variable_value</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2027-01-02 07:52:38</sys_created_on><sys_id>98d0a2d987659310188eeace8bbb3574</sys_id><sys_mod_count>0</sys_mod_count><sys_updated_by>admin</sys_updated_by><sys_updated_on>2027-01-02 07:52:38</sys_updated_on><value>3.1</value><variable display_value="Jasmine version">42f2564b73031300440211d8faf6a777</variable></sys_variable_value></record_update>]]></payload>
+<payload_hash>886971919</payload_hash>
+<remote_update_set display_value="NPU 2.0 ATF">2411ee1d87659310188eeace8bbb3542</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2027-01-02 07:53:46</sys_created_on>
+<sys_id>e411ee1d87659310188eeace8bbb3544</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1a2d562e9020000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2027-01-02 07:53:46</sys_updated_on>
+<table/>
+<target_name>Run Server Side Script</target_name>
+<type>Test Step</type>
+<update_domain>global</update_domain>
+<update_guid>dcd0a2d96765931084157b08404c0580</update_guid>
+<update_guid_history>dcd0a2d96765931084157b08404c0580:886971919,90d0a2d90565931031583da879853279:1537607326</update_guid_history>
+<update_set display_value=""/>
+<view/>
+</sys_update_xml>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="Global">global</application>
+<category>customer</category>
+<comments/>
+<name>sys_atf_test_suite_test_80d0a2d987659310188eeace8bbb3559</name>
+<payload><![CDATA[<?xml version="1.0" encoding="UTF-8"?><record_update table="sys_atf_test_suite_test"><sys_atf_test_suite_test action="INSERT_OR_UPDATE"><abort_on_failure>false</abort_on_failure><order>200</order><sys_class_name>sys_atf_test_suite_test</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2027-01-02 07:52:38</sys_created_on><sys_id>80d0a2d987659310188eeace8bbb3559</sys_id><sys_mod_count>0</sys_mod_count><sys_name>00d0a2d987659310188eeace8bbb3541</sys_name><sys_package display_value="Global" source="global">global</sys_package><sys_policy/><sys_scope display_value="Global">global</sys_scope><sys_update_name>sys_atf_test_suite_test_80d0a2d987659310188eeace8bbb3559</sys_update_name><sys_updated_by>admin</sys_updated_by><sys_updated_on>2027-01-02 07:52:38</sys_updated_on><test display_value="NPU 2.0 - A2 Version comparison">00d0a2d987659310188eeace8bbb3541</test><test_suite display_value="NPU 2.0 smoke">6bc062d987659310188eeace8bbb35ca</test_suite></sys_atf_test_suite_test></record_update>]]></payload>
+<payload_hash>1013707003</payload_hash>
+<remote_update_set display_value="NPU 2.0 ATF">2411ee1d87659310188eeace8bbb3542</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2027-01-02 07:53:46</sys_created_on>
+<sys_id>f011ee1d87659310188eeace8bbb355b</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1a2d562e7de0000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2027-01-02 07:53:46</sys_updated_on>
+<table/>
+<target_name>00d0a2d987659310188eeace8bbb3541</target_name>
+<type>Test Suite Test</type>
+<update_domain>global</update_domain>
+<update_guid>44d0a2d9c365931041aed42822cf455c</update_guid>
+<update_guid_history>44d0a2d9c365931041aed42822cf455c:1013707003</update_guid_history>
+<update_set display_value=""/>
+<view/>
+</sys_update_xml>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="Global">global</application>
+<category>customer</category>
+<comments/>
+<name>sys_atf_test_suite_6bc062d987659310188eeace8bbb35ca</name>
+<payload><![CDATA[<?xml version="1.0" encoding="UTF-8"?><record_update table="sys_atf_test_suite"><sys_atf_test_suite action="INSERT_OR_UPDATE"><active>true</active><description>Now Plugin Updater 2.0 server-side smoke tests. No remote calls, no installs.</description><input_filter/><name>NPU 2.0 smoke</name><parent/><sn_atf_tg_generated>false</sn_atf_tg_generated><sys_class_name>sys_atf_test_suite</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2027-01-02 07:52:36</sys_created_on><sys_id>6bc062d987659310188eeace8bbb35ca</sys_id><sys_mod_count>0</sys_mod_count><sys_name>NPU 2.0 smoke</sys_name><sys_package display_value="Global" source="global">global</sys_package><sys_policy/><sys_scope display_value="Global">global</sys_scope><sys_update_name>sys_atf_test_suite_6bc062d987659310188eeace8bbb35ca</sys_update_name><sys_updated_by>admin</sys_updated_by><sys_updated_on>2027-01-02 07:52:36</sys_updated_on></sys_atf_test_suite></record_update>]]></payload>
+<payload_hash>491996501</payload_hash>
+<remote_update_set display_value="NPU 2.0 ATF">2411ee1d87659310188eeace8bbb3542</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2027-01-02 07:53:46</sys_created_on>
+<sys_id>f411ee1d87659310188eeace8bbb3558</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1a2d562e05d0000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2027-01-02 07:53:46</sys_updated_on>
+<table/>
+<target_name>NPU 2.0 smoke</target_name>
+<type>Test Suite</type>
+<update_domain>global</update_domain>
+<update_guid>f7c062d9d665931018f17b4c72a518d2</update_guid>
+<update_guid_history>f7c062d9d665931018f17b4c72a518d2:491996501</update_guid_history>
+<update_set display_value=""/>
+<view/>
+</sys_update_xml>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="Global">global</application>
+<category>customer</category>
+<comments/>
+<name>sys_atf_test_8cd0a2d987659310188eeace8bbb355e</name>
+<payload><![CDATA[<?xml version="1.0" encoding="UTF-8"?><record_update table="sys_atf_test"><sys_atf_test action="INSERT_OR_UPDATE"><active>true</active><copied_from/><description>NPU 2.0 - A3 URL and host allow-list</description><enable_parameterized_testing>false</enable_parameterized_testing><fail_on_server_error>false</fail_on_server_error><name>NPU 2.0 - A3 URL and host allow-list</name><parameters/><remember/><sn_atf_tg_generated>false</sn_atf_tg_generated><sys_class_name>sys_atf_test</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2027-01-02 07:52:38</sys_created_on><sys_id>8cd0a2d987659310188eeace8bbb355e</sys_id><sys_mod_count>0</sys_mod_count><sys_name>NPU 2.0 - A3 URL and host allow-list</sys_name><sys_package display_value="Global" source="global">global</sys_package><sys_policy/><sys_scope display_value="Global">global</sys_scope><sys_update_name>sys_atf_test_8cd0a2d987659310188eeace8bbb355e</sys_update_name><sys_updated_by>admin</sys_updated_by><sys_updated_on>2027-01-02 07:52:38</sys_updated_on><test_origin>manual</test_origin></sys_atf_test><sys_variable_value action="delete_multiple" query="document_key=8cd0a2d987659310188eeace8bbb355e"/></record_update>]]></payload>
+<payload_hash>-1649567622</payload_hash>
+<remote_update_set display_value="NPU 2.0 ATF">2411ee1d87659310188eeace8bbb3542</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2027-01-02 07:53:46</sys_created_on>
+<sys_id>fc11ee1d87659310188eeace8bbb3549</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1a2d562e83d0000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2027-01-02 07:53:46</sys_updated_on>
+<table/>
+<target_name>NPU 2.0 - A3 URL and host allow-list</target_name>
+<type>Test</type>
+<update_domain>global</update_domain>
+<update_guid>c4d0a2d96c6593103cc2a635558c6670</update_guid>
+<update_guid_history>c4d0a2d96c6593103cc2a635558c6670:-1649567622</update_guid_history>
+<update_set display_value=""/>
+<view/>
+</sys_update_xml>
+</unload>

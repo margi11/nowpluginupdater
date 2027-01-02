@@ -1,0 +1,16 @@
+{
+  "instance": "empgmarongiu1",
+  "tag": "NPU5",
+  "updateSet": "Now Plugin Updater 2.0.0 - Phase 5",
+  "description": "Now Plugin Updater 2.0, Phase 5 (Phases 5 and 6 merged): pre-flight check, relaunch failed, npu_viewer read-only role, responsive layout and dark mode. Built by tools/deploy (phase5.json).",
+  "baseRev": "f6e666b",
+  "files": [
+    {
+      "table": "sys_ui_page",
+      "name": "pgi_plugin_updater",
+      "field": "html",
+      "file": "src/ui_page/pgi_plugin_updater.xhtml"
+    }
+  ],
+  "ops": []
+}

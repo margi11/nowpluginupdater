@@ -2,20 +2,33 @@
 
 A ServiceNow administration application that lets an administrator discover, select, and batch-install the available updates for Store applications on an instance — replacing the per-app flow in the native Application Manager.
 
-**Version 1.7.2 · by Gianmario Marongiu · Global scope · no build, no external dependencies.**
+**Version 2.0.0 · by Gianmario Marongiu · Global scope · no build, no external dependencies.**
 
 ## What it does
 
-The native Application Manager updates one application at a time. Now Plugin Updater groups updates into a single, monitored workflow, suitable for large or unattended runs:
+The native Application Manager updates one application at a time, on one instance. Now Plugin Updater groups updates into a single, monitored workflow, and in 2.0 does it for several instances from one console.
 
-- **Batch install** — filter, select multiple applications, and launch the batch in one action.
-- **Dependency impact** — see which other applications each choice brings with it, per row and in the confirmation dialog, and which ones were actually installed once the batch runs.
-- **Server-side monitoring** — close the page after launch; a scheduled job tracks every install, verifies the installed version, and marks each Complete or Failed.
-- **Verified outcomes** — a run counts as Complete only if the application actually reaches the target version.
-- **Early failure detection** — an install that fails before it even starts (for example, the package cannot be downloaded) is shown as Failed with the platform's reason, not left Queued.
-- **No stored credentials** — installs are triggered with the admin's own session; no passwords or tokens are stored.
-- **Built on the platform** — a single UI Page using vanilla JavaScript (no React, no bundler, no external libraries).
-- **Install queue health** — the Monitor shows whether the platform's own install queue is moving, and lets an admin release an operation that died and left its locks behind (1.7.0).
+- **Batch install** — filter, select multiple applications, and launch the batch in one action, with the dependency impact shown per row and in the confirmation dialog.
+- **Fleet dashboard** — one card per instance (family and patch, last Store sync, updates available, installs running, queue health) and a version matrix across instances.
+- **Remote instances** — discover, install, monitor, sync and check the queue of other instances through a Connection & Credential Alias.
+- **Multi-instance updates** — one run, one batch per instance.
+- **Native scheduling** — install now or schedule; schedules are the platform's own and show in Application Manager.
+- **AI Suites**, **demo data opt-in**, **pre-flight checks** before every launch, **Relaunch failed** from a batch summary.
+- **Read-only role** `npu_viewer` for dashboards, Monitor and history.
+- **Server-side monitoring and verified outcomes** — close the page after launch; a run counts as Complete only if the installed version reaches the target.
+- **Install queue health** — see a blocked platform install queue; on the local instance an admin can release it.
+- **Responsive layout and dark mode.**
+- **Built on the platform** — one UI Page in vanilla JavaScript, no React, no bundler, no external libraries.
+
+## What's new in 2.0.0
+
+Everything above marked beyond batch install, monitoring and queue health is new: remote instances, fleet dashboard, multi-instance updates, native scheduling, AI Suites, demo data, pre-flight, relaunch, the viewer role and the new layout. The server logic was split into modules (`NPU*` Script Includes) behind one client-callable `PluginUpdaterAjax`.
+
+**Verified on Brazil Patch 3 Hot Fix 1w53** (console): from-scratch install (275 / inserted 275) and 1.7.2 → 2.0.0 upgrade (275 / inserted 222 / updated 53), both with 0 collisions and 0 preview problems; 6 ATF tests green in both cases. **Verified on Australia Patch 10w53** (console): 1.7.2 → 2.0.0 upgrade with 0 preview problems. Remote targets checked: Brazil Patch 4w53 and Australia Patch 10w53. Real updates run from the Brazil console, from the Australia console (an AI Suite member) and from Australia to Brazil. The blocking pre-flight conditions were checked on a live instance except *Store downloads disabled* (offline tests only); the Polaris dark theme was checked on every tab.
+
+**Not tested:** Zurich; the Polaris side panel (the layout was tested at 480 and 380 px width); the *Installing* status of a suite row during an install (offline tests only).
+
+**Known limits:** an install launched by another Now Plugin Updater console blocks the launch through the queue check, but in *schedule* mode its applications are not left out one by one; the Suites view does not refresh by itself while an install runs.
 
 ## What's new in 1.7.2
 
@@ -110,37 +123,53 @@ The full history is in [`plugin_updater_spec.md`](plugin_updater_spec.md) §20.
 ## Get started
 
 ### 1. Download
-Download the update set — a single portable XML file (`NowPluginUpdater172.xml`) containing the full app (UI Page, server logic, table, ACLs, module, scheduled job).
+Download `NowPluginUpdater200.xml`, one update set with the full app (UI Page, Script Includes, Business Rules, 6 tables, ACLs, the `npu_viewer` role, menu and 2 scheduled jobs; 275 objects).
 
-A self-contained landing page, [`index.html`](index.html), embeds the same XML and offers it as a download, with screenshots and these instructions. Open it in a browser (desktop or mobile), or visit the published Netlify site.
+[`index.html`](index.html) is the landing page: it embeds the same XML and shows the screens in `assets/screens/`. The user guide is [`guide.html`](guide.html).
 
 ### 2. Install
-Import and commit the update set on your instance:
-
 1. Open **All → System Update Sets → Retrieved Update Sets**.
-2. Click **Import Update Set from XML**, choose the downloaded `NowPluginUpdater172.xml`, and upload.
+2. Click **Import Update Set from XML**, choose `NowPluginUpdater200.xml`, and upload.
 3. Open the retrieved record and click **Preview Update Set**; resolve any preview problems.
 4. Click **Commit Update Set**.
 
-### 3. Use
-The commit creates a **Now Plugin Updater** application menu and a **Plugin Updater** module.
+Optional: `NowPluginUpdater200_ATF.xml` adds the ATF suite *NPU 2.0 smoke* (6 server-side tests, no remote calls, no installs). ATF must be enabled to run it.
 
-1. In the navigator, open **All → Now Plugin Updater → Plugin Updater** (or go to `/now/nav/ui/classic/params/target/pgi_plugin_updater.do`).
-2. On **Home**, review the instance and the Apps indicators, then click **Start Wizard**.
-3. **Discover** the applications with updates, **Select** the ones to update, review the **Confirm** dialog, and click **Install**.
-4. Switch to **Monitor** to watch progress. The page can be closed; the server finishes and tracks each install.
+### 3. Use
+1. Open **All → Now Plugin Updater → Plugin Updater** (or `/now/nav/ui/classic/params/target/pgi_plugin_updater.do`).
+2. On **Home**, click **Start Wizard**, select the applications, review the confirmation dialog and its pre-flight result, then install now or schedule.
+3. Follow progress in **Monitor**. The page can be closed.
+
+### 4. Add a remote instance (optional)
+1. On the target, create a service user with `admin`, `sn_cicd.sys_ci_automation` and, for Basic authentication, `snc_basic_auth_api_access`.
+2. On the console, create a **Connection & Credential Alias** (HTTP connection to the target URL) with that user's credential.
+3. In **Instances**, click **Add instance**, pick the alias and run the connection test.
+
+The app stores no password: the credential stays in the platform record, is read server-side at call time and never reaches the browser. The target's audit shows the service user; the administrator who launched is kept in the console log and in the install notes.
 
 ## Requirements
 
-- The **admin** role.
+- The **admin** role (`npu_viewer` for read-only access).
 - **Global** scope.
 
-Because the application list mirrors the Application Manager, a few platform-bundled apps that cannot be updated via the Store API may end as *Failed* — this is expected.
+## Optional system properties
+
+None is shipped: create one only to change its default, and an upgrade never overwrites it.
+
+| Property | Default | Meaning |
+|---|---|---|
+| `npu.remote.allowed_hosts` | `*.service-now.com` | Comma-separated hosts a remote instance may use. Absent = default; **empty = no host allowed** |
+| `npu.fleet.snapshot_minutes` | 15 | Fleet snapshot interval |
+| `npu.fleet.live_refresh_seconds` | 20 | Refresh of instances with active batches while the page is open |
+| `npu.preflight.max_sync_age_hours` | 24 | Older Store sync = pre-flight warning |
+| `x_npu.stuck_op_hours` | 6 | Inactivity after which a blocked install can be released |
 
 ## Compatibility
 
 | Family | Status |
 |--------|--------|
+| Brazil (Patch 3 HF 1w53) | **v2.0.0 verified** as console (from scratch and upgrade from 1.7.2); remote target on Patch 4w53 |
+| Australia (Patch 10w53) | **v2.0.0 verified** as console (upgrade from 1.7.2, one real update, one remote update) and as remote target |
 | Australia (Patch 6, Patch 7) | Verified up to 1.6.6 — dependency impact, tracker, batches, upgrade path |
 | Brazil (Patch 1) | **v1.6.6 certified** — real batches, Monitor, Polaris rendering, from-scratch install |
 | Brazil (Patch 2) | **v1.7.2 certified** (from scratch on Patch 2, 1.7.1 → 1.7.2 upgrade on Patch 2w47, browser tests and queue-release simulations); **v1.7.1 certified** (from scratch, 1.7.0 → 1.7.1 upgrade on two instances, 12 browser tests); **v1.7.0 certified** — from-scratch install and a clean 1.6.6 → 1.7.0 upgrade on two instances, with 0 preview problems; install queue health tested on a development instance: detection, simulated blocked queue with a real install waiting, release from the Monitor and from the background script |
@@ -153,21 +182,19 @@ The app reads internal platform tables (`sys_app_version`, `sys_suite_config*`, 
 
 | Path | Description |
 |------|-------------|
-| `src/ui_page/pgi_plugin_updater.xhtml` | UI Page — Jelly body fragment, CSS scoped under `#app`, vanilla-JS IIFE (Home, Wizard, Monitor, Guide) |
-| `src/script_include/PluginUpdaterAjax.js` | Client-callable GlideAjax (`AbstractAjaxProcessor`), admin role-guarded, `sys_id`-sanitized |
-| `src/fix_scripts/repair_install_log_140.js` | One-off background script — reclassifies historical rows wrongly marked Complete (dry-run by default) |
-| `src/fix_scripts/reset_npu_instance.js` | Test-instance reset — removes the app completely so a from-scratch install can be re-tested |
-| `src/fix_scripts/release_orphan_install_lock.js` | Background-script alternative to *Release blocked operation…* (1.7.0) — dry run by default |
-| `NowPluginUpdater172.xml` | Exported update set (v1.7.2) — portable install file, 59 objects |
-| `Old Releases/NowPluginUpdater1xx.xml` | Earlier releases (1.3.7–1.7.1), kept for reference and for lineage checks |
-| `index.html` | Self-contained distribution page (screens, download, install/use guide) — published to Netlify |
-| `Now-Plugin-Updater-Briefing.html` | Build briefing |
-| `Update-Sets/README.md` | Update-set export/import notes |
-| `plugin_updater_spec.md` | Full application specification |
+| `src/ui_page/pgi_plugin_updater.xhtml` | UI Page: Jelly body fragment, CSS scoped under `#app`, vanilla JS |
+| `src/script_include/` | `PluginUpdaterAjax` (GlideAjax, role-guarded) and the `NPU*` modules |
+| `src/business_rule/`, `src/scheduled_job/` | Instance validation and protection rules; monitor and fleet snapshot jobs |
+| `src/fix_scripts/` | Log repair, test-instance reset, queue release |
+| `tools/` | Offline tests (`harness.js`, `check.js`), update set lineage check, ATF sources, deploy kit |
+| `NowPluginUpdater200.xml`, `NowPluginUpdater200_ATF.xml` | Release update set and optional ATF suite |
+| `Old Releases/` | Earlier releases, kept for lineage checks |
+| `index.html`, `guide.html`, `assets/screens/` | Landing page, user guide and screenshots (sample data), published to Netlify |
+| `v200_spec.md`, `plugin_updater_spec.md` | Specifications (2.0 and 1.x) |
 
 ## Upgrading
 
-**From 1.5.x, 1.6.x, 1.7.0 or 1.7.1:** import, preview and commit `NowPluginUpdater172.xml` as for a new install. Upgrading from the published 1.7.1 previews with 0 problems (tested on two instances); 1.7.2 is built on the 1.7.1 lineage, which covered 1.7.0 and 1.6.6.
+**From 1.7.2:** import, preview and commit `NowPluginUpdater200.xml` as for a new install (tested: 0 preview problems). The install history is kept. **Older releases** were checked offline only (update history comparison, no live import): 1.3.7, 1.6.0 and 1.6.5–1.7.1 are fully covered; 1.4.0–1.4.3 have one entry outside the history (the install log status choice list) and 1.6.2–1.6.4 have 21–26, so expect preview problems to resolve there.
 
 **From 1.3.x:** after committing the update set, run `src/fix_scripts/repair_install_log_140.js` once in **Scripts - Background**. Because of a bug fixed in 1.4.0, existing rows may claim *Complete* for installs that never applied; the script reclassifies them against the version actually installed.
 
@@ -175,7 +202,7 @@ It runs as a **dry run by default** — it prints what it would change without w
 
 ## Troubleshooting
 
-**"Empty response from server" on Home (empty header, all counters 0):** the instance has a *duplicate* `PluginUpdaterAjax` Script Include shadowing the app's one — this happens when a `PluginUpdaterAjax` already existed before importing the update set. Delete the copy that does **not** contain the app's methods (`getInstanceInfo`, `monitorBatches`, `syncStore`); keep the one from this update set, then reload the page.
+**"Empty response from server" on Home (empty header, all counters 0):** the instance has a *duplicate* `PluginUpdaterAjax` Script Include shadowing the app's one — this happens when a `PluginUpdaterAjax` already existed before importing the update set. Delete the copy that does **not** contain the app's methods (`getHomeData`, `createBatch`, `syncStore`); keep the one from this update set, then reload the page.
 
 **Every install fails with "Unable to download app package":** a platform issue, not an app error — the Application Manager fails the same way. Check that the system properties `sn_appclient.upload_base_url` and `sn_appauthor.upload_base_url` are not set to `https://disabled.service-now.com`; clearing them fixes it. Since 1.6.6 the Monitor shows this as Failed with the reason instead of leaving the rows Queued.
 

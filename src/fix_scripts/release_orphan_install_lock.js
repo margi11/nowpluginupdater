@@ -23,10 +23,17 @@
  *      500 tracker, nessun tracker aggiornato entro STALE_HOURS, padlock piu'
  *      vecchi di STALE_HOURS;
  *   3. stampa il backup JSON dei record che cambiera' (e in APPLY lo salva anche
- *      come allegato sul tracker radice: se non riesce, non cambia nulla);
+ *      come allegato sul tracker radice: se non riesce, non cambia nulla).
+ *      L'allegato e' la copia autorevole: il JSON stampato nel log puo' essere
+ *      troncato;
  *   4. in APPLY: porta a Failed i tracker Running/Pending dell'albero e cancella
- *      SOLO i padlock valutati al punto 2 (per sys_id); poi verifica e scrive una
- *      riga di audit.
+ *      SOLO i padlock valutati al punto 2 (per sys_id); poi verifica e scrive la
+ *      riga finale di log (con app e versione dell'operazione).
+ *   2.0 (F13) — se la tabella u_plugin_updater_audit esiste, lascia la stessa
+ *   traccia dello Script Include: una riga 'attempt' scritta PRIMA del backup e
+ *   di ogni modifica (se non si salva, non cambia nulla), chiusa alla fine con
+ *   l'esito (released / partial / error / refused). Senza la tabella (app non
+ *   installata o versione < 2.0) lo dice nel log e prosegue.
  *   v1.7.1 — fail closed: prima del backup e prima della prima scrittura rilegge
  *   l'intero albero e si ferma senza toccare nulla se uno stato o un
  *   sys_updated_on e' cambiato; non cancella nessun padlock se un tracker non
@@ -222,12 +229,81 @@
             if (tree.nodes[i].state === st.running || tree.nodes[i].state === st.pending) { res.toFail.push(tree.nodes[i].id); }
         }
         for (var j = 0; j < res.locks.length; j++) {
-            var lu = res.locks[j].sys_updated_on || '', lc = res.locks[j].sys_created_on || '';
-            var la = ageHours(lu > lc ? lu : lc);
+            // 2.0 (F13) — lc2: lc e' gia' il conteggio dei padlock qui sopra.
+            var lu = res.locks[j].sys_updated_on || '', lc2 = res.locks[j].sys_created_on || '';
+            var la = ageHours(lu > lc2 ? lu : lc2);
             if (STALE_HOURS > la) { res.reasons.push('padlock ' + res.locks[j].sys_id + ' recente (' + fmtH(la) + ')'); }
         }
         res.ok = !res.reasons.length;
         return res;
+    }
+
+    // 2.0 (F13) — app e versione dell'operazione dal detail_message del tracker
+    // radice ("operation=app_install, app=<sys_id>, version=1.2.3, ..."), con lo
+    // stesso parsing di NPUBase._parseOpDetail; nome (scope) da sys_store_app.
+    function opApp(root) {
+        var dm = str(root.getValue('detail_message'));
+        function pick(k) {
+            var m = dm.match(new RegExp('(?:^|,)\\s*' + k + '=([^,]*)'));
+            var v = m ? str(m[1]).trim() : '';
+            return v === 'null' ? '' : v;
+        }
+        var appId = pick('app'), out = { appId: /^[0-9a-f]{32}$/i.test(appId) ? appId : '', version: pick('version'), label: '' };
+        out.label = out.appId;
+        if (out.appId) {
+            var a = new GlideRecord('sys_store_app');
+            if (a.get(out.appId)) { out.label = str(a.getValue('name')) + ' (' + str(a.getValue('scope')) + ')'; }
+        }
+        return out;
+    }
+
+    // 2.0 (F13) — traccia in u_plugin_updater_audit, come NPUQueueHealth._auditWrite.
+    var AUDIT = 'u_plugin_updater_audit';
+    var AUDIT_FIELDS = ['u_action', 'u_user', 'u_instance', 'u_tracker', 'u_app', 'u_app_version', 'u_locks',
+                        'u_locks_released', 'u_backup_id', 'u_result', 'u_detail'];
+    function auditAvailable() {
+        var g = new GlideRecord(AUDIT);
+        if (!g.isValid()) { return false; }
+        for (var i = 0; i < AUDIT_FIELDS.length; i++) { if (!g.isValidField(AUDIT_FIELDS[i])) { return false; } }
+        return true;
+    }
+    // aud.id vuoto: insert; altrimenti update. true se salvato. Non lancia mai.
+    function auditWrite(aud, result, f) {
+        if (!aud.on) { return false; }
+        f = f || {};
+        try {
+            var g = new GlideRecord(AUDIT);
+            if (aud.id) {
+                if (!g.get(aud.id)) { return false; }
+            } else {
+                g.initialize();
+                g.setValue('u_user', gs.getUserID());
+                g.setValue('u_instance', str(gs.getProperty('instance_name', '')));
+                g.setValue('u_tracker', aud.tracker);
+            }
+            g.setValue('u_action', 'release_operation');
+            g.setValue('u_app', aud.app.substring(0, 255));
+            g.setValue('u_app_version', aud.version.substring(0, 40));
+            g.setValue('u_locks', aud.locks);
+            g.setValue('u_locks_released', f.released || 0);
+            g.setValue('u_backup_id', f.backup || aud.backup || '');
+            g.setValue('u_result', result);
+            g.setValue('u_detail', ('release_orphan_install_lock.js: ' + (f.detail || '')).substring(0, 1000));
+            var sid = aud.id ? g.update() : g.insert();
+            if (!sid) { return false; }
+            aud.id = str(sid);
+            return true;
+        } catch (eW) {
+            log('errore nella scrittura dell\'audit: ' + eW);
+            return false;
+        }
+    }
+    // Stop dopo la verifica: chiude (o crea, best effort) la riga di audit con l'esito.
+    function stopAudit(aud, s, result, f) {
+        stop(s);
+        f = f || {};
+        f.detail = f.detail || s;
+        if (aud.on && !auditWrite(aud, result, f)) { log('riga di audit non salvata con l\'esito ' + result); }
     }
 
     // ---- 0. Ambiente --------------------------------------------------------
@@ -296,31 +372,49 @@
                    taken_utc: now, by: user, threshold_hours: STALE_HOURS, root: target.id, lock_key: target.key,
                    trackers_to_fail: trackers, padlocks_to_delete: target.locks };
     var json = JSON.stringify(backup);
+    var fileName = 'npu_release_backup_' + now.replace(/[^0-9]/g, '') + '.json';
     log('BEGIN BACKUP (' + json.length + ' caratteri)');
     gs.info(json);
     log('END BACKUP');
+    if (!APPLY) {
+        log('Il JSON qui sopra puo\' essere troncato dal log: in APPLY la copia autorevole del backup e\' l\'allegato ' +
+            'npu_release_backup_<ora UTC>.json salvato sul tracker radice ' + target.id + ' prima di ogni modifica.');
+    }
 
     // ---- 4. Piano / esecuzione ----------------------------------------------
-    log('PIANO: ' + target.toFail.length + ' tracker -> Failed; ' + target.locks.length + ' padlock con lock_key ' + target.key + ' da cancellare');
+    var app = opApp(target.tree.root);
+    log('PIANO: app ' + (app.label || '(sconosciuta)') + ' versione ' + (app.version || '(sconosciuta)') + ' | ' +
+        target.toFail.length + ' tracker -> Failed; ' + target.locks.length + ' padlock con lock_key ' + target.key + ' da cancellare');
     if (!APPLY) { log('DRY_RUN completato. Nessuna modifica. Per applicare: MODE = \'APPLY\' e CONFIRM_NO_ACTIVE_TX = true.'); return; }
     if (!CONFIRM_NO_ACTIVE_TX) { stop('CONFIRM_NO_ACTIVE_TX non e\' true: controlla prima Active Transactions'); return; }
+
+    var aud = { id: '', on: auditAvailable(), app: app.label, version: app.version, tracker: target.id, locks: target.locks.length, backup: '' };
+    if (!aud.on) { log('audit: tabella ' + AUDIT + ' non presente su questa istanza (app non installata o < 2.0): nessuna riga di audit, resta solo questo log.'); }
 
     // v1.7.1 (F10) — prima di qualsiasi scrittura l'albero deve essere identico a
     // quello valutato (stato e sys_updated_on di ogni tracker).
     var ch = treeChanged(target.id, target.tree);
-    if (ch) { stop('l\'operazione e\' cambiata durante la verifica (' + ch + '): l\'installazione potrebbe essere viva'); return; }
+    if (ch) { stopAudit(aud, 'l\'operazione e\' cambiata durante la verifica (' + ch + '): l\'installazione potrebbe essere viva', 'refused'); return; }
 
-    var fileName = 'npu_release_backup_' + now.replace(/[^0-9]/g, '') + '.json';
+    // 2.0 (F13) — la riga 'attempt' prima del backup e di ogni modifica: se non si
+    // salva, non si procede (come lo Script Include).
+    if (aud.on && !auditWrite(aud, 'attempt', { detail: 'release started by ' + user })) {
+        stop('riga di audit non salvata in ' + AUDIT);
+        return;
+    }
+
     var attId = '';
     try { attId = str(new GlideSysAttachment().write(target.tree.root, fileName, 'application/json', json)); } catch (eA) { log('errore backup: ' + eA); }
-    if (!/^[0-9a-f]{32}$/i.test(attId)) { stop('backup non salvato come allegato'); return; }
-    log('backup salvato: ' + fileName + ' (sys_attachment ' + attId + ') sul tracker ' + target.id);
+    if (!/^[0-9a-f]{32}$/i.test(attId)) { stopAudit(aud, 'backup non salvato come allegato', 'refused'); return; }
+    aud.backup = attId;
+    log('backup salvato: ' + fileName + ' (sys_attachment ' + attId + ') sul tracker ' + target.id +
+        ': e\' la copia autorevole del backup (il JSON stampato sopra puo\' essere troncato dal log).');
 
     var note = ('Marked Failed by Now Plugin Updater release_orphan_install_lock.js (' + user + ', ' + now + ' UTC): no progress since ' +
                 target.tree.last + ' UTC and its resource locks were blocking the install queue. Backup: ' + fileName + ' on this tracker.').substring(0, 4000);
     // Seconda verifica, subito prima della prima scrittura sui tracker.
     ch = treeChanged(target.id, target.tree);
-    if (ch) { stop('l\'operazione e\' cambiata dopo il backup (' + ch + '); il backup ' + fileName + ' resta sul tracker'); return; }
+    if (ch) { stopAudit(aud, 'l\'operazione e\' cambiata dopo il backup (' + ch + '); il backup ' + fileName + ' resta sul tracker', 'refused'); return; }
 
     // Dentro il ciclo si controlla solo lo stato: portare a Failed un tracker puo'
     // far aggiornare gli altri dalla piattaforma (effetto di questa scrittura).
@@ -341,8 +435,8 @@
         if (u.update()) { failed++; } else { failErr++; }
     }
     if (failErr) {
-        stop(failed + ' tracker a Failed, poi un tracker e\' cambiato o non si e\' potuto aggiornare: NESSUN padlock cancellato, ' +
-             'radice non toccata (va per ultima): si puo\' rieseguire. Backup ' + fileName);
+        stopAudit(aud, failed + ' tracker a Failed, poi un tracker e\' cambiato o non si e\' potuto aggiornare: NESSUN padlock cancellato, ' +
+                  'radice non toccata (va per ultima): si puo\' rieseguire. Backup ' + fileName, 'error');
         return;
     }
     // v1.7.1 (F10) — solo i padlock valutati, per sys_id, e solo se invariati.
@@ -361,11 +455,15 @@
     left.query();
     var nLeft = left.next() ? (parseInt(left.getAggregate('COUNT'), 10) || 0) : 0;
 
-    gs.info('[PluginUpdater] release_orphan_install_lock tracker=' + target.id + ' by=' + user + ' trackersFailed=' + failed + '/' +
-            target.toFail.length + ' locksDeleted=' + del + '/' + target.locks.length + ' locksAlreadyGone=' + gone + ' lockErrors=' + delErr +
-            ' locksLeft=' + nLeft + ' backup=sys_attachment:' + attId);
+    var clean = (nLeft === 0 && !delErr);
+    var result = clean ? 'released' : 'partial';
+    var summary = 'trackersFailed=' + failed + '/' + target.toFail.length + ' locksDeleted=' + del + '/' + target.locks.length +
+                  ' locksAlreadyGone=' + gone + ' lockErrors=' + delErr + ' locksLeft=' + nLeft;
+    if (aud.on && !auditWrite(aud, result, { released: del, detail: summary })) { log('riga di audit ' + aud.id + ' non aggiornata con l\'esito ' + result); }
+    gs.info('[PluginUpdater] release_orphan_install_lock tracker=' + target.id + ' by=' + user + ' app=' + (app.label || '(unknown)') +
+            ' version=' + (app.version || '(unknown)') + ' ' + summary + ' backup=sys_attachment:' + attId + ' audit=' + (aud.id || 'none'));
     log('=========================================================');
-    log((nLeft === 0 && !failErr && !delErr ? 'APPLICATO' : 'APPLICATO CON ERRORI') + ': tracker a Failed ' + failed + '/' + target.toFail.length +
+    log((clean ? 'APPLICATO' : 'APPLICATO CON ERRORI') + ': tracker a Failed ' + failed + '/' + target.toFail.length +
         ' (errori ' + failErr + ') | padlock cancellati ' + del + '/' + target.locks.length + ' (gia\' rilasciati ' + gone + ', errori ' + delErr + ') | residui ' + nLeft);
     log('Le installazioni in coda dovrebbero ripartire entro un paio di minuti; quella bloccata va rilanciata.');
 })();

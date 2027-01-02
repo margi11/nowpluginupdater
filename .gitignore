@@ -5,6 +5,7 @@
 .env
 .env.*
 credentials.*
+*.cred
 *.key
 *.pem
 secrets.*

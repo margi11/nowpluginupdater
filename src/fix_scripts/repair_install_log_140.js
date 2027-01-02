@@ -31,10 +31,20 @@
  *
  * Con il confronto semantico i veri fallimenti risultano 4 su 1072.
  *
+ * LIMITE DI DATA (2.0, F5)
+ * Esamina solo le righe create PRIMA di CUTOFF. Il criterio di esito corretto
+ * e' entrato con la v1.4.0: le righe successive sono state finalizzate dal
+ * codice corretto e non vanno rigiudicate. Senza il limite, rieseguito su dati
+ * 1.7.x, lo script potrebbe marcare 'failed' righe giuste (per esempio dopo il
+ * rollback di un'app, quando la versione installata torna sotto il target).
+ * CUTOFF = 2026-08-11 00:00:00 UTC (decisione 2026-12-21).
+ *
  * COME SI USA
  *   1) Esegui cosi' com'e' (DRY_RUN = true): non scrive nulla, elenca solo cosa
  *      cambierebbe. Verifica l'output.
  *   2) Metti DRY_RUN = false e riesegui per applicare le correzioni.
+ *      Il riepilogo conta le righe aggiornate e quelle il cui aggiornamento e'
+ *      stato rifiutato (F7): con un rifiuto l'esito e' APPLICATO CON ERRORI.
  *
  * Scope: global. Da lanciare in Scripts - Background come admin.
  */
@@ -44,8 +54,14 @@
     // ---- Configurazione -----------------------------------------------------
     var DRY_RUN = true;   // <-- portare a false solo dopo aver letto l'output
     var LIMIT   = 5000;   // tetto di sicurezza sulle righe esaminate
+    // 2.0 (F5) — solo righe create prima del fix del criterio di esito (v1.4.0). UTC.
+    var CUTOFF  = '2026-08-11 00:00:00';
 
     // ---- Utility ------------------------------------------------------------
+    // 2.0 (G1) — da Scripts - Background si vede solo l'output di gs.info: ogni
+    // avviso passa anche da gs.info, oltre che da gs.warn (per il syslog).
+    function warn(s) { gs.info(s); gs.warn(s); }
+
     // Confronto semantico di versione (-1, 0, 1). L'uguaglianza stretta non basta:
     // molte righe storiche hanno oggi una versione SUPERIORE al target, perche' un
     // batch successivo ha aggiornato ulteriormente l'app. Quelle installazioni
@@ -83,11 +99,12 @@
 
     // ---- Scansione ----------------------------------------------------------
     var verCache = {};
-    var stats = { examined: 0, repaired: 0, alreadyOk: 0, unverifiable: 0 };
+    var stats = { examined: 0, repaired: 0, alreadyOk: 0, unverifiable: 0, updated: 0, updateFailed: 0 };
     var changes = [];
 
     var gr = new GlideRecord('u_plugin_updater_install_log');
     gr.addQuery('u_status', 'complete');
+    gr.addQuery('sys_created_on', '<', CUTOFF);   // 2.0 (F5)
     // v1.7.2 (F4) — ordine crescente: le righe da riparare (pre-1.4.0) sono le
     // piu' vecchie. Con orderByDesc il tetto prendeva le 5000 piu' recenti e
     // lasciava fuori proprio quelle.
@@ -132,35 +149,44 @@
         }
         reason = reason.substring(0, 1000);
 
-        changes.push({
+        var change = {
             sysId:  gr.getUniqueValue(),
             batch:  gr.getValue('u_session_id'),
             name:   name,
             target: target,
             actual: cur,
             code:   (w && w.code) || '-',
-            reason: reason
-        });
+            reason: reason,
+            refused: false
+        };
+        changes.push(change);
 
         if (!DRY_RUN) {
             gr.setValue('u_status', 'failed');
             gr.setValue('u_error_message', reason);
-            gr.update();
+            // 2.0 (F7) — update() puo' essere rifiutato senza eccezione: si conta.
+            if (gr.update()) { stats.updated++; } else { stats.updateFailed++; change.refused = true; }
         }
         stats.repaired++;
     }
 
     // ---- Report -------------------------------------------------------------
     gs.info('=========================================================');
-    gs.info('[PluginUpdater repair] ' + (DRY_RUN ? 'DRY RUN — nessuna modifica scritta' : 'APPLICATO'));
+    gs.info('[PluginUpdater repair] ' + (DRY_RUN ? 'DRY RUN — nessuna modifica scritta' :
+            (stats.updateFailed ? 'APPLICATO CON ERRORI' : 'APPLICATO')) + ' | CUTOFF=' + CUTOFF + ' UTC');
     gs.info('[PluginUpdater repair] esaminate=' + stats.examined +
             ' da_correggere=' + stats.repaired +
             ' gia_corrette=' + stats.alreadyOk +
-            ' non_verificabili=' + stats.unverifiable);
+            ' non_verificabili=' + stats.unverifiable +
+            (DRY_RUN ? '' : ' aggiornate=' + stats.updated + ' aggiornamenti_falliti=' + stats.updateFailed));
     gs.info('=========================================================');
     if (stats.examined >= LIMIT) {
-        gs.warn('[PluginUpdater repair] raggiunto il tetto di ' + LIMIT + ' righe: esaminate solo le piu\' vecchie. ' +
-                'Alzare LIMIT e rieseguire per coprire le altre (le righe gia\' corrette restano nel risultato).');
+        warn('[PluginUpdater repair] raggiunto il tetto di ' + LIMIT + ' righe: esaminate solo le piu\' vecchie. ' +
+             'Alzare LIMIT e rieseguire per coprire le altre (le righe gia\' corrette restano nel risultato).');
+    }
+    if (stats.updateFailed) {
+        warn('[PluginUpdater repair] ' + stats.updateFailed + ' aggiornamenti rifiutati: quelle righe restano \'complete\' ' +
+             '(marcate UPDATE REFUSED nell\'elenco). Rieseguire dopo averne verificato la causa.');
     }
 
     for (var i = 0; i < changes.length; i++) {
@@ -169,6 +195,7 @@
                 ' | batch=' + c.batch +
                 ' | target=' + c.target + ' actual=' + c.actual +
                 ' | state_code=' + c.code +
+                (c.refused ? ' | UPDATE REFUSED' : '') +
                 ' | ' + c.reason);
     }
 

@@ -1,0 +1,19 @@
+{
+  "instance": "empgmarongiu1",
+  "tag": "NPU5",
+  "updateSet": "Now Plugin Updater 2.0.0 - Phase 5",
+  "description": "Now Plugin Updater 2.0, Phase 5 (Phases 5 and 6 merged): pre-flight check, relaunch failed, npu_viewer read-only role, responsive layout and dark mode. Built by tools/deploy (phase5.json).",
+  "baseRev": "137a184",
+  "files": [],
+  "ops": [
+    {
+      "op": "set_field",
+      "table": "sys_app_application",
+      "sys_id": "4deba150eb710310a9e2f5b9bad0cd65",
+      "label": "menu Now Plugin Updater",
+      "field": "roles",
+      "from": "admin",
+      "value": "admin,npu_viewer"
+    }
+  ]
+}
