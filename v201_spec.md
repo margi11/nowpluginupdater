@@ -1,6 +1,6 @@
 # Now Plugin Updater 2.0.1 — piano (correzioni post-GA)
 
-**Stato:** proposto il 2027-01-02, in attesa di approvazione. Nessuna modifica al codice o alle istanze.
+**Stato:** approvato il 2027-01-02 (piano e perimetro); passi 1.0-1.3 chiusi, 1.4 in corso. Esiti in §6.
 **Baseline:** 2.0.0 (`NowPluginUpdater200.xml`, SHA-256 `4793cf58dde603d1…`), branch `release/2.0.1` da `main` (`712a9e1`).
 **Origine:** sessione di test post-GA del 2027-01-02 (470/470 verdi; difetti riprodotti con script a mock, quindi provano la logica e non la piattaforma).
 
@@ -54,3 +54,11 @@ Fuori perimetro (approvazione a parte): merge su `main`, tag, GitHub release, pu
 ## 5. Criteri di uscita
 
 Harness e `check.js` verdi con un test per difetto; ora della schedulazione su Australia uguale a quella chiesta; upgrade 2.0.0 -> 2.0.1 con 0 problemi di preview; `lineage_check` verde.
+
+## 6. Esiti (2027-01-02)
+
+- **1.0** P1: l'item del piano si lega all'app con `source_app_id` (`sys_installation_schedule_item`), `id` (`sys_batch_install_item`), `item_id` (`batch/results`). P2: sessione assente -> `xmlhttp.do` 401 `invalid token`; **su 401/500 `GlideAjax.getXMLAnswer` non richiama la callback**, decide il timeout della pagina (45 s per `claimRow`: 45+2+45 = 92 s, sotto il watchdog di 120 s).
+- **1.1** 9 correzioni + 3 difetti trovati dalla revisione del diff (`_dropStray` solo su id nuovi, avviso se resta una schedulazione con orario errato, chiusura righe senza rileggere il target). Harness 495/495, `check.js` verde, versione 2.0.1.
+- **1.3** deploy sulla console: 7 file, SHA uguale al repo, update set "Now Plugin Updater 2.0.1" `4dc72b5983e5131076f69320ceaad3ce` (7 voci).
+- **1.4** difetto 1 su Australia (UTC+1): create confermato all'ora chiesta; reschedule da UI e cancel ok. Difetto 2: cambio istanza rifiutato durante il reschedule. Difetto 3: errore mostrato, conteggi "—". Installazione remota schedulata `sn_uibtk_condirend` 29.6.8 (13:13 UTC, batch `b_myefowxt_6816f79c_aud3`) e locale dal Wizard `sn_uibtk_mcp` 30.1.23: **versioni da verificare**. Difetti 8 e 9 dal vivo: in corso.
+- Intercettazioni: `page.route` su `xmlhttp.do` non va bene (GlideAjax raggruppa le richieste e le ripresenta in loop); sostituire `getXMLAnswer` nella pagina.
