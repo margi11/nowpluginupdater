@@ -1,7 +1,7 @@
 # Now Plugin Updater 2.0 — Requirements, decisions and implementation plan
 
 **Application:** Now Plugin Updater · **Author:** Gianmario Marongiu
-**Status (2027-01-01):** Phases 0–4 closed (Phase 4 exit in `docs/v200_history.md` §7.3). Phase 5 (pre-flight, relaunch, roles, merged with Phase 6 UX) closed 2027-01-01 (§7.4). Phase 7 (packaging) executed 2027-01-02, awaiting the exit review (§7.5). Next: Phase 8 plan. Working model from 2027-01-01: one approval per phase with a written write perimeter (CLAUDE.md). The step records of Phase 0 (§5.7–§5.18) and of Phases 2–4 (§7.1–§7.3) live in `docs/v200_history.md`, same numbering.
+**Status (2027-01-01):** Phases 0–4 closed (Phase 4 exit in `docs/v200_history.md` §7.3). Phase 5 (pre-flight, relaunch, roles, merged with Phase 6 UX) closed 2027-01-01 (§7.4). Phase 7 (packaging) closed 2027-01-02 (§7.5). Phase 8 (GA test campaign) plan approved 2027-01-02 (§7.6). Working model from 2027-01-01: one approval per phase with a written write perimeter (CLAUDE.md). The step records of Phase 0 (§5.7–§5.18) and of Phases 2–4 (§7.1–§7.3) live in `docs/v200_history.md`, same numbering.
 **Baseline:** v1.7.2 (`NowPluginUpdater172.xml`, §18.8 of `plugin_updater_spec.md`).
 **Companion documents:** `plugin_updater_spec.md` (the v1.x specification; its §2 constraints and §15 lessons still apply unless this document overrides them explicitly), `v172_backlog.md` (finding ids S*, P*, U*, A*, C*, F*).
 
@@ -324,7 +324,7 @@ New platform facts:
 Exit criteria (§7): pre-flight passing ✔ live; failing ◐ (offline for most checks, as decided for Store download); viewer cannot call any write method ✔; 768 px ✔ (700 px live), Polaris side panel ✗ not tested; dark mode ✔ (`prefers-color-scheme`; Polaris dark theme not detected, open UX point).
 - **5.5 exit** ✔ (user, 2027-01-01): application menu "Now Plugin Updater" roles = `admin,npu_viewer` (manifest `phase5d.json`, same update set, now 21 entries). Phase 5 closed; the items not tested live (failing side of the checks, PF bad host, Polaris side panel and dark theme) move to the Phase 8 GA test campaign; the job-capture gaps G1/G2 of `docs/phase7_prep.md` go into the Phase 7 plan. Left on the console: user `npu.viewer.test` (until Phase 7), the 2 seeded failed batches and their 2 relaunch batches.
 
-### 7.5 Progress of Phase 7 (Packaging & certification) — plan approved 2027-01-02
+### 7.5 Progress of Phase 7 (Packaging & certification) — closed 2027-01-02
 
 Steps (one line each):
 - **7.1** ✔ job scripts in `src/scheduled_job/`, `lineage_check.js` checks 4–7, manifest `tools/manifest_200.txt` (275 objects), reset script covers `npu_viewer` and `npu.preflight.max_sync_age_hours`.
@@ -343,6 +343,16 @@ Exit criteria (§7): from-scratch install and 1.7.2 → 2.0 upgrade with 0 previ
 New platform facts: `sys_store_app` on the targets is 403 through the Aggregate API even for the admin user (count it server-side); ATF server-side suites run with no browser through `POST /api/sn_cicd/testsuite/run`.
 
 New platform fact: a long `now-sdk exec` (the reset) outlives the client timeout and completes on the instance; check with read-only queries, do not relaunch.
+
+### 7.6 Progress of Phase 8 (GA test campaign) — plan approved 2027-01-02
+
+**Scope.** Included: Australia as console (it has 1.7.2 installed: second upgrade on an instance with real history); failing side of the pre-flight live (picker, blocked queue simulated, install running outside NPU, remote and bad host, missing demo data; "Store download disabled" stays offline); Polaris dark theme (code fix) and side panel; "Queued 0%" on local suite rows (code fix); `Cancel queued` (4.9a), lost/rejected install POST and an `Invalid` plan live, by intercepting the browser request with a version that does not exist (no install); upgrades from releases older than 1.7.2 **offline only** (`lineage_check.js` on 2027-01-02: 1.6.5–1.7.1 covered by history; 1.4.3 one entry outside, 1.6.2–1.6.4 21–26 entries outside: README). Suites with external dependencies only if a small plan exists for the Australia install. Excluded: local `failRows` not skipping rows with a plan (not called there; known limit), remote queue release (a feature, not built: the card stays read-only).
+
+**Steps.** 8.0 closure of Phase 7, plan, read-only probes · 8.1 Australia upgrade, ATF, smoke, Brazil as remote · 8.2 code + offline tests · 8.3 one deploy on the console · 8.4 pre-flight failing side · 8.5 UI (side panel, dark theme, intercepted cases) · 8.6 release rebuilt on the same lineage, from scratch + 1.7.2 upgrade + ATF, Australia upgraded to the final build · 8.7 README, landing page, outcome.
+
+**Write perimeter.** Console `empgmarongiu1`: update set "Now Plugin Updater 2.0.0 - Phase 8" and its merge with the release set; test batches, log rows, `Invalid` plans; temporary changes restored (application picker, admin theme preference, `npu.remote.allowed_hosts` created and deleted, `sn_atf.runner.enabled`, synthetic padlock + tracker); **two full NPU resets** (`reset_npu_instance.js`), the remote instance rows recreated at the end. `democrmfalectriae163723`: 2.0.0 committed twice and left installed; ATF set imported then deleted; runner and theme restored; alias, credential, connection and instance row to Brazil deleted at the end. `demobcrmeraptor172149`: service user `svc_npu_australia`, deleted at the end. **Real installs: 2 local + 1 remote** (console: one launched outside NPU; Australia: one from NPU; Australia → Brazil: one remote). Git: `release/2.0` only, `NowPluginUpdater200.xml` replaced; `main` and the published landing page untouched.
+
+**Exit.** Every pre-flight check seen failing live (except Store download); dark theme and side panel verified; Australia as console: upgrade, ATF, one real update; final XML 0 preview problems from scratch and as upgrade, ATF green.
 
 ## 8. Acceptance criteria (2.0 additions)
 
