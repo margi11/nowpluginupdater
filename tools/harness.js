@@ -5766,6 +5766,12 @@ test('8 Guide: sections are in order', function() {
     eq(nums, '12345678'); ok(g.indexOf('<h3>Overview</h3>') < g.indexOf('<h3>1 &#183;'));
 });
 
+test('8 Guide: covers pre-flight, relaunch and the viewer role', function() {
+    var g = uiSrc.substring(uiSrc.indexOf('data-view="guide"'), uiSrc.indexOf('id="guide-foot"'));
+    ok(g.indexOf('pre-flight checked') >= 0, 'pre-flight'); ok(g.indexOf('<strong>Relaunch failed</strong>') >= 0, 'relaunch');
+    ok(g.indexOf('<code>npu_viewer</code>') >= 0, 'viewer'); ok(g.indexOf('restricted to the') < 0, 'no admin-only claim');
+});
+
 test('8 UX theme: the Polaris background decides; without it the system preference', function() {
     var src = require('fs').readFileSync(require('path').join(__dirname, '..', 'src', 'ui_page', 'pgi_plugin_updater.xhtml'), 'utf8');
     var isDark = eval('(' + src.match(/function isDarkTheme\(polarisBg, osDark\)\{[\s\S]*?\n  \}/)[0] + ')');

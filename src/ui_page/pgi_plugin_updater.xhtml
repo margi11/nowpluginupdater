@@ -659,7 +659,7 @@ html.npu-dark #app table{background:transparent}
       <div class="card" style="padding:24px 28px">
         <div class="guide-section">
           <h3>Overview</h3>
-          <p>Now Plugin Updater lets a ServiceNow administrator discover, select, and install the available updates for Store applications on this instance from a single screen, replacing the per-app flow in the native Application Manager. It also shows the same dependency impact the native Application Manager surfaces &#8212; which other applications will update alongside the ones you pick &#8212; before you launch. You need the&#160;<code>admin</code>&#160;role to use it.</p>
+          <p>Now Plugin Updater lets a ServiceNow administrator discover, select, and install the available updates for Store applications, on this instance and on registered remote instances, replacing the per-app flow in the native Application Manager. It also shows the same dependency impact the native Application Manager surfaces &#8212; which other applications will update alongside the ones you pick &#8212; before you launch. Installing needs the&#160;<code>admin</code>&#160;role; see&#160;<em>Access Control</em>&#160;below.</p>
         </div>
         <div class="guide-section mt16">
           <h3>1 &#183; Home</h3>
@@ -680,6 +680,7 @@ html.npu-dark #app table{background:transparent}
         <div class="guide-section mt16">
           <h3>4 &#183; Confirm &amp; Launch</h3>
           <p>Before anything installs, the confirmation dialog names the instance, lists the&#160;<strong>selected applications</strong>&#160;you are about to install (expand&#160;<strong>Show all</strong>; long lists are shown 25 at a time, in alphabetical order, with page controls), and separately shows how many&#160;<strong>additional</strong>&#160;applications will update as a result of those selections &#8212; a single deduplicated count, never a per-row sum, with its own&#160;<strong>Show all</strong>&#160;link. The two lists are kept apart on purpose: one is what you chose, the other is what the platform adds on its own. Review both, then confirm to launch.</p>
+          <p>Every launch is&#160;<strong>pre-flight checked</strong>: application picker on Global (this instance), Store downloads enabled, platform install queue free, applications already being installed elsewhere (left out), age of the last Store sync, demo data availability and, for a remote instance, the last connection test. A blocking check disables the launch and says why; the server repeats the checks when you confirm. When scheduling, the picker and queue checks are warnings only.</p>
         </div>
         <div class="guide-section mt16">
           <h3>5 &#183; Launch &amp; Monitor</h3>
@@ -694,6 +695,7 @@ html.npu-dark #app table{background:transparent}
             <li>The&#160;<strong>Monitor</strong>&#160;tab shows the batch with five counters &#8212; Total,&#160;<strong>Installing</strong>&#160;(running right now),&#160;<strong>Queued</strong>&#160;(waiting in the server queue), Complete, Failed &#8212; and a sortable per-app table. When the batch ends a summary appears, with a shortcut to list only the failures.</li>
             <li>Underneath any application that pulled in dependencies, a&#160;<strong>dependency</strong>&#160;badge marks the applications the platform actually installed alongside it &#8212; this reflects what really happened, read directly from the platform's own installation tracker, not a prediction made before launch.</li>
             <li><strong>Cancel queued</strong>&#160;marks as&#160;<em>cancelled</em>&#160;the applications still waiting that the platform has not taken yet; if the launch is still running, the page skips them. An application the platform has already queued cannot be removed from the platform's queue: it stays&#160;<em>queued</em>, will still install, and the result says how many these are. An application that has already started or is already installed is kept. Installs already running cannot be interrupted and will finish.</li>
+            <li>When a batch ends with failures,&#160;<strong>Relaunch failed</strong>&#160;preselects the failed applications on the same instance, at the versions available now.</li>
             <li>Reopening the page reloads your most recent batch automatically; the batch selector lets you review earlier ones.</li>
           </ul>
         </div>
@@ -735,7 +737,7 @@ html.npu-dark #app table{background:transparent}
         </div>
         <div class="guide-section mt16">
           <h3>Access Control</h3>
-          <p>This page, its data, and the install log are restricted to the&#160;<code>admin</code>&#160;role.</p>
+          <p>The&#160;<code>admin</code>&#160;role can do everything. The&#160;<code>npu_viewer</code>&#160;role is read-only: it sees the dashboards, the Monitor and the history; write actions are hidden and the server refuses them.</p>
         </div>
         <div id="guide-foot" style="margin-top:26px;font-size:11px;color:var(--text-3)"></div>
       </div>
