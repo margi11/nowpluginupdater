@@ -230,17 +230,26 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
 
     // Motivo dato dal target: senza markup e troncato. Se non si legge, la riga si
     // chiude lo stesso: l'esito viene dalla versione.
-    // Un piano di suite e' condiviso da piu' righe: il messaggio si legge una volta.
+    // Un piano di suite e' condiviso da piu' righe: ognuna riceve solo il motivo dell'item
+    // della sua app; un piano di una sola riga accetta anche quello di un altro item (dipendenza).
     _planReason: function(r) {
-        if (!this._planMsgs) { this._planMsgs = {}; }
-        if (this._planMsgs.hasOwnProperty(r.plan)) { return this._planMsgs[r.plan]; }
+        if (!this._planMsgs) { this._planMsgs = {}; this._planShared = {}; }
+        var key = r.plan + '|' + r.appId;
+        if (this._planMsgs.hasOwnProperty(key)) { return this._planMsgs[key]; }
         var msg = '';
         try {
-            msg = ('' + this.adapter.planMessage(r.plan)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().substring(0, 500);
+            if (!this._planShared.hasOwnProperty(r.plan)) {
+                var g = new GlideRecord(this.LOG_TABLE);
+                g.addQuery('u_remote_plan', r.plan);
+                g.setLimit(2);
+                g.query();
+                this._planShared[r.plan] = g.next() && g.next();
+            }
+            msg = ('' + this.adapter.planMessage(r.plan, r.appId, this._planShared[r.plan])).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().substring(0, 500);
         } catch (e) {
             gs.warn('[PluginUpdater] remote monitor: the results of plan ' + r.plan + ' could not be read: ' + e);
         }
-        this._planMsgs[r.plan] = msg;
+        this._planMsgs[key] = msg;
         return msg;
     },
 
@@ -560,6 +569,14 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
     //      appartiene a quella riga.
     _ownsInstall: function(r) {
         if (!r.appId || !r.started) { return false; }
+        if (this._hasLaterRow(r)) { return false; }
+        // Stessa ricerca di findLaunch (NPUBase._findRootOperation).
+        var op = this._findRootOperation(r.appId, new GlideDateTime(r.started).getNumericValue());
+        return op.available && !!op.id;
+    },
+
+    // Una riga della stessa app, sulla stessa istanza, avviata dopo questa.
+    _hasLaterRow: function(r) {
         var newer = new GlideRecord(this.LOG_TABLE);
         newer.addQuery('u_store_app_id', r.appId);
         newer.addQuery('sys_id', '!=', r.id);
@@ -568,10 +585,15 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
         this._whereInstance(newer, r.inst);
         newer.setLimit(1);
         newer.query();
-        if (newer.hasNext()) { return false; }
-        // Stessa ricerca di findLaunch (NPUBase._findRootOperation).
-        var op = this._findRootOperation(r.appId, new GlideDateTime(r.started).getNumericValue());
-        return op.available && !!op.id;
+        return newer.hasNext();
+    },
+
+    // Riga reclamata dal browser senza progress id: l'operazione di install che le
+    // appartiene, '' se non c'e', null se le operazioni non si possono cercare.
+    _claimedLaunch: function(r) {
+        if (!r.appId || this._hasLaterRow(r)) { return ''; }
+        var op = this._findRootOperation(r.appId, this._log().claimTimeMs(r.msg));
+        return op.available ? op.id : null;
     },
 
     // Worker CICD e tracker radice per un insieme di progress id, in query
@@ -799,6 +821,17 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
                 }
                 if (found[marker] === null) { res.launching++; continue; }
                 if (found[marker]) { log._attachPlan(r, found[marker], '', true); res.alreadyQueued++; continue; }
+            }
+            // Claim scaduto e nessun progress id: la POST puo' essere partita senza che la
+            // riga sia stata collegata. Prima di dire "non partita" si cerca l'operazione.
+            if (!r.pid && !suite && !r.demo && this._log().isClaim(r.msg)) {
+                var pid = this._claimedLaunch(r);
+                if (pid === null) { res.launching++; continue; }
+                if (pid) {
+                    if (this._log().casRow(r, { u_progress_id: pid, u_error_message: '' })) { res.alreadyQueued++; }
+                    else { res.changed++; }
+                    continue;
+                }
             }
             var op = r.pid ? this.opState(r.pid, ops) : null;
             // Un'operazione Pending ferma da piu' di PENDING_STALE_HOURS

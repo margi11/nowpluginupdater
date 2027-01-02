@@ -633,21 +633,23 @@ NPULocalAdapter.prototype = {
         return out;
     },
 
-    // Primo motivo scritto sugli item della schedulazione del piano; per un piano
-    // lanciato dal browser (demo data) il primo status_message dei suoi item; o ''.
-    planMessage: function(planId) {
-        var g = new GlideRecord('sys_installation_schedule_item');
-        g.addQuery('batch_install_plan', planId);
-        g.addNotNullQuery('failure_reason');
-        g.setLimit(1);
-        g.query();
-        if (g.next()) { return '' + g.getValue('failure_reason'); }
-        var it = new GlideRecord('sys_batch_install_item');
-        it.addQuery('batch_install_plan', planId);
-        it.addNotNullQuery('status_message');
-        it.setLimit(1);
-        it.query();
-        return it.next() ? ('' + it.getValue('status_message')) : '';
+    // Motivo scritto sull'item dell'app (schedulazione, poi batch/install), o ''. Per un
+    // piano di una sola riga (shared false) vale anche il primo motivo di un altro item.
+    planMessage: function(planId, appId, shared) {
+        function reason(table, field, appField) {
+            if (appField && !appId) { return ''; }
+            var g = new GlideRecord(table);
+            g.addQuery('batch_install_plan', planId);
+            if (appField) { g.addQuery(appField, appId); }
+            g.addNotNullQuery(field);
+            g.setLimit(1);
+            g.query();
+            return g.next() ? ('' + g.getValue(field)) : '';
+        }
+        var own = reason('sys_installation_schedule_item', 'failure_reason', 'source_app_id') ||
+                  reason('sys_batch_install_item', 'status_message', 'id');
+        if (own || shared) { return own; }
+        return reason('sys_installation_schedule_item', 'failure_reason', '') || reason('sys_batch_install_item', 'status_message', '');
     },
 
     // sys_id del piano le cui note contengono il marcatore, o '' (come il remoto).

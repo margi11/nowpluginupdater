@@ -286,7 +286,14 @@ NPUQueueHealth.prototype = Object.extendsObject(NPUBase, {
             o.reason = id ? 'The operation that holds the lock no longer exists. Release it manually (see the README).'
                           : 'Unrecognised lock owner.';
         } else {
-            var root = tree.root, rs = '' + root.state, idle = this._ageHours(tree.lastUpdated);
+            // Un tracker portato a Failed da un rilascio interrotto non e' un segno di vita
+            // (stessa eccezione di _releasePlan): non deve nascondere il nuovo tentativo.
+            var last = '';
+            for (var u = 0; u < tree.nodes.length; u++) {
+                var nd = tree.nodes[u];
+                if (!(nd.ours && nd.state === st.v.failed) && nd.updated > last) { last = nd.updated; }
+            }
+            var root = tree.root, rs = '' + root.state, idle = last ? this._ageHours(last) : lockAge;
             o.state = st.name[rs] || ('state ' + rs);
             o.idleHours = this._round1(idle);
             o.treeSize = tree.nodes.length;

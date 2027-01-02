@@ -5855,5 +5855,77 @@ test('2.0.1 D4 remote create: a failed payload closes the rows at once with the 
     eq(n43_logRows()[0].u_status, 'failed'); ok(n43_logRows()[0].u_error_message.indexOf('read timeout') >= 0);
 });
 
+console.log('2.0.1 — Cancel queued, motivo del piano, coda (difetti 5, 6, 7)');
+var N201_CLAIM = 'Launching: claimed by the browser at 2026-12-21 09:30:00 UTC';
+function n201_claimed() {
+    app('1.0.0');
+    return put(LOG, { u_session_id: 'b_c', u_store_app_id: APP, u_status: 'queued', u_target_version: '2.0.0',
+        u_started_at: '2026-12-21 09:00:00', u_error_message: N201_CLAIM });
+}
+function n201_op() {
+    return put('sys_execution_tracker', { state: '0', type: 'sys.applifecycle.operation', parent: '',
+        detail_message: 'operation=app_install, app=' + APP + ', version=2.0.0', sys_created_on: '2026-12-21 09:30:05' });
+}
+test('2.0.1 D5 cancel queued: a claimed row whose install the platform has is linked, not cancelled', function() {
+    var r = n201_claimed(), op = n201_op();
+    var d = new NPUReconciler().cancelRemaining('b_c').data;
+    eq(d.cancelled, 0); eq(d.alreadyQueued, 1); eq(get(r).u_status, 'queued'); eq(get(r).u_progress_id, op.sys_id);
+});
+test('2.0.1 D5 cancel queued: claim expired and no operation -> cancelled (control)', function() {
+    var r = n201_claimed();
+    var d = new NPUReconciler().cancelRemaining('b_c').data;
+    eq(d.cancelled, 1); eq(get(r).u_status, 'cancelled');
+});
+test('2.0.1 D5 cancel queued: the operation belongs to a newer row of the app -> cancelled', function() {
+    var r = n201_claimed(); n201_op();
+    put(LOG, { u_session_id: 'b_n', u_store_app_id: APP, u_status: 'installing', u_started_at: '2026-12-21 09:30:01' });
+    new NPUReconciler().cancelRemaining('b_c');
+    eq(get(r).u_status, 'cancelled');
+});
+test('2.0.1 D5 cancel queued: operations not searchable -> left as launching', function() {
+    var r = n201_claimed(), P = ctx.NPULocalAdapter.prototype, o = P.rootOperation;
+    P.rootOperation = function() { return { available: false, id: '' }; };
+    var d; try { d = new NPUReconciler().cancelRemaining('b_c').data; } finally { P.rootOperation = o; }
+    eq(d.cancelled, 0); eq(d.launching, 1); eq(get(r).u_status, 'queued');
+});
+var N201_PLAN = 'dddd0000000000000000000000000001';
+var N201_IDS = ['aaaa0000000000000000000000000001', 'aaaa0000000000000000000000000002', 'aaaa0000000000000000000000000003'];
+function n201_plan(n) {
+    put('sys_batch_install_plan', { sys_id: N201_PLAN, state: 'partial_install', notes: '' });
+    N201_IDS.slice(0, n).forEach(function(a, i) {
+        put('sys_store_app', { sys_id: a, version: '1.0.0' });
+        put(LOG, { u_session_id: 'b_p', u_store_app_id: a, u_app_name: 'App ' + (i + 1), u_status: 'queued', u_target_version: '2.0.0',
+            u_remote_plan: N201_PLAN, u_started_at: NOW });
+    });
+}
+function n201_msgs() { return table(LOG).map(function(r) { return r.u_error_message.split(' — ')[1] || ''; }).join('|'); }
+test('2.0.1 D6 shared plan: each failed row gets only its own reason', function() {
+    n201_plan(3);
+    put('sys_batch_install_item', { batch_install_plan: N201_PLAN, id: N201_IDS[0], status_message: 'App 1 installed' });
+    put('sys_installation_schedule_item', { batch_install_plan: N201_PLAN, source_app_id: N201_IDS[1], failure_reason: 'missing entitlement' });
+    new NPUReconciler().run('b_p');
+    eq(n201_msgs(), 'App 1 installed|missing entitlement|');
+});
+test('2.0.1 D6 single-app plan: a reason from another item (a dependency) is still reported', function() {
+    n201_plan(1);
+    put('sys_batch_install_item', { batch_install_plan: N201_PLAN, id: 'ffff0000000000000000000000000001', status_message: 'dependency not valid' });
+    new NPUReconciler().run('b_p');
+    eq(n201_msgs(), 'dependency not valid');
+});
+test('2.0.1 D6 remote planMessage: matched on item_id, one read per plan', function() {
+    var A = new ctx.NPURemoteAdapter('x'), reads = 0;
+    A._call = function() { reads++; return { data: { result: { batch_items: [{ item_id: N201_IDS[1], status_message: 'second' }, { item_id: N201_IDS[0], status_message: 'first' }] } } }; };
+    eq(A.planMessage(N201_PLAN, N201_IDS[0], true), 'first'); eq(A.planMessage(N201_PLAN, N201_IDS[1], true), 'second');
+    eq(A.planMessage(N201_PLAN, N201_IDS[2], true), ''); eq(A.planMessage(N201_PLAN, N201_IDS[2], false), 'second'); eq(reads, 1);
+});
+test('2.0.1 D7 partial release: the tracker the app failed does not hide the retry', function() {
+    var T = 'eeee0000000000000000000000000005', C = 'eeee0000000000000000000000000006', old = '2026-12-21 00:00:00';
+    put('sys_execution_tracker', { sys_id: T, state: '1', type: 'sys.applifecycle.operation', parent: '', sys_updated_on: old, message: '' });
+    put('sys_execution_tracker', { sys_id: C, state: '3', parent: T, sys_updated_on: NOW, message: 'Marked Failed by Now Plugin Updater (admin)' });
+    put('sys_padlock', { lock_key: 'r*' + T, resource_type: 'x', resource_id: 'y', sys_created_on: old, sys_updated_on: old });
+    var q = new NPUQueueHealth(), plan = q._releasePlan(T), card = q._qhLockOwners(true, 6).list[0];
+    eq(plan.ok, true, plan.error); eq(card.stale, true, 'stale'); eq(card.releasable, true, 'releasable');
+});
+
 console.log('\n' + (count - failures) + '/' + count + ' passed');
 process.exit(failures ? 1 : 0);

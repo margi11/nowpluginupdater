@@ -411,16 +411,23 @@ NPURemoteAdapter.prototype = {
         return out;
     },
 
-    // Primo status_message degli item di un piano (batch/results), o ''.
-    planMessage: function(planId) {
-        var res = this._call('cicd.batch_results', { args: { id: planId } });
-        var items = (res.data && res.data.result) ? res.data.result.batch_items : null;
-        if (!this._isList(items)) { return ''; }
+    // status_message dell'item dell'app (batch/results, item_id = app), o ''. Per un piano
+    // di una sola riga (shared false) vale anche il primo messaggio di un altro item.
+    planMessage: function(planId, appId, shared) {
+        if (!this._planItems) { this._planItems = {}; }
+        if (!this._planItems.hasOwnProperty(planId)) {
+            var res = this._call('cicd.batch_results', { args: { id: planId } });
+            var list = (res.data && res.data.result) ? res.data.result.batch_items : null;
+            this._planItems[planId] = this._isList(list) ? list : [];
+        }
+        var items = this._planItems[planId], first = '';
         for (var i = 0; i < items.length; i++) {
             var m = this._s(items[i].status_message);
-            if (m) { return m; }
+            if (!m) { continue; }
+            if (this._s(items[i].item_id) === appId) { return m; }
+            if (!first) { first = m; }
         }
-        return '';
+        return shared ? '' : first;
     },
 
     // =======================================================================
