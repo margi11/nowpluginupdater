@@ -1435,12 +1435,16 @@ html.npu-dark #app table{background:transparent}
         // Refresh fallisce durante lo Step 2, la lista del wizard non si svuota.
         if(e || !d){ S.info={}; S.appData=Api.normalizeApps(S.appData); S.queueHome=null; S.queueHomeError=''; renderHome(e||'No data returned'); return; }
         S.info=d.info||{};
-        S.appData=Api.normalizeApps(d.appData);
+        // Lettura delle app fallita: si tiene la lista precedente (la selezione del
+        // wizard non si svuota) e il wizard rilegge al prossimo accesso.
+        if(!d.appsError){ S.appData=Api.normalizeApps(d.appData); }
+        else { S.appData=Api.normalizeApps(S.appData); }
+        S.appsUnknown=!!d.appsError && !S.appData.apps.length;
         S.queueHome=d.queueHealth||null;   // { status, waiting }
         S.queueHomeError=d.queueHealthError||'';
-        S.appsFetchedAt=new Date().getTime();
+        S.appsFetchedAt=d.appsError?0:new Date().getTime();
         renderHome(d.infoError||d.appsError||'');
-        Wizard.afterAppsReload();
+        if(!d.appsError){ Wizard.afterAppsReload(); }
       });
     }
 
@@ -1450,6 +1454,8 @@ html.npu-dark #app table{background:transparent}
       var avail=(a.apps?a.apps.length:0);
       var utd=parseInt(a.appsUpToDate,10); if(isNaN(utd)){ utd=0; }
       var storeTotal=utd+avail;
+      // Senza una lista non si mostra uno zero che sembrerebbe "tutto aggiornato".
+      var unknown=!!S.appsUnknown;
       var who=(window.g_user&&g_user.getFullName)?g_user.getFullName():'';
       function mrow(k,v){ return v?(h('<div class="meta-item"><div class="meta-k">{}</div><div class="meta-v">{}</div></div>', raw(k), v)):''; }
       var remote=!!S.ctx.id;
@@ -1503,10 +1509,10 @@ html.npu-dark #app table{background:transparent}
           info.instanceName||info.versionLabel||'ServiceNow',
           raw(grid),
           raw(qAlert),
-          raw(remote?'':kpi('Apps', storeTotal, 'managed (active &amp; visible)','')),
-          raw(remote?kpi('Installed', num(a.appsInstalled), 'store applications','')
-                    :kpi('Up to Date', num(a.appsUpToDate), 'no update available','success')),
-          raw(kpi('Updates Available', avail, 'update pending', avail>0?'warning':'')),
+          raw(remote?'':kpi('Apps', unknown?'\u2014':storeTotal, 'managed (active &amp; visible)','')),
+          raw(remote?kpi('Installed', unknown?'\u2014':num(a.appsInstalled), 'store applications','')
+                    :kpi('Up to Date', unknown?'\u2014':num(a.appsUpToDate), 'no update available','success')),
+          raw(kpi('Updates Available', unknown?'\u2014':avail, 'update pending', avail>0?'warning':'')),
           inProg>0?' accent clickable':'',
           raw(inProg>0?h(' role="button" tabindex="0" aria-label="Installing: {} running now. Open the running batch" title="Open the running batch"', inProg):''),
           inProg,
@@ -2571,9 +2577,16 @@ html.npu-dark #app table{background:transparent}
         failTrigger(L, item, ctl, 'The install took too long to launch (no answer within 120 seconds).', advance, 'launch_timeout');
       }, LAUNCH_WATCHDOG_MS);
       var fin=function(){ clearTimeout(guard); advance(); };
-      call(L,'claimRow',{ log_sys_id:item.logSysId }, function(e,c,env){
+      var claim=function(retried){ call(L,'claimRow',{ log_sys_id:item.logSysId }, function(e,c,env){
         if(ctl.aborted || !alive(L)) return;
+        // Nessuna risposta (sessione scaduta, rete): un nuovo tentativo, poi si ferma tutto.
+        if(e && !env){
+          if(!retried){ setTimeout(function(){ if(!ctl.aborted && alive(L)){ claim(true); } }, CLAIM_RETRY_MS); return; }
+          connectionLost(L, item, ctl, fin); return;
+        }
         var refused=!!(env && env.code==='conflict');
+        // Rifiuto dopo un tentativo senza risposta: il claim puo' essere il nostro.
+        if(refused && retried){ failTrigger(L, item, ctl, 'The row could not be reserved for launch: the first request got no answer', fin, 'reserve_failed'); return; }
         if(!refused && (e || !c)){ failTrigger(L, item, ctl, 'The row could not be reserved for launch: '+(e||'no answer from the server'), fin, 'reserve_failed'); return; }
         if(refused){
           c=c||{};
@@ -2584,7 +2597,22 @@ html.npu-dark #app table{background:transparent}
           return;
         }
         fire(L, item, ctl, fin, 0, false, null);
-      });
+      }); };
+      claim(false);
+    }
+
+    var CLAIM_RETRY_MS=2000;
+    var CONNECTION_MSG='The server did not answer (your session may have expired). Nothing more was sent: reload the page, sign in again, then use Cancel queued in the Monitor before relaunching.';
+    // Senza risposta non si puo' scrivere nulla: le righe restano queued.
+    function connectionLost(L, item, ctl, done){
+      if(L.stopped || ctl.settled) return;
+      ctl.settled=true; ctl.aborted=true;
+      L.stopped='connection';
+      var n=L.queue.length+1;
+      L.queue=[];
+      L.skipped+=n;
+      L.errors.push({ key:'connection', kind:'session', name:plural(n,'application','applications')+' not launched', scope:'', target:'', message:CONNECTION_MSG });
+      done();
     }
 
     // Demo data (DD2, decisioni B e K): un pacchetto per chiamata, load_demo_data true.
@@ -2844,7 +2872,7 @@ html.npu-dark #app table{background:transparent}
         + '</div></div>',
           L.total,
           raw(L.remote?h('on <strong>{}</strong> with its service user', L.target):'with your session'),
-          raw((L.stopped==='session'?(h('<div class="alert alert-danger" role="alert"><div><strong>{}</strong></div></div>', SESSION_MSG)):'')
+          raw(((L.stopped==='session'||L.stopped==='connection')?(h('<div class="alert alert-danger" role="alert"><div><strong>{}</strong></div></div>', L.stopped==='session'?SESSION_MSG:CONNECTION_MSG)):'')
               + ((L.demoDropped&&L.demoDropped.length)?h('<div class="alert npu-alert-warn" role="status"><div>No demo data in the new version of {}: installed without it.</div></div>', L.demoDropped.join(', ')):'')),
           head,
           raw(bits.length?(h(' &#183; {}', bits.join(' · '))):''),
@@ -2924,8 +2952,20 @@ html.npu-dark #app table{background:transparent}
       if(!S.releasing){ S.queueResult=null; }
       Queue.loadQueueHealth();   // stato della coda a ogni apertura
       Schedule.loadList();
+      S.monListError='';
       if(batch){ selectMonBatch(batch); loadBatchList(batch); startMonitorPolling(); }
-      else { ajax('getMyLatestBatch',{},function(e,d){ selectMonBatch((d&&d.batch)||''); loadBatchList(S.currentBatch); if(S.currentBatch){ startMonitorPolling(); } else { renderMonitorEmpty(); } }); }
+      else { ajax('getMyLatestBatch',{},function(e,d){
+        var err=e||(d&&d.error)||'';
+        // Lettura fallita non vuol dire "nessun batch": con un batch gia' a video si
+        // continua su quello, altrimenti si mostra l'errore.
+        if(err){
+          if(S.currentBatch){ startMonitorPolling(); return; }
+          S.monListError=err;
+          $('mon-body').innerHTML=h('<div class="alert alert-danger" role="alert">The latest batch could not be read: {}. Open the Monitor tab again to retry.</div>', err);
+          return;
+        }
+        selectMonBatch((d&&d.batch)||''); loadBatchList(S.currentBatch); if(S.currentBatch){ startMonitorPolling(); } else { renderMonitorEmpty(); }
+      }); }
     }
     // Cambio di batch: la cache delle dipendenze, l'avviso di Cancel queued e la
     // chiave di rendering appartengono al batch precedente.
@@ -3000,7 +3040,7 @@ html.npu-dark #app table{background:transparent}
     // cosi' le sue dipendenze riportano lo stato finale.
     function pollMonitor(){
       if(!monitorActive()) return;
-      if(!S.currentBatch){ renderMonitorEmpty(); return; }
+      if(!S.currentBatch){ if(S.monListError){ openMonitor(''); } else { renderMonitorEmpty(); } return; }
       // "Refresh now" chiede anche la riconciliazione lato server (reconcile:1); il
       // polling automatico no, perche' ci pensa gia' il job ogni minuto.
       var force=!!S.monForce; S.monForce=false;
@@ -3036,6 +3076,12 @@ html.npu-dark #app table{background:transparent}
           var wait=Math.min(15000*Math.pow(2, S.monFails-1), 60000);
           S.monRefreshNote='Last refresh failed — retrying in '+Math.round(wait/1000)+' s';
           paintMonRefresh();
+          // Mai letto: l'errore va nel corpo, al posto dello spinner.
+          if(!(S.monData && S.monData.batch===batch)){
+            S.monKey='';
+            $('mon-body').innerHTML=h('<div class="alert alert-danger" role="alert">The batch could not be loaded: {}. Retrying in {} s.</div>',
+              e||(d&&d.error)||'no answer from the server', Math.round(wait/1000));
+          }
           // Se serviva il poll completo (albero finale di una riga appena
           // finita) il flag non si perde: si ritenta anche a batch non piu' attivo.
           if(hadNeedFull){ S.monNeedFull=true; }
@@ -4333,6 +4379,9 @@ html.npu-dark #app table{background:transparent}
       if(S.launching){ return 'a launch is running'; }
       if(S.syncing){ return 'a Store sync is running'; }
       if(S.releasing){ return 'a blocked operation is being released'; }
+      // Reschedule e Cancel schedule sono catene di chiamate: cambiare istanza a meta'
+      // lascerebbe la vecchia schedulazione attiva.
+      if(S.scheduleBusy){ return 'a schedule is being changed'; }
       return '';
     }
 

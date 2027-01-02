@@ -5927,5 +5927,108 @@ test('2.0.1 D7 partial release: the tracker the app failed does not hide the ret
     eq(plan.ok, true, plan.error); eq(card.stale, true, 'stale'); eq(card.releasable, true, 'releasable');
 });
 
+console.log('2.0.1 — interfaccia (difetti 2, 3, 8, 9)');
+// Pagina finta: moduli veri della UI Page, GlideAjax e timer controllati dal test.
+function n201_page(mods) {
+    var els = {}, sent = [], timers = [];
+    function el(id) {
+        return els[id] || (els[id] = { style: {}, innerHTML: '', textContent: '', className: '', value: '', disabled: false,
+            classList: { toggle: function() {}, contains: function() { return true; } }, setAttribute: function() {}, getAttribute: function() { return null; },
+            querySelector: function() { return null; }, querySelectorAll: function() { return []; }, appendChild: function() {}, insertBefore: function() {}, contains: function() { return false; }, focus: function() {} });
+    }
+    var a = uiSrc.indexOf('  var S = {'), S = vm.runInNewContext(uiSrc.slice(a, uiSrc.indexOf('\n  };', a) + 5) + ';S');
+    var c = { S: S, JSON: JSON, Date: Date, Math: Math, Object: Object, encodeURIComponent: encodeURIComponent, Intl: Intl, window: {},
+        setTimeout: function(f, ms) { timers.push({ f: f, ms: ms, live: true }); return timers.length; }, clearTimeout: function(i) { if (timers[i - 1]) { timers[i - 1].live = false; } },
+        document: { getElementById: el, querySelector: function() { return el('active-view'); }, querySelectorAll: function() { return []; }, body: { contains: function() { return true; } }, createElement: function() { return el('new'); } },
+        GlideAjax: function() { var p = {}; this.addParam = function(k, v) { p[k] = v; }; this.getXMLAnswer = function(cb) { sent.push({ p: p, cb: cb, done: false }); }; },
+        fetch: function() { return new Promise(function() {}); } };
+    vm.createContext(c);
+    vm.runInContext('var Render,Api,Router,Home,Sync,Wizard,Launch,Monitor,Queue,Guide,Context,Instances,Fleet,Matrix,FleetRun,Schedule,Suites,Preflight,Relaunch;', c);
+    var k = uiSrc.indexOf('  function relaunchKeyFor'); vm.runInContext(uiSrc.slice(k, uiSrc.indexOf('\n  }\n', k) + 5), c);
+    mods.forEach(function(m) { vm.runInContext(uiModule(m), c); });
+    c.Render.announce = function() {};
+    var page = { c: c, S: S, el: el, timers: timers,
+        open: function(m) { return sent.filter(function(s) { return !s.done && s.p.sysparm_name === m; }); },
+        // answer: oggetto envelope, oppure null = nessuna risposta (sessione scaduta, rete)
+        reply: function(m, answer) {
+            var s = page.open(m)[0]; if (!s) { throw new Error('no pending call ' + m); } s.done = true;
+            s.cb(answer === null ? '' : JSON.stringify(answer));
+        },
+        fire: function(ms) { var t = timers.filter(function(x) { return x.live && x.ms === ms; })[0]; if (!t) { throw new Error('no timer ' + ms); } t.live = false; t.f(); } };
+    return page;
+}
+function n201_ok(data) { return { ok: true, code: 'ok', error: '', data: data, apiVersion: '2.0.0', canWrite: true }; }
+function n201_ko(error) { return { ok: false, code: 'error', error: error, data: null, apiVersion: '2.0.0', canWrite: true }; }
+
+test('2.0.1 D2 context switch: refused while a schedule is being moved or cancelled', function() {
+    var x = contextSandbox(); x.S.scheduleBusy = true;
+    eq(x.c.switchTo({ id: 'i9', name: 'n', url: 'u' }), false); eq(x.S.ctx.id, ''); ok(x.c.blocker() !== '');
+});
+
+function n201_home() {
+    var p = n201_page(['Render', 'Api', 'Wizard', 'Home']);
+    p.c.Sync = { syncStore: function() {} }; p.c.Router = { activeView: function() { return 'home'; }, showView: function() {}, refresh: function() {} };
+    p.c.Render.wireWizSort = function() {}; p.c.Render.wirePager = function() {};
+    return p;
+}
+var N201_APPDATA = { apps: [{ sysId: 'a1', name: 'A', scope: 'sn_a', current: '1', latest: '2' }], inFlight: [], appsUpToDate: 10 };
+var N201_BROKEN = { info: {}, appData: { apps: [], inFlight: [], appsUpToDate: 0 }, appsError: 'read failed', queueHealth: { status: 'healthy', waiting: 0 } };
+test('2.0.1 D3 a failed app read keeps the previous list and the selection', function() {
+    var p = n201_home(); p.S.appData = JSON.parse(JSON.stringify(N201_APPDATA)); p.S.selected = { a1: true };
+    p.c.Home.loadHome(); p.reply('getHomeData', n201_ok(N201_BROKEN));
+    eq(p.S.appData.apps.length, 1); eq(p.S.selected.a1, true); eq(p.S.appsFetchedAt, 0);
+    p.c.Wizard.startWizard(); eq(p.open('getUpdatableApps').length, 1, 'the wizard reads again');
+});
+test('2.0.1 D3 a failed first read shows no count instead of zero, and no "up to date"', function() {
+    var p = n201_home(); p.c.Home.loadHome(); p.reply('getHomeData', n201_ok(N201_BROKEN));
+    var html = p.el('home-body').innerHTML;
+    ok(html.indexOf('read failed') >= 0);
+    ok(/Updates Available<\/div>\s*<div class="kpi-value">\u2014</.test(html) || /Updates Available<\/div><div class="kpi-value">\u2014</.test(html), 'count unavailable');
+    p.c.Wizard.startWizard(); eq(p.open('getUpdatableApps').length, 1);
+});
+
+function n201_monitor() {
+    var p = n201_page(['Render', 'Api', 'Monitor']);
+    p.c.Router = { showView: function() {} }; p.c.Queue = { loadQueueHealth: function() {} }; p.c.Schedule = { loadList: function() {}, parseUtc: function() { return new Date(); } };
+    return p;
+}
+test('2.0.1 D8 monitor: a first load that fails shows the error, not an endless spinner', function() {
+    var p = n201_monitor(); p.c.Monitor.openMonitor('b1'); p.reply('getBatchStatus', n201_ko('boom'));
+    var html = p.el('mon-body').innerHTML;
+    ok(html.indexOf('boom') >= 0, html); ok(html.indexOf('spinner') < 0); p.fire(15000); eq(p.open('getBatchStatus').length, 1, 'still retrying');
+});
+test('2.0.1 D8 monitor: a failed latest-batch read is not "no batches"; reopening reads again', function() {
+    var p = n201_monitor(); p.c.Monitor.openMonitor(''); p.reply('getMyLatestBatch', null);
+    var html = p.el('mon-body').innerHTML;
+    ok(html.indexOf('could not be read') >= 0, html); ok(html.indexOf('No install batches') < 0);
+    p.c.Monitor.openMonitor(''); eq(p.open('getMyLatestBatch').length, 1);
+});
+
+function n201_launch() {
+    var p = n201_page(['Render', 'Api', 'Launch']);
+    p.c.Router = { showView: function() {} }; p.c.Wizard = { rowImpactList: function() { return []; }, updateSelCount: function() {}, selectedIds: function() { return []; } };
+    p.c.Schedule = { title: function() {} }; p.c.Monitor = { selectMonBatch: function() {}, openMonitor: function() {} };
+    var apps = [1, 2, 3, 4, 5].map(function(i) { return { sysId: 'a' + i, name: 'App' + i, scope: 's' + i, current: '1', latest: '2' }; });
+    p.S.appData.apps = apps;
+    p.c.Launch.startInstalls(apps.map(function(a) { return a.sysId; }), apps, {});
+    p.reply('getMyLatestBatch', n201_ok({ batch: '' }));
+    p.reply('createBatch', n201_ok({ batch: 'b1', rows: apps.map(function(a, i) { return { sysId: a.sysId, logSysId: 'l' + i, target: '2' }; }) }));
+    return p;
+}
+test('2.0.1 D9 launch: no answer on claimRow is retried once, then the whole queue stops', function() {
+    var p = n201_launch();
+    p.reply('claimRow', null); p.fire(2000); p.reply('claimRow', null);
+    eq(p.open('claimRow').length, 0); eq(p.open('failRow').length, 0);
+    eq(p.S.launch.stopped, 'connection'); eq(p.S.launch.skipped, 5); eq(p.S.launching, false);
+    ok(p.el('launch-body').innerHTML.indexOf('sign in again') >= 0);
+});
+test('2.0.1 D9 launch: a retry refused as already claimed closes the row as failed and goes on', function() {
+    var p = n201_launch();
+    p.reply('claimRow', null); p.fire(2000);
+    p.reply('claimRow', { ok: false, code: 'conflict', error: 'claimed', data: { status: 'queued' }, apiVersion: '2.0.0' });
+    eq(p.open('failRow').length, 1); p.reply('failRow', n201_ok({}));
+    eq(p.open('claimRow').length, 1, 'next app'); eq(p.S.launch.stopped, '');
+});
+
 console.log('\n' + (count - failures) + '/' + count + ' passed');
 process.exit(failures ? 1 : 0);
