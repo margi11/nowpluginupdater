@@ -15,7 +15,7 @@
    dichiarato su #app e non e' visibile da body: se cambi --bg, cambia anche qui.
    2.0 (UX-R2): segue il tema; il valore scuro ripete il --bg scuro piu' sotto. */
 html,body{background:#f5f5f7;margin:0}
-@media (prefers-color-scheme:dark){html,body{background:#161618;color-scheme:dark}}
+html.npu-dark,html.npu-dark body{background:#161618;color-scheme:dark}
 #app{
   --bg:#f5f5f7; --surface:#ffffff; --surface-2:#fbfbfd; --border:#e8e8ed; --border-2:#d2d2d7;
   --text:#1d1d1f; --text-2:#6e6e73; --text-3:#a1a1a6;
@@ -394,32 +394,30 @@ html,body{background:#f5f5f7;margin:0}
 #app .npu-su-plan h4{font-size:13px;font-weight:600;color:var(--text);margin:12px 0 2px}
 
 /* =====================================================
-   2.0 (UX-R2) — Tema scuro: segue prefers-color-scheme.
+   2.0 (UX-R2) — Tema scuro: classe npu-dark sull'elemento html, messa dallo script.
    Ridefinisce solo i token; stesso spirito del tema chiaro
    (grigi caldi, non nero puro). --accent serve per testo e link,
    --accent-fill per i fondi pieni con testo bianco (contrasto AA).
-   Il tema scuro di Polaris non viene rilevato: punto aperto.
+   Decide il tema di Polaris quando c'e', altrimenti prefers-color-scheme.
    ===================================================== */
-@media (prefers-color-scheme:dark){
-  #app{
-    --bg:#161618; --surface:#1f1f22; --surface-2:#27272b; --border:#323237; --border-2:#48484e;
-    --text:#f5f5f7; --text-2:#aeaeb2; --text-3:#8a8a90;
-    --accent:#2997ff; --accent-h:#52adff; --accent-soft:rgba(41,151,255,.16);
-    --success:#30d158; --warning:#ff9f0a; --danger:#ff453a;
-    --sh-sm:0 0 0 1px rgba(255,255,255,.05),0 1px 2px rgba(0,0,0,.35),0 4px 14px rgba(0,0,0,.25);
-    --sh-md:0 0 0 1px rgba(255,255,255,.07),0 6px 20px rgba(0,0,0,.45),0 14px 36px rgba(0,0,0,.35);
-    --accent-tint:rgba(41,151,255,.2); --accent-glow:rgba(0,113,227,.5);
-    --nav-bg:rgba(31,31,34,.78); --seg-bg:rgba(255,255,255,.07); --seg-on:#3a3a3f; --seg-sh:0 1px 3px rgba(0,0,0,.45);
-    --track:rgba(255,255,255,.12); --backdrop:rgba(0,0,0,.6);
-    --banner-a:#2a2a2e; --banner-b:#3a3a3f;
-    --neutral-soft:rgba(142,142,147,.2);
-    --success-fg:#30d158; --success-ink:#7ee2a0; --success-soft:rgba(48,209,88,.18); --success-wash:rgba(48,209,88,.12);
-    --warning-fg:#ffb340; --warning-ink:#ffc46b; --warning-soft:rgba(255,159,10,.2); --warning-wash:rgba(255,159,10,.14);
-    --danger-fg:#ff6961; --danger-ink:#ff8e86; --danger-soft:rgba(255,69,58,.2); --danger-wash:rgba(255,69,58,.14);
-    --danger-h:#ff5b51; --danger-ring:rgba(255,69,58,.5);
-    --indigo-fg:#a9a7ff; --indigo-soft:rgba(94,92,230,.26);
-    color-scheme:dark;
-  }
+html.npu-dark #app{
+  --bg:#161618; --surface:#1f1f22; --surface-2:#27272b; --border:#323237; --border-2:#48484e;
+  --text:#f5f5f7; --text-2:#aeaeb2; --text-3:#8a8a90;
+  --accent:#2997ff; --accent-h:#52adff; --accent-soft:rgba(41,151,255,.16);
+  --success:#30d158; --warning:#ff9f0a; --danger:#ff453a;
+  --sh-sm:0 0 0 1px rgba(255,255,255,.05),0 1px 2px rgba(0,0,0,.35),0 4px 14px rgba(0,0,0,.25);
+  --sh-md:0 0 0 1px rgba(255,255,255,.07),0 6px 20px rgba(0,0,0,.45),0 14px 36px rgba(0,0,0,.35);
+  --accent-tint:rgba(41,151,255,.2); --accent-glow:rgba(0,113,227,.5);
+  --nav-bg:rgba(31,31,34,.78); --seg-bg:rgba(255,255,255,.07); --seg-on:#3a3a3f; --seg-sh:0 1px 3px rgba(0,0,0,.45);
+  --track:rgba(255,255,255,.12); --backdrop:rgba(0,0,0,.6);
+  --banner-a:#2a2a2e; --banner-b:#3a3a3f;
+  --neutral-soft:rgba(142,142,147,.2);
+  --success-fg:#30d158; --success-ink:#7ee2a0; --success-soft:rgba(48,209,88,.18); --success-wash:rgba(48,209,88,.12);
+  --warning-fg:#ffb340; --warning-ink:#ffc46b; --warning-soft:rgba(255,159,10,.2); --warning-wash:rgba(255,159,10,.14);
+  --danger-fg:#ff6961; --danger-ink:#ff8e86; --danger-soft:rgba(255,69,58,.2); --danger-wash:rgba(255,69,58,.14);
+  --danger-h:#ff5b51; --danger-ring:rgba(255,69,58,.5);
+  --indigo-fg:#a9a7ff; --indigo-soft:rgba(94,92,230,.26);
+  color-scheme:dark;
 }
 
 /* =====================================================
@@ -662,7 +660,7 @@ html,body{background:#f5f5f7;margin:0}
           <ul>
             <li>The&#160;<strong>Suites</strong>&#160;tab lists the application suites of the instance in view, with the latest compatible version and how many applications have an update, are current or are not installed.</li>
             <li><strong>Review update</strong>&#160;shows what one application update would change before anything runs: the applications of the plan in install order, and any other application the platform marks as changing too. One application is updated at a time, and the update cannot be undone.</li>
-            <li>The Monitor shows the suite name and one row for each application of the plan and each outside dependency. An application is complete when its installed version reaches the target. On this instance a suite row can read&#160;<em>Queued</em>&#160;until then.</li>
+            <li>The Monitor shows the suite name and one row for each application of the plan and each outside dependency. An application is complete when its installed version reaches the target. A suite row reads&#160;<em>Queued</em>&#160;until the platform starts the install plan, then&#160;<em>Installing</em>.</li>
             <li>A suite batch that was created but never launched can be launched from the Monitor or removed with&#160;<strong>Cancel queued</strong>. Suite updates have no demo data and cannot be scheduled.</li>
           </ul>
         </div>
@@ -747,6 +745,27 @@ html,body{background:#f5f5f7;margin:0}
 
 <script>
 (function(){
+  // Tema (UX-R2). Polaris non mette attributi sulla pagina: il suo tema si legge dalla
+  // variabile CSS del fondo ('r,g,b'). Se la variabile manca decide il sistema.
+  function isDarkTheme(polarisBg, osDark){
+    var m=/^\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*$/.exec(polarisBg||'');
+    if(!m){ return !!osDark; }
+    return (0.299*m[1] + 0.587*m[2] + 0.114*m[3]) / 255 < 0.5;
+  }
+  (function(){
+    var root=document.documentElement;
+    if(!root || !root.classList || !window.getComputedStyle){ return; }
+    var mq=window.matchMedia?window.matchMedia('(prefers-color-scheme:dark)'):null;
+    function apply(){
+      var bg=window.getComputedStyle(root).getPropertyValue('--now-color_background--primary');
+      root.classList.toggle('npu-dark', isDarkTheme(bg, mq && mq.matches));
+    }
+    apply();
+    if(mq && mq.addEventListener){ mq.addEventListener('change', apply); }
+    // Il CSS del tema di Polaris puo' arrivare dopo lo script.
+    if(window.addEventListener){ window.addEventListener('load', apply); }
+  })();
+
   'use strict';
 
 

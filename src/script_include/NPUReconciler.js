@@ -173,6 +173,30 @@ NPUReconciler.prototype = Object.extendsObject(NPUBase, {
         return { checked: checked, finalized: finalized };
     },
 
+    // Monitor locale: una riga installata con un piano (suite, demo data) non ha un
+    // progress worker e resterebbe 'queued' fino alla versione finale, salvo il giro
+    // del job. A ogni lettura di un admin si allinea lo stato 'installing' al piano.
+    // Scrive solo queued -> installing: gli esiti restano al monitor.
+    markPlansRunning: function(batch) {
+        if (!batch || this._instanceId()) { return 0; }
+        var log = this._log(), rows = log.activeRows(batch, 'queued'), cand = [], ids = [], seen = {}, i, r, n = 0;
+        for (i = 0; i < rows.length; i++) {
+            r = rows[i];
+            if (!r.plan || r.pid) { continue; }
+            cand.push(r);
+            if (!seen.hasOwnProperty(r.plan)) { seen[r.plan] = true; ids.push(r.plan); }
+        }
+        if (!cand.length) { return 0; }
+        var plans = this.adapter.planStates(ids);
+        for (i = 0; i < cand.length; i++) {
+            r = cand[i];
+            var st = plans.hasOwnProperty(r.plan) ? ('' + plans[r.plan].state).toLowerCase().replace(/ /g, '_') : '';
+            if (st === 'in_progress' && log.casRow(r, { u_status: 'installing' })) { n++; }
+        }
+        if (n) { log.refreshBatches((function() { var t = {}; t[batch] = true; return t; })()); }
+        return n;
+    },
+
     _finalSet: function(status, message) {
         return { u_status: status, u_error_message: ('' + message).substring(0, 1000), u_percent_complete: 100, u_completed_at: new GlideDateTime() };
     },

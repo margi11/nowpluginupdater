@@ -418,6 +418,11 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
             // RO: reconcile scrive (esiti, contatori, schedulazioni): solo un admin lo chiede; il
             // viewer legge lo stato che il job Monitor Batches tiene aggiornato.
             var reconcile = this._p('reconcile') === '1' && this._isAdmin();
+            // Righe con un piano in corso: 'installing' senza aspettare il job.
+            if (!reconcile && this._isAdmin() && !this._p('instance')) {
+                try { this._reconciler().markPlansRunning(this._p('batch')); }
+                catch (e) { gs.warn('[PluginUpdater] getBatchStatus: the plan states could not be read: ' + e); }
+            }
             return this._log().batchStatus(this._p('batch'), reconcile, this._p('deps') === 'active', {
                 status: this._p('status'),
                 offset: this._p('offset'),

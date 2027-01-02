@@ -5167,6 +5167,17 @@ test('4.7c batchStatus of a suite batch: suite named, dependencies outside the p
     eq(s2.data.rows.filter(function(r) { return r.latest === '1.5.0'; })[0].deps.length, 0, 'no tree, no siblings as deps');
 });
 
+test('8 batchStatus of a local suite batch: rows with a running plan read installing (admin only, once)', function() {
+    suiteFixture();
+    var b = localSuiteBatch();
+    put('sys_batch_install_plan', { sys_id: S_PLAN, state: 'in_progress' });
+    table('u_plugin_updater_install_log').forEach(function(r) { r.u_remote_plan = S_PLAN; });
+    var r = ajax('getBatchStatus', { batch: b }); ok(r.ok, r.error);
+    eq(r.data.counts.installing, r.data.counts.total); eq(r.data.counts.queued, 0);
+    eq(r.data.rows[0].status, 'installing');
+    eq(new ctx.NPUReconciler().markPlansRunning(b), 0, 'already aligned');
+});
+
 // ---- remoto ----
 function suiteTarget(opt) {
     opt = opt || {};
@@ -5748,6 +5759,13 @@ test('5 RO UI: every Add instance entry point is a hidden write control (Home, F
     ['#home-add', '#fleet-add', '#inst-add'].forEach(function(id) { ok(wc.indexOf("'" + id + "'") >= 0, id); });
     ok(/id="inst-add" href="\{\}-1"/.test(code), 'the Instances link has the id');
 });
+test('8 UX theme: the Polaris background decides; without it the system preference', function() {
+    var src = require('fs').readFileSync(require('path').join(__dirname, '..', 'src', 'ui_page', 'pgi_plugin_updater.xhtml'), 'utf8');
+    var isDark = eval('(' + src.match(/function isDarkTheme\(polarisBg, osDark\)\{[\s\S]*?\n  \}/)[0] + ')');
+    eq(isDark('18,35,40', false), true); eq(isDark('255,255,255', true), false);
+    eq(isDark('', true), true); eq(isDark('', false), false);
+});
+
 test('5 RF UI: Launch and Schedule send relaunch_of; a new Wizard entry drops it', function() {
     var code = uiSrc.slice(uiSrc.indexOf('<script>'));
     ok(/else if\(relaunchKeyFor\(apps\)\)\{ params\.relaunch_of=relaunchKeyFor\(apps\); \}/.test(code), 'launch');
