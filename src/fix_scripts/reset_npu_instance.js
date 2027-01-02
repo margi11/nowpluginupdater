@@ -110,7 +110,8 @@
     var ALLOWED = ORDER.concat(['sys_dictionary', 'sys_choice_set']);
 
     // 2.0 (F3) — i 59 sys_update_name spediti con la 1.7.2 (NowPluginUpdater172.xml).
-    // L'elenco 2.0 definitivo si aggiunge in Phase 7.
+    // I 275 della 2.0 sono in tools/manifest_200.txt: dopo un reset si
+    // controlla a parte che nessuno resti in metadata e storia (spec v2 §7.5).
     var SHIPPED_172 = [
         'sys_app_application_4deba150eb710310a9e2f5b9bad0cd65', 'sys_app_module_5bebe5d4877503103ad5851d8bbb355e',
         'sys_choice_u_plugin_updater_install_log_u_status', 'sys_db_object_f6f7a598877103103ad5851d8bbb3506',

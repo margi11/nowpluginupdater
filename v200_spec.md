@@ -1,7 +1,7 @@
 # Now Plugin Updater 2.0 — Requirements, decisions and implementation plan
 
 **Application:** Now Plugin Updater · **Author:** Gianmario Marongiu
-**Status (2027-01-01):** Phases 0–4 closed (Phase 4 exit in `docs/v200_history.md` §7.3). Phase 5 (pre-flight, relaunch, roles, merged with Phase 6 UX) closed 2027-01-01 (§7.4). Next: Phase 7 plan (prepared offline in `docs/phase7_prep.md`). Working model from 2027-01-01: one approval per phase with a written write perimeter (CLAUDE.md). The step records of Phase 0 (§5.7–§5.18) and of Phases 2–4 (§7.1–§7.3) live in `docs/v200_history.md`, same numbering.
+**Status (2027-01-01):** Phases 0–4 closed (Phase 4 exit in `docs/v200_history.md` §7.3). Phase 5 (pre-flight, relaunch, roles, merged with Phase 6 UX) closed 2027-01-01 (§7.4). Phase 7 (packaging) executed 2027-01-02, awaiting the exit review (§7.5). Next: Phase 8 plan. Working model from 2027-01-01: one approval per phase with a written write perimeter (CLAUDE.md). The step records of Phase 0 (§5.7–§5.18) and of Phases 2–4 (§7.1–§7.3) live in `docs/v200_history.md`, same numbering.
 **Baseline:** v1.7.2 (`NowPluginUpdater172.xml`, §18.8 of `plugin_updater_spec.md`).
 **Companion documents:** `plugin_updater_spec.md` (the v1.x specification; its §2 constraints and §15 lessons still apply unless this document overrides them explicitly), `v172_backlog.md` (finding ids S*, P*, U*, A*, C*, F*).
 
@@ -333,6 +333,14 @@ Steps (one line each):
 - **7.4** ✔ `NowPluginUpdater200.xml` (1,635,109 bytes, SHA-256 `1e4713752c4ff9ed…`); lineage against 1.7.2 green, 59/59 guids in history.
 - **7.5** ✔ Phase 5 test user deleted; reset #1 `RESULT: CLEAN`; from-scratch install: 275 inserted, 0 updated, 0 collisions, 0 preview problems; code = `src/`, 6 tables, 2 active jobs, 26 ACLs with `admin`/`npu_viewer` roles only, UI smoke without page errors.
 - **7.6** ✔ ATF suite "NPU 2.0 smoke" (6 server-side tests, sources in `tools/atf/`) 6/6 green on the from-scratch install, run with the CI/CD test suite API; exported apart as `NowPluginUpdater200_ATF.xml` (19 entries), not part of the release.
+- **7.7** ✔ ATF records deleted, reset #2 `RESULT: CLEAN`, published 1.7.2 installed (59 inserted), 2.0 upgrade: 275 entries, 222 inserted, 53 updated, 0 collisions, 0 preview problems; code = `src/` (the Monitor job carries the 2.0 script); ATF 6/6 again.
+- **7.8** ✔ Brazil and Australia rows recreated on the existing aliases: connection test, fleet snapshot, Discover (512 and 450, equal to a server-side count on each target), queue health.
+- **7.9** ✔ two real updates launched from the Wizard of the XML-installed app: `sn_quick_filter` 27.2.3→27.2.4 on the console, `sn_at` 2.0.3→2.0.4 on Brazil; installed versions verified.
+- **7.10** ✔ ATF runner back to `false`; README, `Update-Sets/README.md`, landing page (embedded `NowPluginUpdater200.xml`, download verified byte-identical), 1.7.2 XML moved to `Old Releases/`. `main` untouched: the landing page publishes at GA.
+
+Exit criteria (§7): from-scratch install and 1.7.2 → 2.0 upgrade with 0 preview problems ✔; ATF green ✔; remote targets verified ✔. Left on the console: 2.0.0 upgraded from 1.7.2, the ATF set, the 2 remote instance rows. Not tested: Australia as console, upgrades from releases older than 1.7.2, and the items already assigned to Phase 8.
+
+New platform facts: `sys_store_app` on the targets is 403 through the Aggregate API even for the admin user (count it server-side); ATF server-side suites run with no browser through `POST /api/sn_cicd/testsuite/run`.
 
 New platform fact: a long `now-sdk exec` (the reset) outlives the client timeout and completes on the instance; check with read-only queries, do not relaunch.
 

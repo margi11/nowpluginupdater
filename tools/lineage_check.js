@@ -4,7 +4,7 @@
  * Autore: Gianmario Marongiu
  *
  * Uso:  node tools/lineage_check.js <release-precedente.xml> <nuovo.xml>
- *       es. node tools/lineage_check.js NowPluginUpdater172.xml .playwright-mcp/candidate/set08_probe.xml
+ *       es. node tools/lineage_check.js "Old Releases/NowPluginUpdater172.xml" .playwright-mcp/candidate/set08_probe.xml
  *
  * Controlli (esce con codice 1 se uno fallisce):
  *  1. Ogni voce ha remote_update_set valorizzato e update_set vuoto (altrimenti l'import dice Total 0).
