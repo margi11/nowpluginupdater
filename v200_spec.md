@@ -324,6 +324,17 @@ New platform facts:
 Exit criteria (§7): pre-flight passing ✔ live; failing ◐ (offline for most checks, as decided for Store download); viewer cannot call any write method ✔; 768 px ✔ (700 px live), Polaris side panel ✗ not tested; dark mode ✔ (`prefers-color-scheme`; Polaris dark theme not detected, open UX point).
 - **5.5 exit** ✔ (user, 2027-01-01): application menu "Now Plugin Updater" roles = `admin,npu_viewer` (manifest `phase5d.json`, same update set, now 21 entries). Phase 5 closed; the items not tested live (failing side of the checks, PF bad host, Polaris side panel and dark theme) move to the Phase 8 GA test campaign; the job-capture gaps G1/G2 of `docs/phase7_prep.md` go into the Phase 7 plan. Left on the console: user `npu.viewer.test` (until Phase 7), the 2 seeded failed batches and their 2 relaunch batches.
 
+### 7.5 Progress of Phase 7 (Packaging & certification) — plan approved 2027-01-02
+
+Steps (one line each):
+- **7.1** ✔ job scripts in `src/scheduled_job/`, `lineage_check.js` checks 4–7, manifest `tools/manifest_200.txt` (275 objects), reset script covers `npu_viewer` and `npu.preflight.max_sync_age_hours`.
+- **7.2** ✔ console = `src/` (20/20 SHA-256); both jobs captured with `GlideUpdateManager2().saveRecord` — the Monitor history keeps the 1.7.2 guid.
+- **7.3** ✔ 4 property entries moved to Default, no platform noise, 30 sets completed and merged natively into "Now Plugin Updater 2.0.0" (`f71e96598365931076f69320ceaad39b`, 275 entries).
+- **7.4** ✔ `NowPluginUpdater200.xml` (1,635,109 bytes, SHA-256 `1e4713752c4ff9ed…`); lineage against 1.7.2 green, 59/59 guids in history.
+- **7.5** ✔ Phase 5 test user deleted; reset #1 `RESULT: CLEAN`; from-scratch install: 275 inserted, 0 updated, 0 collisions, 0 preview problems; code = `src/`, 6 tables, 2 active jobs, 26 ACLs with `admin`/`npu_viewer` roles only, UI smoke without page errors.
+
+New platform fact: a long `now-sdk exec` (the reset) outlives the client timeout and completes on the instance; check with read-only queries, do not relaunch.
+
 ## 8. Acceptance criteria (2.0 additions)
 
 - A remote instance can be added only with an allowed `https` host and a valid Credential Alias; no API ever returns a credential to the client.
