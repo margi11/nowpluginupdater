@@ -1,7 +1,7 @@
 # Now Plugin Updater 2.0 — Requirements, decisions and implementation plan
 
 **Application:** Now Plugin Updater · **Author:** Gianmario Marongiu
-**Status (2027-01-01):** Phases 0–4 closed (Phase 4 exit in `docs/v200_history.md` §7.3). Phase 5 (pre-flight, relaunch, roles, merged with Phase 6 UX) closed 2027-01-01 (§7.4). Phase 7 (packaging) closed 2027-01-02 (§7.5). Phase 8 (GA test campaign) executed 2027-01-02, awaiting exit review (§7.6). Working model from 2027-01-01: one approval per phase with a written write perimeter (CLAUDE.md). The step records of Phase 0 (§5.7–§5.18) and of Phases 2–4 (§7.1–§7.3) live in `docs/v200_history.md`, same numbering.
+**Status (2027-01-01):** Phases 0–4 closed (Phase 4 exit in `docs/v200_history.md` §7.3). Phase 5 (pre-flight, relaunch, roles, merged with Phase 6 UX) closed 2027-01-01 (§7.4). Phase 7 (packaging) closed 2027-01-02 (§7.5). Phase 8 (GA test campaign) closed 2027-01-02, exit approved (§7.6). GA (merge to `main`) needs its own approval. Working model from 2027-01-01: one approval per phase with a written write perimeter (CLAUDE.md). The step records of Phase 0 (§5.7–§5.18) and of Phases 2–4 (§7.1–§7.3) live in `docs/v200_history.md`, same numbering.
 **Baseline:** v1.7.2 (`NowPluginUpdater172.xml`, §18.8 of `plugin_updater_spec.md`).
 **Companion documents:** `plugin_updater_spec.md` (the v1.x specification; its §2 constraints and §15 lessons still apply unless this document overrides them explicitly), `v172_backlog.md` (finding ids S*, P*, U*, A*, C*, F*).
 
@@ -364,6 +364,7 @@ Outcomes:
 - **8.7** ✔ README and landing page (embedded XML = release file), cleanup done: on Australia ATF set, alias, connection, credential, Brazil row and the entries they left in the scoped update set removed, application picker and ATF runner back to their values (2.0.0 stays); on Brazil `svc_npu_australia` deleted. Console: 2.0.0 upgraded from 1.7.2, ATF set, 2 instance rows. `main` and the published page untouched.
 
 Exit criteria (§7.6): pre-flight failing side ✔ (Store download offline); dark theme ✔, side panel by width only; Australia as console: upgrade, ATF, real update ✔ (ATF 6/6 on the previous build, not repeated after the final one); final XML 0 preview problems from scratch and as upgrade, ATF green ✔. Lineage of older releases (offline): 1.3.7, 1.6.0, 1.6.5–1.7.2 covered; 1.4.0–1.4.3 one entry outside; 1.6.2–1.6.4 21–26.
+- **8.8 exit** ✔ (user, 2027-01-02): exit reviewed and approved, Phase 8 closed. Next: GA, with a separate approval.
 
 ## 8. Acceptance criteria (2.0 additions)
 
