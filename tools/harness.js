@@ -5759,6 +5759,13 @@ test('5 RO UI: every Add instance entry point is a hidden write control (Home, F
     ['#home-add', '#fleet-add', '#inst-add'].forEach(function(id) { ok(wc.indexOf("'" + id + "'") >= 0, id); });
     ok(/id="inst-add" href="\{\}-1"/.test(code), 'the Instances link has the id');
 });
+test('8 Guide: sections are in order', function() {
+    var src = require('fs').readFileSync(require('path').join(__dirname, '..', 'src', 'ui_page', 'pgi_plugin_updater.xhtml'), 'utf8');
+    var g = src.substring(src.indexOf('data-view="guide"'));
+    var nums = (g.match(/<h3>(\d) &#183;/g) || []).map(function(x) { return x.charAt(4); }).join('');
+    eq(nums, '12345678'); ok(g.indexOf('<h3>Overview</h3>') < g.indexOf('<h3>1 &#183;'));
+});
+
 test('8 UX theme: the Polaris background decides; without it the system preference', function() {
     var src = require('fs').readFileSync(require('path').join(__dirname, '..', 'src', 'ui_page', 'pgi_plugin_updater.xhtml'), 'utf8');
     var isDark = eval('(' + src.match(/function isDarkTheme\(polarisBg, osDark\)\{[\s\S]*?\n  \}/)[0] + ')');
