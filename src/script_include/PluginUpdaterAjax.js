@@ -28,7 +28,7 @@ PluginUpdaterAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
     // =======================================================================
 
     // Versione del contratto client/server: cambia a ogni release (spec v2 O3).
-    API_VERSION: '2.0.0',
+    API_VERSION: '2.0.1',
 
     // ---- contesto e moduli ----
     _ctx: function() {

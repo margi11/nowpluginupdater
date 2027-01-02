@@ -1870,7 +1870,7 @@ function apiSandbox() {
     vm.runInNewContext('var Api;\n' + uiModule('Api') + '\nthis.__api = Api;', ctx);
     return { S: ctx.S, sent: sent, ajax: ctx.__api.ajax };
 }
-var ENVOK = JSON.stringify({ ok: true, code: 'ok', error: '', data: { a: 1 }, apiVersion: '2.0.0' });
+var ENVOK = JSON.stringify({ ok: true, code: 'ok', error: '', data: { a: 1 }, apiVersion: '2.0.1' });
 test('2.11b ajax(): adds the current instance, except on the registry methods', function() {
     var a = apiSandbox();
     a.ajax('getHomeData', {}, function() {}); eq(a.sent[0].params.sysparm_instance, undefined, 'local');
@@ -5751,7 +5751,7 @@ test('5 RO UI: the Api reads canWrite from every answer and hides the write cont
     ['#tab-wizard', '#mon-cancel', '#mon-relaunch', '#qh-release', '#mx-update', '[data-su="review"]', '#home-sync'].forEach(function(c) { ok(code.indexOf("'" + c + "'") > 0, c); });
     var x = apiSandbox(); var r = null;
     x.ajax('getFleet', {}, function(e, d) { r = d; });
-    x.sent[0].reply(JSON.stringify({ ok: true, code: 'ok', error: '', data: { a: 1 }, apiVersion: '2.0.0', canWrite: false }));
+    x.sent[0].reply(JSON.stringify({ ok: true, code: 'ok', error: '', data: { a: 1 }, apiVersion: '2.0.1', canWrite: false }));
     eq(x.S.canWrite, false); eq(r.a, 1);
 });
 test('5 RO UI: every Add instance entry point is a hidden write control (Home, Fleet, Instances)', function() {
@@ -5957,8 +5957,8 @@ function n201_page(mods) {
         fire: function(ms) { var t = timers.filter(function(x) { return x.live && x.ms === ms; })[0]; if (!t) { throw new Error('no timer ' + ms); } t.live = false; t.f(); } };
     return page;
 }
-function n201_ok(data) { return { ok: true, code: 'ok', error: '', data: data, apiVersion: '2.0.0', canWrite: true }; }
-function n201_ko(error) { return { ok: false, code: 'error', error: error, data: null, apiVersion: '2.0.0', canWrite: true }; }
+function n201_ok(data) { return { ok: true, code: 'ok', error: '', data: data, apiVersion: '2.0.1', canWrite: true }; }
+function n201_ko(error) { return { ok: false, code: 'error', error: error, data: null, apiVersion: '2.0.1', canWrite: true }; }
 
 test('2.0.1 D2 context switch: refused while a schedule is being moved or cancelled', function() {
     var x = contextSandbox(); x.S.scheduleBusy = true;
@@ -6025,7 +6025,7 @@ test('2.0.1 D9 launch: no answer on claimRow is retried once, then the whole que
 test('2.0.1 D9 launch: a retry refused as already claimed closes the row as failed and goes on', function() {
     var p = n201_launch();
     p.reply('claimRow', null); p.fire(2000);
-    p.reply('claimRow', { ok: false, code: 'conflict', error: 'claimed', data: { status: 'queued' }, apiVersion: '2.0.0' });
+    p.reply('claimRow', { ok: false, code: 'conflict', error: 'claimed', data: { status: 'queued' }, apiVersion: '2.0.1' });
     eq(p.open('failRow').length, 1); p.reply('failRow', n201_ok({}));
     eq(p.open('claimRow').length, 1, 'next app'); eq(p.S.launch.stopped, '');
 });

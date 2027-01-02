@@ -777,7 +777,7 @@ html.npu-dark #app table{background:transparent}
     info:{}, appData:{apps:[],inFlight:[],appsUpToDate:0},
     selected:{},
     demo:{},
-    version:'2.0.0',
+    version:'2.0.1',
     // Paginazione: S.selected e' indicizzato per sysId e vive fuori dal rendering, quindi la
     // selezione attraversa le pagine senza perdersi. Pagina e page size sono
     // indipendenti per vista (w1 = Step 1, sel = Step 2, mon = Monitor).
@@ -1145,7 +1145,7 @@ html.npu-dark #app table{background:transparent}
     //   errore di trasporto (timeout, risposta vuota o non JSON) -> env=null.
     // conflict = richiesta valida rifiutata dallo stato attuale: i chiamanti che lo
     // distinguono da un errore (claimRow, failRow, release) leggono env.code.
-    var API_VERSION='2.0.0';
+    var API_VERSION='2.0.1';
     function ajax(method, params, cb){
       var timer=null;
       var limit=WRITE_METHODS.hasOwnProperty(method) ? AJAX_WRITE_TIMEOUT : AJAX_TIMEOUT;
