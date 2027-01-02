@@ -6030,5 +6030,47 @@ test('2.0.1 D9 launch: a retry refused as already claimed closes the row as fail
     eq(p.open('claimRow').length, 1, 'next app'); eq(p.S.launch.stopped, '');
 });
 
+function n201_down(fn) {
+    var P = ctx.NPURemoteAdapter.prototype, a = P.appVersions, i = P.installedVersions;
+    P.appVersions = P.installedVersions = function() { throw new Error('read timeout'); };
+    try { return fn(); } finally { P.appVersions = a; P.installedVersions = i; }
+}
+function n201_lost(st, listIt, fn) {
+    var P = ctx.NPURemoteAdapter.prototype, o = P.createSchedule;
+    P.createSchedule = function(payload) {
+        var made = o.call(this, payload), a = payload.list_of_apps[0];
+        if (listIt) { st.list[a.source_app_id] = { source_app_id: a.source_app_id, schedule_id: made.id, version: a.version }; }
+        return { ok: false, unknown: true, error: 'timeout' };
+    };
+    try { return fn(); } finally { P.createSchedule = o; }
+}
+test('2.0.1 D4 remote create: target unreachable, rows are closed without reading it again', function() {
+    var st = freshState();
+    var x = n201_down(function() { return n201_remote(st, '2026-12-21 12:00:00'); });
+    eq(x.r.ok, false); eq(n43_logRows()[0].u_status, 'failed'); ok(n43_logRows()[0].u_error_message.indexOf('read timeout') >= 0);
+});
+test('2.0.1 D1 remote create: a schedule that existed before is never deleted', function() {
+    var st = freshState(); catalogFixture();
+    var id = remoteTarget(scheduleTarget(st));
+    var a = new NPUCatalog(new ctx.NPURemoteAdapter(id)).updatableApps().apps[0];
+    var foreign = 'fff00000000000000000000000000001';
+    st.list[a.sysId] = { source_app_id: a.sysId, schedule_id: foreign, version: a.latest };
+    var r = n201_lost(st, false, function() { return ajax('createBatch', { instance: id, apps: JSON.stringify([{ sysId: a.sysId }]), schedule_start: '2026-12-21 12:00:00', failure_strategy: 'stop' }); });
+    eq(st.deleted.indexOf(foreign), -1, 'foreign schedule kept'); eq(r.ok, false);
+});
+test('2.0.1 D1 remote create: answer lost and nothing to remove, the rows say a wrong schedule may exist', function() {
+    var st = freshState();
+    var x = n201_lost(st, false, function() { return n201_remote(st, '2026-12-21 12:00:00'); });
+    eq(x.r.ok, false); eq(n43_logRows()[0].u_status, 'failed');
+    ok(n43_logRows()[0].u_error_message.indexOf('Application Manager') >= 0, n43_logRows()[0].u_error_message);
+});
+test('2.0.1 D4 remote reschedule: an unreadable schedule list leaves the old schedule', function() {
+    var st = freshState(); st.zoneMs = 0; var x = remoteScheduled(st), before = st.deleted.length, sid = n43_logRows()[0].u_schedule;
+    var P = ctx.NPURemoteAdapter.prototype, o = P.scheduleList;
+    P.scheduleList = function() { throw new Error('list unreadable'); };
+    var r; try { r = ajax('rescheduleBatch', { instance: x.id, batch: x.data.batch, schedule_start: '2026-12-21 14:00:00', failure_strategy: 'stop' }); } finally { P.scheduleList = o; }
+    eq(r.ok, false); eq(st.deleted.length, before); eq(n43_logRows()[0].u_schedule, sid);
+});
+
 console.log('\n' + (count - failures) + '/' + count + ' passed');
 process.exit(failures ? 1 : 0);

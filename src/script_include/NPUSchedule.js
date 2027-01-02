@@ -52,16 +52,18 @@ NPUSchedule.prototype = Object.extendsObject(NPUBase, {
         if (why) { return this._err('bad_request', why, { skipped: [] }); }
         var res = this._log().createBatch(apps, '', { start: '' + start }, opts);
         if (!res.ok) { return res; }
-        var batch = res.data.batch, payload = null;
-        try { payload = this._payload(batch, start, strategy); }
-        catch (e) {
-            // Senza payload non parte nulla: le righe si chiudono subito, non dopo l'attesa del monitor.
+        var batch = res.data.batch, payload = null, known = null;
+        try {
+            payload = this._payload(batch, start, strategy);
+            if (this._remote()) { known = this._knownSchedules(); }
+        } catch (e) {
+            // Non e' partito nulla: le righe si chiudono subito, non dopo l'attesa del monitor.
             var why2 = 'The schedule was not created: ' + e;
-            this._close(this._rows(batch), 'failed', why2);
+            this._refuse(batch, why2);
             return this._err('error', why2);
         }
         if (!this._remote()) { res.data.payload = payload; return res; }
-        var made = this._createRemote(batch, payload, start);
+        var made = this._createRemote(batch, payload, start, known);
         if (!made.ok) { return made; }
         res.data.scheduleId = made.data.scheduleId;
         res.data.confirmed = made.data.confirmed;
@@ -105,20 +107,24 @@ NPUSchedule.prototype = Object.extendsObject(NPUBase, {
     // dallo scarto restituito si ricrea con il valore corretto (fino a CREATE_TRIES
     // invii: l'ora legale puo' cambiare lo scarto). Esito incerto (nessuna risposta): le
     // righe restano senza schedulazione e le risolve il monitor.
-    _createRemote: function(batch, payload, start) {
+    _createRemote: function(batch, payload, start, known) {
         var want = this._ms(start), made = null;
         var sent = (want - this._now() > this.TZ_SPAN_MS) ? '' + start : this._utc(want + this.TZ_SPAN_MS);
+        var shifted = sent !== '' + start;
         for (var attempt = 0; attempt < this.CREATE_TRIES; attempt++) {
             payload.start_time = sent;
             made = this.adapter.createSchedule(payload);
             if (!made.ok) {
-                if (made.unknown && sent !== '' + start && this._dropStray(batch)) {
-                    var lost = 'The answer of the remote instance was lost. The schedule it had created was removed: schedule again.';
-                    this._close(this._rows(batch), 'failed', lost);
+                // Invio di prova (orario spostato): il monitor non puo' riconoscerlo per orario.
+                if (made.unknown && shifted && attempt === 0) {
+                    var lost = 'The answer of the remote instance was lost. ' + (this._dropStray(batch, known)
+                        ? 'The schedule it had created was removed: schedule again.'
+                        : 'A schedule with a wrong start time may exist on the remote instance: check Application Manager there and delete it before scheduling again.');
+                    this._refuse(batch, lost);
                     return this._err('error', lost);
                 }
                 if (made.unknown) { return this._ok({ scheduleId: '', confirmed: false }); }
-                this._close(this._rows(batch), 'failed', 'The schedule was not created on the remote instance. ' + made.error);
+                this._refuse(batch, 'The schedule was not created on the remote instance. ' + made.error);
                 return this._err('error', made.error);
             }
             if (this._ms(made.start) === want) {
@@ -139,12 +145,29 @@ NPUSchedule.prototype = Object.extendsObject(NPUBase, {
         return this._err('error', msg);
     },
 
+    // Id delle schedulazioni che il target ha gia' prima del primo invio.
+    _knownSchedules: function() {
+        var map = this.adapter.scheduleList(), out = {};
+        for (var k in map) { if (map.hasOwnProperty(k)) { out[map[k].scheduleId] = true; } }
+        return out;
+    },
+
+    // Nessuna schedulazione e' stata creata: righe 'failed' senza rileggere il target,
+    // che dopo un errore di trasporto non risponde piu' in questa richiesta.
+    _refuse: function(batch, message) {
+        var rows = this._rows(batch), rec = this._reconciler(), log = this._log(), touched = {};
+        for (var i = 0; i < rows.length; i++) {
+            if (log.casRow(rows[i], rec._finalSet('failed', message))) { touched[rows[i].batch] = true; }
+        }
+        log.refreshBatches(touched);
+    },
+
     // Risposta persa su un invio di prova: la schedulazione, se esiste, ha l'ora sbagliata.
-    // true = trovata (tutte le app del batch alla versione chiesta) e cancellata.
-    _dropStray: function(batch) {
+    // true = trovata (nuova, con tutte le app del batch alla versione chiesta) e cancellata.
+    _dropStray: function(batch, known) {
         try {
             var id = this._sharedId(this._rows(batch), this.adapter.scheduleList());
-            if (!id) { return false; }
+            if (!id || known.hasOwnProperty(id)) { return false; }
             this._drop(id);
             return true;
         } catch (e) {
@@ -253,9 +276,9 @@ NPUSchedule.prototype = Object.extendsObject(NPUBase, {
         if (this._plan(batch)) { return this._err('conflict', 'This schedule has already started.'); }
         var rows = this._rows(batch), old = rows[0].schedule, log = this._log(), now = new GlideDateTime();
         var b = this._batchRecord(batch), previousStart = b ? '' + (b.getValue('u_schedule_start') || '') : '';
-        // Il payload si costruisce prima di toccare righe e vecchia schedulazione: se la
-        // lettura sul target non riesce, tutto resta com'era.
-        var payload = this._payload(batch, start, strategy);
+        // Payload ed elenco delle schedulazioni si leggono prima di toccare righe e vecchia
+        // schedulazione: se una lettura sul target non riesce, tutto resta com'era.
+        var payload = this._payload(batch, start, strategy), known = this._remote() ? this._knownSchedules() : null;
         for (var i = 0; i < rows.length; i++) { log.casRow(rows[i], { u_schedule: '', u_started_at: now, u_error_message: '' }); }
         this._saveBatch(batch, '', '' + start);
         if (old && this._remote()) {
@@ -264,7 +287,7 @@ NPUSchedule.prototype = Object.extendsObject(NPUBase, {
             catch (e) { this._save(batch, old, previousStart); throw e; }
         }
         if (!this._remote()) { return this._ok({ previousId: old, payload: payload }); }
-        return this._createRemote(batch, payload, start);
+        return this._createRemote(batch, payload, start, known);
     },
 
     // Locale: il browser cancella prima la schedulazione. Remoto: la cancella il server.

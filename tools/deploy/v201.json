@@ -1,0 +1,52 @@
+{
+  "instance": "empgmarongiu1",
+  "tag": "NPU201",
+  "updateSet": "Now Plugin Updater 2.0.1",
+  "description": "Now Plugin Updater 2.0.1: nine fixes after the 2.0.0 GA test session (v201_spec.md). Built by tools/deploy (v201.json).",
+  "baseRev": "712a9e1",
+  "files": [
+    {
+      "table": "sys_script_include",
+      "name": "NPUSchedule",
+      "field": "script",
+      "file": "src/script_include/NPUSchedule.js"
+    },
+    {
+      "table": "sys_script_include",
+      "name": "NPUReconciler",
+      "field": "script",
+      "file": "src/script_include/NPUReconciler.js"
+    },
+    {
+      "table": "sys_script_include",
+      "name": "NPULocalAdapter",
+      "field": "script",
+      "file": "src/script_include/NPULocalAdapter.js"
+    },
+    {
+      "table": "sys_script_include",
+      "name": "NPURemoteAdapter",
+      "field": "script",
+      "file": "src/script_include/NPURemoteAdapter.js"
+    },
+    {
+      "table": "sys_script_include",
+      "name": "NPUQueueHealth",
+      "field": "script",
+      "file": "src/script_include/NPUQueueHealth.js"
+    },
+    {
+      "table": "sys_script_include",
+      "name": "PluginUpdaterAjax",
+      "field": "script",
+      "file": "src/script_include/PluginUpdaterAjax.js"
+    },
+    {
+      "table": "sys_ui_page",
+      "name": "pgi_plugin_updater",
+      "field": "html",
+      "file": "src/ui_page/pgi_plugin_updater.xhtml"
+    }
+  ],
+  "ops": []
+}
