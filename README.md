@@ -24,7 +24,11 @@ The native Application Manager updates one application at a time, on one instanc
 
 Everything above marked beyond batch install, monitoring and queue health is new: remote instances, fleet dashboard, multi-instance updates, native scheduling, AI Suites, demo data, pre-flight, relaunch, the viewer role and the new layout. The server logic was split into modules (`NPU*` Script Includes) behind one client-callable `PluginUpdaterAjax`.
 
-**Verified on Brazil Patch 3 Hot Fix 1w53** (console): from-scratch install (275 / inserted 275) and 1.7.2 → 2.0.0 upgrade (275 / inserted 222 / updated 53), both with 0 collisions and 0 preview problems; 6 ATF tests green in both cases; one real update on the console and one on a remote instance. Remote targets checked: Brazil Patch 4w53 and Australia Patch 10w53 (connection test, discovery, snapshot, queue health). **Not tested:** Australia or Zurich as the console, Zurich as a target, the Polaris side panel and the Polaris dark theme, and most blocking pre-flight conditions on a live instance (covered by offline tests).
+**Verified on Brazil Patch 3 Hot Fix 1w53** (console): from-scratch install (275 / inserted 275) and 1.7.2 → 2.0.0 upgrade (275 / inserted 222 / updated 53), both with 0 collisions and 0 preview problems; 6 ATF tests green in both cases. **Verified on Australia Patch 10w53** (console): 1.7.2 → 2.0.0 upgrade with 0 preview problems. Remote targets checked: Brazil Patch 4w53 and Australia Patch 10w53. Real updates run from the Brazil console, from the Australia console (an AI Suite member) and from Australia to Brazil. The blocking pre-flight conditions were checked on a live instance except *Store downloads disabled* (offline tests only); the Polaris dark theme was checked on every tab.
+
+**Not tested:** Zurich; the Polaris side panel (the layout was tested at 480 and 380 px width); the *Installing* status of a suite row during an install (offline tests only).
+
+**Known limits:** an install launched by another Now Plugin Updater console blocks the launch through the queue check, but in *schedule* mode its applications are not left out one by one; the Suites view does not refresh by itself while an install runs.
 
 ## What's new in 1.7.2
 
@@ -165,7 +169,7 @@ None is shipped: create one only to change its default, and an upgrade never ove
 | Family | Status |
 |--------|--------|
 | Brazil (Patch 3 HF 1w53) | **v2.0.0 verified** as console (from scratch and upgrade from 1.7.2); remote target on Patch 4w53 |
-| Australia (Patch 10w53) | v2.0.0 remote target verified; not tested as console |
+| Australia (Patch 10w53) | **v2.0.0 verified** as console (upgrade from 1.7.2, one real update, one remote update) and as remote target |
 | Australia (Patch 6, Patch 7) | Verified up to 1.6.6 — dependency impact, tracker, batches, upgrade path |
 | Brazil (Patch 1) | **v1.6.6 certified** — real batches, Monitor, Polaris rendering, from-scratch install |
 | Brazil (Patch 2) | **v1.7.2 certified** (from scratch on Patch 2, 1.7.1 → 1.7.2 upgrade on Patch 2w47, browser tests and queue-release simulations); **v1.7.1 certified** (from scratch, 1.7.0 → 1.7.1 upgrade on two instances, 12 browser tests); **v1.7.0 certified** — from-scratch install and a clean 1.6.6 → 1.7.0 upgrade on two instances, with 0 preview problems; install queue health tested on a development instance: detection, simulated blocked queue with a real install waiting, release from the Monitor and from the background script |
@@ -190,7 +194,7 @@ The app reads internal platform tables (`sys_app_version`, `sys_suite_config*`, 
 
 ## Upgrading
 
-**From 1.7.2:** import, preview and commit `NowPluginUpdater200.xml` as for a new install (tested: 0 preview problems). The install history is kept. Upgrades from releases older than 1.7.2 are not tested.
+**From 1.7.2:** import, preview and commit `NowPluginUpdater200.xml` as for a new install (tested: 0 preview problems). The install history is kept. **Older releases** were checked offline only (update history comparison, no live import): 1.3.7, 1.6.0 and 1.6.5–1.7.1 are fully covered; 1.4.0–1.4.3 have one entry outside the history (the install log status choice list) and 1.6.2–1.6.4 have 21–26, so expect preview problems to resolve there.
 
 **From 1.3.x:** after committing the update set, run `src/fix_scripts/repair_install_log_140.js` once in **Scripts - Background**. Because of a bug fixed in 1.4.0, existing rows may claim *Complete* for installs that never applied; the script reclassifies them against the version actually installed.
 
