@@ -1,0 +1,11 @@
+{
+  "instance": "empgmarongiu1",
+  "tag": "NPUG",
+  "updateSet": "Now Plugin Updater 2.0.0 - Guide",
+  "description": "Now Plugin Updater 2.0, step 8.10: in-app Guide covers remote instances in the overview, pre-flight, relaunch and the viewer role. Built by tools/deploy (guide.json).",
+  "baseRev": "2679db2",
+  "files": [
+    { "table": "sys_ui_page", "name": "pgi_plugin_updater", "field": "html", "file": "src/ui_page/pgi_plugin_updater.xhtml" }
+  ],
+  "ops": []
+}

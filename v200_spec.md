@@ -365,7 +365,8 @@ Outcomes:
 
 Exit criteria (§7.6): pre-flight failing side ✔ (Store download offline); dark theme ✔, side panel by width only; Australia as console: upgrade, ATF, real update ✔ (ATF 6/6 on the previous build, not repeated after the final one); final XML 0 preview problems from scratch and as upgrade, ATF green ✔. Lineage of older releases (offline): 1.3.7, 1.6.0, 1.6.5–1.7.2 covered; 1.4.0–1.4.3 one entry outside; 1.6.2–1.6.4 21–26.
 - **8.8 exit** ✔ (user, 2027-01-02): exit reviewed and approved, Phase 8 closed. Next: GA, with a separate approval.
-- **8.9** ✔ (2027-01-02, before GA) landing page rebuilt for 2.0: screenshots of the real UI Page with a simulated server and fictitious data (`assets/screens/`), new user guide `guide.html`; embedded XML unchanged (download verified). Open: the in-app Guide still says the page is admin-only and does not cover pre-flight, relaunch and `npu_viewer`.
+- **8.9** ✔ (2027-01-02, before GA) landing page rebuilt for 2.0: screenshots of the real UI Page with a simulated server and fictitious data (`assets/screens/`), new user guide `guide.html`; embedded XML unchanged (download verified). 
+- **8.10** ✔ (user approval 2027-01-02, light verification: no reset) in-app Guide updated (remote instances, pre-flight, relaunch, viewer role); deployed on the console (update set "Now Plugin Updater 2.0.0 - Guide", UI Page only) and merged natively with the release set. Release XML `NowPluginUpdater200.xml` replaced: 1,641,561 bytes, 275 entries, SHA-256 `4793cf58dde603d1…`, only the UI Page entry differs from `896f735b…`, lineage against 1.7.2 and the previous build green. Australia upgrade: 0 preview problems (6 inserted / 269 updated), page = `src/`, 1,596 log rows kept; ATF 6/6 on the console. Not repeated on this build: from-scratch install and live 1.7.2 → 2.0 upgrade. The *Merge* rewrote `…install_log_null` to `…_NULL` again: restored before the export.
 
 ## 8. Acceptance criteria (2.0 additions)
 
