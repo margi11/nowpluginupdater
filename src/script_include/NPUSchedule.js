@@ -23,6 +23,8 @@ NPUSchedule.prototype = Object.extendsObject(NPUBase, {
     ATTACH_WAIT_MS: 600000,     // riga senza schedulazione: attesa prima di cercarla
     GRACE_MS:       7200000,    // oltre l'orario, senza piano ne' evento: non e' partita
     COPY_GAP_MS:    82800000,   // la copia parte almeno 23 h dopo l'originale
+    TZ_SPAN_MS:     50400000,   // 14 h: il massimo scarto di un fuso orario da UTC
+    CREATE_TRIES:   3,
     REMOTE_NEAR_MS: 300000,     // remoto lontano dall'orario: un controllo ogni 30 minuti
     DEFERRED_PREFIX: 'Deferred by the platform (instance busy): next attempt at ',
 
@@ -50,8 +52,14 @@ NPUSchedule.prototype = Object.extendsObject(NPUBase, {
         if (why) { return this._err('bad_request', why, { skipped: [] }); }
         var res = this._log().createBatch(apps, '', { start: '' + start }, opts);
         if (!res.ok) { return res; }
-        var batch = res.data.batch;
-        var payload = this._payload(batch, start, strategy);
+        var batch = res.data.batch, payload = null;
+        try { payload = this._payload(batch, start, strategy); }
+        catch (e) {
+            // Senza payload non parte nulla: le righe si chiudono subito, non dopo l'attesa del monitor.
+            var why2 = 'The schedule was not created: ' + e;
+            this._close(this._rows(batch), 'failed', why2);
+            return this._err('error', why2);
+        }
         if (!this._remote()) { res.data.payload = payload; return res; }
         var made = this._createRemote(batch, payload, start);
         if (!made.ok) { return made; }
@@ -91,29 +99,58 @@ NPUSchedule.prototype = Object.extendsObject(NPUBase, {
         };
     },
 
-    // Decisione H: se l'ora UTC restituita non e' quella chiesta, si cancella e si
-    // ricrea una volta con il valore corretto. Esito incerto (nessuna risposta): le
+    // Decisione H: il target legge start_time nel fuso dell'utente di servizio, che si
+    // conosce solo dalla risposta. Nessun invio deve poter cadere nel passato: se l'ora
+    // chiesta dista meno di TZ_SPAN_MS, il primo invio e' spostato avanti di altrettanto;
+    // dallo scarto restituito si ricrea con il valore corretto (fino a CREATE_TRIES
+    // invii: l'ora legale puo' cambiare lo scarto). Esito incerto (nessuna risposta): le
     // righe restano senza schedulazione e le risolve il monitor.
     _createRemote: function(batch, payload, start) {
-        var sent = '' + start, made = null;
-        for (var attempt = 0; attempt < 2; attempt++) {
+        var want = this._ms(start), made = null;
+        var sent = (want - this._now() > this.TZ_SPAN_MS) ? '' + start : this._utc(want + this.TZ_SPAN_MS);
+        for (var attempt = 0; attempt < this.CREATE_TRIES; attempt++) {
             payload.start_time = sent;
             made = this.adapter.createSchedule(payload);
             if (!made.ok) {
+                if (made.unknown && sent !== '' + start && this._dropStray(batch)) {
+                    var lost = 'The answer of the remote instance was lost. The schedule it had created was removed: schedule again.';
+                    this._close(this._rows(batch), 'failed', lost);
+                    return this._err('error', lost);
+                }
                 if (made.unknown) { return this._ok({ scheduleId: '', confirmed: false }); }
                 this._close(this._rows(batch), 'failed', 'The schedule was not created on the remote instance. ' + made.error);
                 return this._err('error', made.error);
             }
-            if (this._ms(made.start) === this._ms(start)) {
+            if (this._ms(made.start) === want) {
                 this._save(batch, made.id, start);
                 return this._ok({ scheduleId: made.id, confirmed: true });
             }
-            this._drop(made.id);
-            sent = this._utc(this._ms(start) - (this._ms(made.start) - this._ms(sent)));
+            try { this._drop(made.id); }
+            catch (e) {
+                // La schedulazione di prova resta sul target: il batch la tiene, con la sua ora vera.
+                this._save(batch, made.id, made.start);
+                return this._err('error', 'A schedule for ' + made.start + ' UTC was created on the remote instance and could not be deleted (' +
+                                          e + '). Cancel or reschedule it from the Monitor.');
+            }
+            sent = this._utc(want - (this._ms(made.start) - this._ms(sent)));
         }
         var msg = 'The remote instance did not accept the requested start time.';
         this._close(this._rows(batch), 'failed', msg);
         return this._err('error', msg);
+    },
+
+    // Risposta persa su un invio di prova: la schedulazione, se esiste, ha l'ora sbagliata.
+    // true = trovata (tutte le app del batch alla versione chiesta) e cancellata.
+    _dropStray: function(batch) {
+        try {
+            var id = this._sharedId(this._rows(batch), this.adapter.scheduleList());
+            if (!id) { return false; }
+            this._drop(id);
+            return true;
+        } catch (e) {
+            gs.warn('[PluginUpdater] the schedule of batch ' + batch + ' could not be searched or deleted: ' + e);
+            return false;
+        }
     },
 
     // Cancella la schedulazione remota e il suo evento, che delete_schedule lascia.
@@ -216,6 +253,9 @@ NPUSchedule.prototype = Object.extendsObject(NPUBase, {
         if (this._plan(batch)) { return this._err('conflict', 'This schedule has already started.'); }
         var rows = this._rows(batch), old = rows[0].schedule, log = this._log(), now = new GlideDateTime();
         var b = this._batchRecord(batch), previousStart = b ? '' + (b.getValue('u_schedule_start') || '') : '';
+        // Il payload si costruisce prima di toccare righe e vecchia schedulazione: se la
+        // lettura sul target non riesce, tutto resta com'era.
+        var payload = this._payload(batch, start, strategy);
         for (var i = 0; i < rows.length; i++) { log.casRow(rows[i], { u_schedule: '', u_started_at: now, u_error_message: '' }); }
         this._saveBatch(batch, '', '' + start);
         if (old && this._remote()) {
@@ -223,7 +263,6 @@ NPUSchedule.prototype = Object.extendsObject(NPUBase, {
             try { this._drop(old); }
             catch (e) { this._save(batch, old, previousStart); throw e; }
         }
-        var payload = this._payload(batch, start, strategy);
         if (!this._remote()) { return this._ok({ previousId: old, payload: payload }); }
         return this._createRemote(batch, payload, start);
     },

@@ -4734,10 +4734,11 @@ test('4.3 a started scheduled row cannot be claimed by the browser', function() 
     eq(new NPUInstallLog().claimRow(n43_logRows()[0].sys_id).code, 'conflict');
 });
 test('4.3 remote reschedule: a failed delete leaves the schedule in place', function() {
-    var st = freshState(); st.zoneMs = 0; var x = remoteScheduled(st);
-    REST.script = [{ status: 500, body: '' }];
-    var r = ajax('rescheduleBatch', { instance: x.id, batch: x.data.batch, schedule_start: '2026-12-21 14:00:00', failure_strategy: 'stop' });
-    ok(!r.ok); eq(n43_logRows()[0].u_schedule, st.created[0].id); eq(table(BATCH)[0].u_schedule_start, START); eq(st.created.length, 1);
+    var st = freshState(); st.zoneMs = 0; var x = remoteScheduled(st), sent = st.created.length, sid = st.created[sent - 1].id;
+    var P = ctx.NPURemoteAdapter.prototype, o = P.deleteSchedule;
+    P.deleteSchedule = function() { throw new Error('delete refused'); };
+    var r; try { r = ajax('rescheduleBatch', { instance: x.id, batch: x.data.batch, schedule_start: '2026-12-21 14:00:00', failure_strategy: 'stop' }); } finally { P.deleteSchedule = o; }
+    ok(!r.ok); eq(n43_logRows()[0].u_schedule, sid); eq(table(BATCH)[0].u_schedule_start, START); eq(st.created.length, sent);
 });
 
 test('4.3 retired without a plan: the row fails with the reason of the item', function() {
@@ -5791,6 +5792,67 @@ test('5 RF UI: Launch and Schedule send relaunch_of; a new Wizard entry drops it
     ok(/if\(id!==open\)\{ relaunchOf=''; \}/.test(code) && /a==='back'\)\{ open=''; relaunchOf='';/.test(code), 'Suites: another suite or back drops the relaunch');
     ok(/S\.selected=\{\}; S\.demo=\{\}; S\.relaunch=null;/.test(code), 'startWizard');
     ok(/if\(relaunchOf\)\{ params\.relaunch_of=relaunchOf; \}/.test(code), 'suite');
+});
+
+console.log('2.0.1 — schedule remoto (difetti 1 e 4)');
+function n201_remote(state, start) {
+    catalogFixture();
+    var id = remoteTarget(scheduleTarget(state));
+    var a = new NPUCatalog(new ctx.NPURemoteAdapter(id)).updatableApps().apps[0];
+    var r = ajax('createBatch', { instance: id, apps: JSON.stringify([{ sysId: a.sysId }]), schedule_start: start, failure_strategy: 'stop' });
+    return { id: id, r: r };
+}
+function n201_noVersions(fn) {
+    var P = ctx.NPURemoteAdapter.prototype, o = P.appVersions;
+    P.appVersions = function() { throw new Error('read timeout'); };
+    try { return fn(); } finally { P.appVersions = o; }
+}
+test('2.0.1 D1 remote create: no schedule is ever sent in the past (zone +1h, +14h, -8h, 0)', function() {
+    [3600000, 14 * 3600000, -8 * 3600000, 0].forEach(function(z) {
+        reset();
+        var st = freshState(); st.zoneMs = z; var x = n201_remote(st, '2026-12-21 10:30:00');
+        ok(x.r.ok, x.r.error);
+        st.created.forEach(function(c) { ok(toMs(c.utc) > toMs(NOW), 'zone ' + z + ': sent ' + c.sent + ' stored in the past ' + c.utc); });
+        eq(st.created[st.created.length - 1].utc, '2026-12-21 10:30:00', 'final, zone ' + z);
+        eq(st.deleted.length, st.created.length - 1, 'probes deleted, zone ' + z);
+    });
+});
+test('2.0.1 D1 remote create: more than 14 h away the requested time is sent at once', function() {
+    var st = freshState(); st.zoneMs = 0; var x = n201_remote(st, '2026-12-23 10:00:00');
+    ok(x.r.ok, x.r.error); eq(st.created.length, 1); eq(st.deleted.length, 0);
+});
+test('2.0.1 D1 remote create: a probe that cannot be deleted is kept on the batch and reported', function() {
+    var st = freshState();
+    var P = ctx.NPURemoteAdapter.prototype, o = P.deleteSchedule;
+    P.deleteSchedule = function() { throw new Error('delete refused'); };
+    var x; try { x = n201_remote(st, '2026-12-21 12:00:00'); } finally { P.deleteSchedule = o; }
+    eq(x.r.ok, false); ok(x.r.error.indexOf('could not be deleted') >= 0, x.r.error);
+    eq(n43_logRows()[0].u_schedule, st.created[0].id); eq(n43_logRows()[0].u_status, 'scheduled');
+    eq(table(BATCH)[0].u_schedule_start, st.created[0].utc, 'the real time of the schedule is shown');
+});
+test('2.0.1 D1 remote create: answer lost on the probe, the schedule found on the target is removed', function() {
+    var st = freshState();
+    var P = ctx.NPURemoteAdapter.prototype, o = P.createSchedule;
+    P.createSchedule = function(payload) {
+        var made = o.call(this, payload), a = payload.list_of_apps[0];
+        st.list[a.source_app_id] = { source_app_id: a.source_app_id, schedule_id: made.id, version: a.version };
+        return { ok: false, unknown: true, error: 'timeout' };
+    };
+    var x; try { x = n201_remote(st, '2026-12-21 12:00:00'); } finally { P.createSchedule = o; }
+    eq(x.r.ok, false); eq(st.deleted.join(), st.created[0].id); eq(n43_logRows()[0].u_status, 'failed');
+});
+test('2.0.1 D4 remote reschedule: a failed payload leaves the old schedule and its rows untouched', function() {
+    var st = freshState(); st.zoneMs = 0; var x = remoteScheduled(st);
+    var before = st.deleted.length, sid = n43_logRows()[0].u_schedule;
+    var r = n201_noVersions(function() { return ajax('rescheduleBatch', { instance: x.id, batch: x.data.batch, schedule_start: '2026-12-21 14:00:00', failure_strategy: 'stop' }); });
+    eq(r.ok, false); eq(st.deleted.length, before, 'nothing deleted');
+    eq(n43_logRows()[0].u_schedule, sid); eq(table(BATCH)[0].u_schedule_start, START);
+});
+test('2.0.1 D4 remote create: a failed payload closes the rows at once with the reason', function() {
+    var st = freshState();
+    var x = n201_noVersions(function() { return n201_remote(st, '2026-12-21 12:00:00'); });
+    eq(x.r.ok, false); eq(st.created.length, 0);
+    eq(n43_logRows()[0].u_status, 'failed'); ok(n43_logRows()[0].u_error_message.indexOf('read timeout') >= 0);
 });
 
 console.log('\n' + (count - failures) + '/' + count + ' passed');
