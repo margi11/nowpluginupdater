@@ -71,68 +71,7 @@ section{padding:64px 0}
 .hero .meta{font-size:13px;color:var(--text-3);margin-bottom:28px}
 .hero-cta{display:flex;gap:14px;flex-wrap:wrap}
 
-/* ---- app window mock (shared) ---- */
-.mock{background:var(--surface);border-radius:16px;box-shadow:var(--sh-md);overflow:hidden;border:1px solid var(--border)}
-.mock-bar{height:40px;display:flex;align-items:center;gap:7px;padding:0 15px;background:var(--surface-2);border-bottom:1px solid var(--border)}
-.dot{width:11px;height:11px;border-radius:50%}
-.dot.r{background:#ff5f57}.dot.y{background:#febc2e}.dot.g{background:#28c840}
-.mock-url{flex:1;text-align:center;font-size:11px;color:var(--text-3);font-family:ui-monospace,'SF Mono',monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 10px}
-.mock-body{padding:18px}
-
-/* app tokens reused in mocks */
-.version-banner{background:linear-gradient(135deg,#1d1d1f 0%,#3a3a3c 100%);border-radius:var(--r-lg);padding:20px 22px;color:#fff;margin-bottom:16px;box-shadow:var(--sh-sm)}
-.version-label{font-size:21px;font-weight:700;letter-spacing:-.02em}
-.version-meta{font-size:12px;opacity:.74;margin-top:6px;line-height:1.5}
-.kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:11px;margin-bottom:16px}
-.kpi{background:var(--surface);border-radius:var(--r-md);box-shadow:var(--sh-sm);padding:15px 16px;border:1px solid var(--border)}
-.kpi-label{font-size:10px;font-weight:600;color:var(--text-2);text-transform:uppercase;letter-spacing:.06em;margin-bottom:8px}
-.kpi-value{font-size:27px;font-weight:700;letter-spacing:-.03em;line-height:1}
-.kpi-sub{font-size:11px;color:var(--text-3);margin-top:6px}
-.kpi.accent .kpi-value{color:var(--accent)}
-.kpi.success .kpi-value{color:var(--success)}
-.kpi.warning .kpi-value{color:var(--warning)}
-.mock .row-gap{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
-
-/* mock table */
-.tbl-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;border-radius:var(--r-md);border:1px solid var(--border)}
-table{width:100%;border-collapse:collapse;font-size:13px;min-width:440px}
-th{padding:11px 14px;text-align:left;font-weight:600;font-size:10px;color:var(--text-3);text-transform:uppercase;letter-spacing:.05em;border-bottom:1px solid var(--border);white-space:nowrap;background:var(--surface-2)}
-td{padding:12px 14px;border-bottom:1px solid var(--border);vertical-align:middle}
-tbody tr:last-child td{border-bottom:none}
-.col-name{font-weight:600;color:var(--text)}
-.col-scope{font-family:ui-monospace,'SF Mono',monospace;font-size:12px;color:var(--text-2)}
-.col-ver{font-family:ui-monospace,'SF Mono',monospace;font-size:12px;white-space:nowrap}
-.col-ver .arrow{color:var(--text-3);margin:0 5px}
-.col-ver .latest{color:var(--accent);font-weight:600}
-.impact-row{background:var(--surface-2);padding:8px 14px !important}
-.impact-toggle{font-size:12px;font-weight:600;color:var(--accent);cursor:pointer}
-.impact-detail{font-size:12.5px;color:var(--text-2);margin-top:6px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-.dep-row{display:flex;align-items:center;gap:8px;padding-left:22px;color:var(--text-2)}
-.dep-badge{font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--text-3);background:var(--bg);border:1px solid var(--border);border-radius:5px;padding:2px 6px}
-.pill{display:inline-flex;align-items:center;gap:6px;padding:4px 11px;border-radius:var(--r-pill);font-size:11px;font-weight:600;text-transform:capitalize}
-.pill::before{content:'';width:6px;height:6px;border-radius:50%;background:currentColor}
-.pill-complete{background:rgba(52,199,89,.15);color:#1a8c37}
-.pill-failed{background:rgba(255,59,48,.13);color:#d0021b}
-.pill-queued{background:rgba(0,113,227,.12);color:var(--accent)}
-.pill-installing{background:rgba(255,159,10,.16);color:#bf7e00}
-.prog-wrap{height:5px;background:rgba(0,0,0,.07);border-radius:3px;overflow:hidden;margin-top:6px;min-width:90px}
-.prog-bar{height:100%;background:var(--accent);border-radius:3px}
-.prog-bar.success{background:var(--success)}
-.cap{font-size:13px;color:var(--text-3);text-align:center;margin-top:12px}
-
-/* wizard steps */
-.wizard-steps{display:flex;align-items:center;margin-bottom:16px}
-.wstep{display:flex;align-items:center;gap:7px;font-size:12px;font-weight:600;color:var(--text-3)}
-.wstep.active{color:var(--accent)}
-.wstep.done{color:var(--success)}
-.wstep-num{width:23px;height:23px;border-radius:50%;border:2px solid currentColor;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;flex-shrink:0}
-.wstep.active .wstep-num{background:var(--accent);border-color:var(--accent);color:#fff}
-.wstep.done .wstep-num{background:var(--success);border-color:var(--success);color:#fff}
-.wstep-divider{flex:1;height:2px;background:var(--border);margin:0 10px;border-radius:1px}
-.filter-bar{display:flex;gap:9px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
-.search{padding:8px 13px;border:1px solid var(--border-2);border-radius:var(--r-sm);font:inherit;font-size:13px;background:var(--surface);color:var(--text-2);min-width:150px}
-.count-badge{background:var(--accent);color:#fff;border-radius:var(--r-pill);padding:4px 12px;font-size:12px;font-weight:600}
-.check{width:15px;height:15px;accent-color:var(--accent)}
+.cap{font-size:13px;color:var(--text-3);text-align:center;margin-top:32px}
 
 /* ---- feature cards ---- */
 .grid-3{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:18px;margin-top:38px}
@@ -143,6 +82,8 @@ tbody tr:last-child td{border-bottom:none}
 .feature p{font-size:14px;color:var(--text-2);line-height:1.55}
 
 /* ---- screens ---- */
+.shot{display:block;border:1px solid var(--border);border-radius:var(--r-lg);overflow:hidden;box-shadow:var(--sh-md);background:var(--surface)}
+.shot img{display:block;width:100%;height:auto}
 .screens{background:var(--surface-2);border-top:1px solid var(--border);border-bottom:1px solid var(--border)}
 .screen-row{display:grid;grid-template-columns:1fr 1fr;gap:40px;align-items:center;margin-top:46px}
 .screen-row:first-of-type{margin-top:40px}
@@ -205,6 +146,7 @@ footer p{font-size:13px;color:var(--text-3);line-height:1.7}
       <a href="#whatsnew">What&rsquo;s new</a>
       <a href="#screens">Screens</a>
       <a href="#start">Get started</a>
+      <a href="guide.html">User guide</a>
       <a class="btn btn-primary btn-sm" href="#start">Download</a>
     </nav>
   </div>
@@ -223,29 +165,11 @@ footer p{font-size:13px;color:var(--text-3);line-height:1.7}
         <div class="hero-cta">
           <button id="dl-hero" class="btn btn-primary btn-lg">Download update set</button>
           <a class="btn btn-secondary btn-lg" href="#install">How to install</a>
+          <a class="btn btn-secondary btn-lg" href="guide.html">User guide</a>
         </div>
       </div>
       <div class="hero-visual">
-        <div class="mock">
-          <div class="mock-bar"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span><span class="mock-url">your-instance.service-now.com/&hellip;/pgi_plugin_updater.do</span></div>
-          <div class="mock-body">
-            <div class="version-banner">
-              <div class="version-label">your&#8209;instance</div>
-              <div class="version-meta">Australia &middot; Patch 2 &middot; Hot Fix 2a &middot; Data center AMS101 &middot; DB MySQL</div>
-              <div class="version-meta">Signed in as Gianmario Marongiu &middot; Last upgraded 2026&#8209;06&#8209;28</div>
-            </div>
-            <div class="kpi-grid">
-              <div class="kpi"><div class="kpi-label">Apps</div><div class="kpi-value">777</div><div class="kpi-sub">managed</div></div>
-              <div class="kpi success"><div class="kpi-label">Up to Date</div><div class="kpi-value">619</div><div class="kpi-sub">no update</div></div>
-              <div class="kpi warning"><div class="kpi-label">Updates</div><div class="kpi-value">158</div><div class="kpi-sub">pending</div></div>
-              <div class="kpi accent"><div class="kpi-label">Installing</div><div class="kpi-value">3</div><div class="kpi-sub">running now</div></div>
-            </div>
-            <div class="row-gap">
-              <span class="btn btn-primary btn-sm">Start Wizard</span>
-              <span class="btn btn-secondary btn-sm">Refresh Data</span>
-            </div>
-          </div>
-        </div>
+        <a class="shot" href="assets/screens/fleet.png" target="_blank" rel="noopener"><img src="assets/screens/fleet.png" width="1200" height="820" alt="Fleet dashboard with one card for each of three instances"></a>
       </div>
     </div>
   </div>
@@ -327,109 +251,87 @@ footer p{font-size:13px;color:var(--text-3);line-height:1.7}
 <section id="screens" class="screens">
   <div class="wrap">
     <div class="eyebrow">Screens</div>
-    <h2 class="section-title">The three screens</h2>
-    <p class="section-lead">A wizard to choose what to update, and a monitor that continues server-side after the page is closed.</p>
+    <h2 class="section-title">A tour of the app</h2>
+    <p class="section-lead">Screens from version 2.0.0 with sample data. Click an image to enlarge it.</p>
 
-    <!-- Screen 1: Home -->
-    <div class="screen-row">
-      <div class="screen-text">
-        <span class="tag">Home</span>
-        <h3>Instance overview</h3>
-        <p>The header shows the instance name, release, data center, database engine, the signed-in admin, and the last upgrade date.</p>
-        <p>Four reconciling indicators &mdash; <strong>Apps</strong>, <strong>Up to Date</strong>, <strong>Updates Available</strong>, and <strong>Installing</strong> &mdash; summarise the current state.</p>
-      </div>
-      <div class="mock">
-        <div class="mock-bar"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span><span class="mock-url">Home</span></div>
-        <div class="mock-body">
-          <div class="version-banner">
-            <div class="version-label">your&#8209;instance</div>
-            <div class="version-meta">Australia &middot; Patch 2 &middot; Hot Fix 2a &middot; Data center AMS101 &middot; DB MySQL</div>
-            <div class="version-meta">Signed in as Gianmario Marongiu &middot; Last upgraded 2026&#8209;06&#8209;28</div>
-          </div>
-          <div class="kpi-grid">
-            <div class="kpi"><div class="kpi-label">Apps</div><div class="kpi-value">777</div><div class="kpi-sub">managed</div></div>
-            <div class="kpi success"><div class="kpi-label">Up to Date</div><div class="kpi-value">619</div><div class="kpi-sub">no update</div></div>
-            <div class="kpi warning"><div class="kpi-label">Updates</div><div class="kpi-value">158</div><div class="kpi-sub">pending</div></div>
-            <div class="kpi accent"><div class="kpi-label">Installing</div><div class="kpi-value">3</div><div class="kpi-sub">running now</div></div>
-          </div>
+      <div class="screen-row">
+        <div class="screen-text">
+          <span class="tag">Home</span>
+          <h3>Instance overview</h3>
+          <p>Release, data center, database, signed-in admin, last upgrade and last Store sync, with four indicators: <strong>Apps</strong>, <strong>Up to Date</strong>, <strong>Updates Available</strong> and <strong>Installing</strong>.</p>
+          <p>From here you start the wizard, sync with the Store or open the Monitor.</p>
         </div>
+        <a class="shot" href="assets/screens/home.png" target="_blank" rel="noopener"><img src="assets/screens/home.png" width="1200" height="640" alt="Home page with instance details and four indicators" loading="lazy"></a>
       </div>
-    </div>
 
-    <!-- Screen 2: Wizard -->
-    <div class="screen-row flip">
-      <div class="screen-text">
-        <span class="tag">Wizard &mdash; Select</span>
-        <h3>Select applications</h3>
-        <p>Discover every Store application with an available update, sort any column, filter by name or scope, then select the applications and click Install.</p>
-        <p>Rows with suite members or version-required dependencies show a <strong>N more &#9662;</strong> link &mdash; expand it to see exactly what else will be pulled in before you commit.</p>
-      </div>
-      <div class="mock">
-        <div class="mock-bar"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span><span class="mock-url">Wizard</span></div>
-        <div class="mock-body">
-          <div class="wizard-steps">
-            <span class="wstep done"><span class="wstep-num">&#10003;</span>Discover</span>
-            <span class="wstep-divider"></span>
-            <span class="wstep active"><span class="wstep-num">2</span>Select</span>
-            <span class="wstep-divider"></span>
-            <span class="wstep"><span class="wstep-num">3</span>Launch</span>
-          </div>
-          <div class="filter-bar">
-            <span class="search">Search name or scope&hellip;</span>
-          </div>
-          <div class="row-gap" style="margin-bottom:14px">
-            <span class="btn btn-primary btn-sm">Install Updates</span>
-            <span class="count-badge" style="padding:8px 14px;font-size:13px">3 selected</span>
-          </div>
-          <div class="tbl-wrap">
-            <table>
-              <thead><tr><th></th><th>Application</th><th>Scope</th><th>Version</th></tr></thead>
-              <tbody>
-                <tr><td><input class="check" type="checkbox" checked /></td><td class="col-name">Subscription Management v2</td><td class="col-scope">sn_lic_sub_mgmt</td><td class="col-ver">2.3.0 <span class="arrow">&rarr;</span><span class="latest">2.4.1</span></td></tr>
-                <tr><td colspan="4" class="impact-row"><a class="impact-toggle">1 more &#9662;</a><div class="impact-detail">Licensing Engine <span class="col-ver">4.0.6 <span class="arrow">&rarr;</span><span class="latest">4.0.8</span></span></div></td></tr>
-                <tr><td><input class="check" type="checkbox" checked /></td><td class="col-name">ServiceNow Otto AI Agents</td><td class="col-scope">sn_aia</td><td class="col-ver">1.2.0 <span class="arrow">&rarr;</span><span class="latest">1.3.0</span></td></tr>
-                <tr><td colspan="4" class="impact-row"><a class="impact-toggle">8 more &#9662;</a><div class="impact-detail">Suite members: AI Admin Hub, Content Understanding, Platform AI Agents and Skills &hellip;</div></td></tr>
-                <tr><td><input class="check" type="checkbox" /></td><td class="col-name">Performance Analytics</td><td class="col-scope">com.snc.pa</td><td class="col-ver">3.4.1 <span class="arrow">&rarr;</span><span class="latest">3.5.0</span></td></tr>
-              </tbody>
-            </table>
-          </div>
+      <div class="screen-row flip">
+        <div class="screen-text">
+          <span class="tag">Wizard</span>
+          <h3>Select what to update</h3>
+          <p>Filter by name or scope, then select. A <strong>N more</strong> link shows the other applications a row brings with it.</p>
+          <p>Where the new version ships demo data, you can opt in per application.</p>
         </div>
+        <a class="shot" href="assets/screens/select.png" target="_blank" rel="noopener"><img src="assets/screens/select.png" width="1200" height="820" alt="Wizard selection table with three applications selected" loading="lazy"></a>
       </div>
-    </div>
 
-    <!-- Screen 3: Monitor -->
-    <div class="screen-row">
-      <div class="screen-text">
-        <span class="tag">Monitor</span>
-        <h3>Monitor progress</h3>
-        <p>Five counters split the batch into <strong>Total</strong>, <strong>Installing</strong>, <strong>Queued</strong>, <strong>Complete</strong>, and <strong>Failed</strong>, with a sortable per-app table and progress bars.</p>
-        <p>Each row that triggered a dependency install shows that dependency nested beneath it, with its own status and progress &mdash; what the platform actually installed, not a prediction.</p>
-      </div>
-      <div class="mock">
-        <div class="mock-bar"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span><span class="mock-url">Monitor</span></div>
-        <div class="mock-body">
-          <div class="kpi-grid" style="grid-template-columns:repeat(auto-fit,minmax(90px,1fr))">
-            <div class="kpi"><div class="kpi-label">Total</div><div class="kpi-value">12</div></div>
-            <div class="kpi warning"><div class="kpi-label">Installing</div><div class="kpi-value">1</div></div>
-            <div class="kpi accent"><div class="kpi-label">Queued</div><div class="kpi-value">3</div></div>
-            <div class="kpi success"><div class="kpi-label">Complete</div><div class="kpi-value">7</div></div>
-            <div class="kpi"><div class="kpi-label" style="color:var(--danger)">Failed</div><div class="kpi-value" style="color:var(--danger)">1</div></div>
-          </div>
-          <div class="tbl-wrap">
-            <table>
-              <thead><tr><th>Application</th><th>Status</th><th>Progress</th></tr></thead>
-              <tbody>
-                <tr><td class="col-name">Subscription Management v2</td><td><span class="pill pill-complete">complete</span></td><td><div class="prog-wrap"><div class="prog-bar success" style="width:100%"></div></div></td></tr>
-                <tr><td class="col-name dep-row"><span class="dep-badge">dependency</span>Licensing Engine</td><td><span class="pill pill-complete">complete</span></td><td><div class="prog-wrap"><div class="prog-bar success" style="width:100%"></div></div></td></tr>
-                <tr><td class="col-name">Virtual Agent</td><td><span class="pill pill-installing">installing</span></td><td><div class="prog-wrap"><div class="prog-bar" style="width:64%"></div></div></td></tr>
-                <tr><td class="col-name">Predictive Intelligence</td><td><span class="pill pill-queued">queued</span></td><td><div class="prog-wrap"><div class="prog-bar" style="width:0%"></div></div></td></tr>
-                <tr><td class="col-name">Legacy Bundle</td><td><span class="pill pill-failed">failed</span></td><td><div class="prog-wrap"><div class="prog-bar" style="width:100%;background:var(--danger)"></div></div></td></tr>
-              </tbody>
-            </table>
-          </div>
+      <div class="screen-row">
+        <div class="screen-text">
+          <span class="tag">Confirm</span>
+          <h3>Checked before it starts</h3>
+          <p>A pre-flight check covers the application picker, Store downloads, the install queue, installs already running and the age of the Store sync.</p>
+          <p>Install now or schedule for later, after seeing what else will be updated.</p>
         </div>
+        <a class="shot" href="assets/screens/confirm.png" target="_blank" rel="noopener"><img src="assets/screens/confirm.png" width="1200" height="820" alt="Confirmation dialog with the pre-flight check passed" loading="lazy"></a>
       </div>
-    </div>
+
+      <div class="screen-row flip">
+        <div class="screen-text">
+          <span class="tag">Monitor</span>
+          <h3>Follow every install</h3>
+          <p>Counters, per-application progress and the dependencies the platform actually installed. The platform install queue is shown on top.</p>
+          <p>The server keeps tracking after you close the page.</p>
+        </div>
+        <a class="shot" href="assets/screens/monitor.png" target="_blank" rel="noopener"><img src="assets/screens/monitor.png" width="1200" height="1120" alt="Installation Monitor with a running batch" loading="lazy"></a>
+      </div>
+
+      <div class="screen-row">
+        <div class="screen-text">
+          <span class="tag">Fleet</span>
+          <h3>Compare versions across instances</h3>
+          <p>The version matrix shows one row per application and one column per instance, with the available updates highlighted.</p>
+          <p>Select applications and update several instances in one run.</p>
+        </div>
+        <a class="shot" href="assets/screens/matrix.png" target="_blank" rel="noopener"><img src="assets/screens/matrix.png" width="1200" height="760" alt="Version matrix across three instances" loading="lazy"></a>
+      </div>
+
+      <div class="screen-row flip">
+        <div class="screen-text">
+          <span class="tag">Suites</span>
+          <h3>Update AI Suite members</h3>
+          <p>See which members of a suite have an update, are current or are not installed, and review the plan of each update before it runs.</p>
+        </div>
+        <a class="shot" href="assets/screens/suites.png" target="_blank" rel="noopener"><img src="assets/screens/suites.png" width="1200" height="720" alt="Suite detail with five updates available" loading="lazy"></a>
+      </div>
+
+      <div class="screen-row">
+        <div class="screen-text">
+          <span class="tag">Instances</span>
+          <h3>Manage remote instances</h3>
+          <p>Register instances with a Connection &amp; Credential Alias, test the connection and choose the instance to work on.</p>
+        </div>
+        <a class="shot" href="assets/screens/instances.png" target="_blank" rel="noopener"><img src="assets/screens/instances.png" width="1200" height="580" alt="Instances list with two remote instances" loading="lazy"></a>
+      </div>
+
+      <div class="screen-row flip">
+        <div class="screen-text">
+          <span class="tag">Dark mode</span>
+          <h3>Follows your theme</h3>
+          <p>The app follows the platform theme, or the system preference, and adapts to narrow windows.</p>
+        </div>
+        <a class="shot" href="assets/screens/dark.png" target="_blank" rel="noopener"><img src="assets/screens/dark.png" width="1200" height="820" alt="Fleet dashboard in dark mode" loading="lazy"></a>
+      </div>
+
+    <p class="cap"><a class="btn btn-secondary" href="guide.html">Read the user guide</a></p>
   </div>
 </section>
 
@@ -479,6 +381,7 @@ footer p{font-size:13px;color:var(--text-3);line-height:1.7}
             <li><strong>Discover</strong> the apps with updates, <strong>Select</strong> the ones you want &mdash; expand any <em>N more &#9662;</em> row to see suite members or dependencies that will update alongside it &mdash; and click <strong>Install</strong>.</li>
             <li>Review the confirm dialog, which lists both what you selected and what else it brings in, then confirm to launch.</li>
             <li>Optional: in <strong>Instances</strong>, add remote instances with a Connection &amp; Credential Alias for a service user.</li>
+            <li>For every feature in detail, read the <a href="guide.html">user guide</a>.</li>
             <li>Switch to <strong>Monitor</strong> to watch progress &mdash; you can safely close the page; the server finishes and tracks each install, including any dependency installs it triggered.</li>
           </ol>
         </div>

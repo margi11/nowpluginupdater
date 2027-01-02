@@ -125,7 +125,7 @@ The full history is in [`plugin_updater_spec.md`](plugin_updater_spec.md) §20.
 ### 1. Download
 Download `NowPluginUpdater200.xml`, one update set with the full app (UI Page, Script Includes, Business Rules, 6 tables, ACLs, the `npu_viewer` role, menu and 2 scheduled jobs; 275 objects).
 
-[`index.html`](index.html) is a self-contained landing page that embeds the same XML.
+[`index.html`](index.html) is the landing page: it embeds the same XML and shows the screens in `assets/screens/`. The user guide is [`guide.html`](guide.html).
 
 ### 2. Install
 1. Open **All → System Update Sets → Retrieved Update Sets**.
@@ -189,7 +189,7 @@ The app reads internal platform tables (`sys_app_version`, `sys_suite_config*`, 
 | `tools/` | Offline tests (`harness.js`, `check.js`), update set lineage check, ATF sources, deploy kit |
 | `NowPluginUpdater200.xml`, `NowPluginUpdater200_ATF.xml` | Release update set and optional ATF suite |
 | `Old Releases/` | Earlier releases, kept for lineage checks |
-| `index.html` | Distribution page, published to Netlify |
+| `index.html`, `guide.html`, `assets/screens/` | Landing page, user guide and screenshots (sample data), published to Netlify |
 | `v200_spec.md`, `plugin_updater_spec.md` | Specifications (2.0 and 1.x) |
 
 ## Upgrading
