@@ -3,11 +3,14 @@
   "tag": "NPU8",
   "updateSet": "Now Plugin Updater 2.0.0 - Phase 8",
   "description": "Now Plugin Updater 2.0, Phase 8 (GA test campaign): Polaris dark theme, installing status on local suite rows. Built by tools/deploy (phase8.json).",
-  "baseRev": "83543f3",
+  "baseRev": "0b431f0",
   "files": [
-    { "table": "sys_script_include", "name": "NPUReconciler", "field": "script", "file": "src/script_include/NPUReconciler.js" },
-    { "table": "sys_script_include", "name": "PluginUpdaterAjax", "field": "script", "file": "src/script_include/PluginUpdaterAjax.js" },
-    { "table": "sys_ui_page", "name": "pgi_plugin_updater", "field": "html", "file": "src/ui_page/pgi_plugin_updater.xhtml" }
+    {
+      "table": "sys_ui_page",
+      "name": "pgi_plugin_updater",
+      "field": "html",
+      "file": "src/ui_page/pgi_plugin_updater.xhtml"
+    }
   ],
   "ops": []
 }
