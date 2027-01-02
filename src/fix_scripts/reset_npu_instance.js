@@ -91,7 +91,9 @@
     // 2.0 Fase 2.1 — property di configurazione dell'app. L'inventario salta ogni voce
     // sys_properties_* degli update set (rumore mcp.bg_result.*), quindi le property
     // dell'app si trattano per nome come quelle runtime: record, storia, verifica.
-    var APP_PROPS = ['npu.remote.allowed_hosts', 'npu.fleet.snapshot_minutes', 'npu.fleet.live_refresh_seconds'];
+    var APP_PROPS = ['npu.remote.allowed_hosts', 'npu.fleet.snapshot_minutes', 'npu.fleet.live_refresh_seconds', 'npu.preflight.max_sync_age_hours'];
+    // 2.0 Fase 5 — ruolo di sola lettura dell'app (le assegnazioni agli utenti cadono col ruolo).
+    var APP_ROLE = 'npu_viewer';
     var PROPS = RUNTIME_PROPS.concat(APP_PROPS);
     var BACKUP_PREFIX = 'npu_release_backup_';   // allegati di release_orphan_install_lock.js e della release dell'app
     var PURGE_CAP = 5000;                        // righe massime per una cancellazione (F10)
@@ -103,7 +105,7 @@
     var ORDER = ['sys_security_acl_role', 'sys_security_acl', 'sys_app_module',
                  'sys_app_application', 'sys_ui_page', 'sys_script', 'sys_script_include',
                  'sysauto_script', 'sys_auto_flush', 'sys_dm_policy',
-                 'sys_documentation', 'sys_choice', 'sys_db_object'];
+                 'sys_documentation', 'sys_choice', 'sys_user_role', 'sys_db_object'];
     // 2.0 (F9) — le sole tabelle i cui record catturati negli update set NPU si cancellano.
     var ALLOWED = ORDER.concat(['sys_dictionary', 'sys_choice_set']);
 
@@ -315,6 +317,7 @@
         vcheck('sys_ui_page pgi_plugin_updater', 'sys_ui_page', 'name=pgi_plugin_updater');
         vcheck('sys_script_include PluginUpdaterAjax / NPU*', 'sys_script_include', 'name=PluginUpdaterAjax^ORnameSTARTSWITHNPU');
         vcheck('sys_script (Business Rules) on app tables', 'sys_script', 'collectionIN' + TABLES.join(','));
+        vcheck('sys_user_role ' + APP_ROLE, 'sys_user_role', 'name=' + APP_ROLE);
         vcheck('sys_app_application Now Plugin Updater', 'sys_app_application', 'title=Now Plugin Updater');
         vcheck('sysauto_script ' + JOB_PREFIX + '*', 'sysauto_script', 'nameSTARTSWITH' + JOB_PREFIX);
         vcheck('sys_trigger ' + JOB_PREFIX + '*', 'sys_trigger', 'nameSTARTSWITH' + JOB_PREFIX);

@@ -7,7 +7,7 @@
  *       node tools/check.js <file...>  (solo i file indicati)
  *
  * Controlli:
- *  1. Script server (src/script_include, src/business_rule, src/fix_scripts): parse ES5 (vincolo Rhino),
+ *  1. Script server (src/script_include, src/business_rule, src/scheduled_job, src/fix_scripts): parse ES5 (vincolo Rhino),
  *     nessuna parola riservata ES3 come identificatore, chiave o proprieta'
  *     (lezione §15.20: node --check non la vede, Rhino rifiuta l'intero Script Include).
  *  2. UI Page (src/ui_page/*.xhtml): parse del JavaScript di ogni <script>;
@@ -231,6 +231,7 @@ var files = process.argv.slice(2).map(function (f) { return path.resolve(f); });
 if (!files.length) {
     files = listFiles('src/script_include', '.js')
         .concat(listFiles('src/business_rule', '.js'))
+        .concat(listFiles('src/scheduled_job', '.js'))
         .concat(listFiles('src/fix_scripts', '.js'))
         .concat(listFiles('src/ui_page', '.xhtml'));
 }

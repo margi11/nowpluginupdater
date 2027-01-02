@@ -2344,7 +2344,7 @@ var FX_SYSF = ['sys_id', 'sys_created_on', 'sys_updated_on', 'sys_mod_count', 's
                'sys_created_by', 'sys_updated_by', 'sys_name'];
 var FX_META = ['sys_security_acl', 'sys_security_acl_role', 'sys_app_module', 'sys_app_application', 'sys_ui_page',
                'sys_script', 'sys_script_include', 'sysauto_script', 'sys_auto_flush', 'sys_dm_policy', 'sys_documentation', 'sys_choice',
-               'sys_choice_set', 'sys_db_object', 'sys_dictionary', 'sys_properties', 'mb_dashboard_stats', 'dynamic_schedule_task_filter'];
+               'sys_choice_set', 'sys_db_object', 'sys_dictionary', 'sys_properties', 'sys_user_role', 'mb_dashboard_stats', 'dynamic_schedule_task_filter'];
 var FX_BASE = {
     sys_metadata: [],
     sys_update_set: ['name', 'state'], sys_remote_update_set: ['name'],
@@ -2357,6 +2357,7 @@ var FX_BASE = {
     sys_documentation: ['name', 'element', 'language'],
     sys_choice: ['name', 'element', 'value', 'label', 'language', 'inactive', 'sequence'],
     sys_choice_set: ['name', 'element'], sys_db_object: ['name', 'label'], sys_dictionary: ['name', 'element'],
+    sys_user_role: ['name'],
     sys_properties: ['name', 'value'], sys_attachment: ['table_name', 'table_sys_id', 'file_name', 'content_type'],
     mb_dashboard_stats: ['name'], dynamic_schedule_task_filter: ['name'],
     sys_store_app: ['name', 'scope', 'version'], sys_progress_worker: ['state', 'state_code', 'error_message', 'message'],
@@ -2959,6 +2960,20 @@ test('FIX 2.1 reset: the Business Rules of the instance table and npu.remote.all
     ok(fxHas('sys_script', f.keepBr), 'a rule of another table is kept');
     var v = fxRun(RESET, { MODE: 'verify' });
     ok(/sys_script \(Business Rules\) on app tables: 0\b/.test(v.info), v.info);
+});
+
+test('FIX 7.1 reset: the npu_viewer role and the pre-flight property are removed; other roles stay', function() {
+    fxReset();
+    var f = fxInstalled();
+    var role = fxMeta(f.us, 'sys_user_role', { name: 'npu_viewer' });
+    var keep = fxPut('sys_user_role', { name: 'itil' });
+    var prop = fxMeta(f.us, 'sys_properties', { name: 'npu.preflight.max_sync_age_hours', value: '24' });
+    var r = fxRun(RESET, { MODE: 'execute' });
+    ok(!fxHas('sys_user_role', role), 'npu_viewer\n' + r.info);
+    ok(fxHas('sys_user_role', keep), 'another role is kept');
+    ok(!fxHas('sys_properties', prop), 'npu.preflight.max_sync_age_hours');
+    var v = fxRun(RESET, { MODE: 'verify' });
+    ok(/sys_user_role npu_viewer: 0\b/.test(v.info), v.info);
 });
 
 console.log('\n0.9b — C2 literals, C3 dead code, C4 tracker states');

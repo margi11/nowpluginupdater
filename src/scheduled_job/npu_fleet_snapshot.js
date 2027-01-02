@@ -1,0 +1,1 @@
+new global.NPUBase()._fleet().runSnapshot();
