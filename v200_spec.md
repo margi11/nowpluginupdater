@@ -356,6 +356,8 @@ New platform fact: a long `now-sdk exec` (the reset) outlives the client timeout
 
 Outcomes:
 - **8.1** ✔ Australia Patch 10w53 as console: 1.7.2 → 2.0.0 with the release XML, 275 entries, 0 preview problems, 20/20 code files equal to `src/`, 1,594 log rows kept; ATF set committed, 6/6 green; remote Brazil through a new alias and service user: connection test, snapshot, 511 updatable apps, queue health; 450 local; no page error.
+- **8.2–8.3** ✔ Polaris theme followed when the page exposes `--now-color_background--primary` (dark when its luminance is low), otherwise `prefers-color-scheme`; `markPlansRunning` shows local suite rows *Installing* for admins. Harness 468/468; deployed (update set "Now Plugin Updater 2.0.0 - Phase 8", 3 entries); dark theme checked live on every tab; 480 and 380 px usable (no real Polaris side panel identified: tested by width). Found, not fixed: Guide section "6 · Suites" comes before "Overview" (since 137a184); in Polaris dark the `table` element takes Polaris' background.
+- **8.4** ✔ Pre-flight failing side live on the console: demo data, picker (block, warn for schedule), bad host, failed connection test, blocked queue (simulated: back-dated tracker + padlock, removed) and busy queue, install outside NPU (app excluded, suite blocked). Real install 1: `sn_uibtk_commons` 30.1.3 → 30.1.23.
 
 ## 8. Acceptance criteria (2.0 additions)
 
